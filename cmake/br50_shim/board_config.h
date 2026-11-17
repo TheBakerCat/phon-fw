@@ -1,0 +1,11 @@
+#ifndef BOARD_CONFIG_H
+#define BOARD_CONFIG_H
+
+#include "sdk_config.h"
+
+#define CONFIG_BOARD_S40_CUSTOM     1
+#define MAX_LIMIT_SYS_CLOCK_128M    128000000
+#define MAX_LIMIT_SYS_CLOCK_160M    160000000
+#define TCFG_MAX_LIMIT_SYS_CLOCK    MAX_LIMIT_SYS_CLOCK_160M
+
+#endif /* BOARD_CONFIG_H */

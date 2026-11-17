@@ -1,0 +1,37 @@
+# Build directories and CMake/Ninja artifacts
+build/
+build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+CTestTestfile.cmake
+Testing/
+.ninja_deps
+.ninja_log
+build.ninja
+
+# Compiled objects, archives, linker maps, and firmware images
+*.o
+*.a
+*.d
+*.elf
+*.lst
+*.map
+*.used
+*.ld.gen
+*.ufw
+*.fw
+*.s40ota
+*.ota
+*.bin
+!assets/stream.bin
+
+# Python & OS scratch artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+.agent-tmp/
+*.tmp
+*.log
