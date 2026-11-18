@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Developer USB-C Rescue, Live CDC Console, Crash-Dump Decoder & DFU Escape CLI.
+"""Developer USB-C Rescue, Live CDC Console, LED Probe, Cue Synth & Crash Decoder CLI.
 
 Target Hardware: Haylou S40 (`JL7083F6` / `br50`).
 
 Supported Operations:
-1. `console`  : Connect to background USB-C CDC ACM (`/dev/cu.usbmodem*` or `/dev/ttyACM*`)
-                to stream ANSI firmware logs or send interactive commands (`status`,
-                `crash`, `rollback`, `dfu`).
-2. `crash`    : Parse & symbolicate `0x1F4000` 4 KB crash sector dumps or individual
-                128-byte `s40_crash_record_t` frames against `sdk.elf` / `sdk.lst`.
-3. `dfu`      : Trigger driverless jump into MaskROM USB ISP DFU (`nvram_set_boot_state(2)`)
-                via Custom Vendor HID escape (`0x53 0x34 0x30 0xDF`) or CDC `dfu` command.
+1. `console`               : Connect to background USB-C CDC ACM (`/dev/cu.usbmodem*` or
+                             `/dev/ttyACM*`) to stream ANSI logs or send shell commands.
+2. `led-probe`             : Safely step through unmapped GPIO LED candidates (`PC02`, `PA00`,
+                             `PB00`, ...) at `2.4 mA` current-limited drive over USB-C CDC.
+3. `tone`                  : Audition any of the 16 zero-DC polyphonic audio cues (`1..16`,
+                             symbolic name, or `all`) over USB-C CDC.
+4. `crash` / `crash-decode`: Parse & symbolicate `0x1F4000` 4 KB crash sector dumps or
+                             128-byte `s40_crash_record_t` frames against `s40_sdk.elf`/`.lst`.
+5. `dfu`                   : Trigger driverless jump into MaskROM USB ISP DFU
+                             (`nvram_set_boot_state(2)`) via Custom Vendor HID (`53 34 30 DF`)
+                             or CDC `dfu` fallback.
 """
 
 from __future__ import annotations
@@ -37,6 +41,40 @@ S40_CRASH_SECTOR_SIZE = 4096
 
 S40_HID_ESCAPE_MAGIC = bytes([0x53, 0x34, 0x30, 0xDF])  # "S40\xDF"
 DEFAULT_USB_VID = 0x4C4A  # JieLi "JL" VID
+
+S40_CUE_CATALOG: dict[int, tuple[str, str]] = {
+    1: ("power_on", "Warm ascending major-add9 bell chord (C5-E5-G5-D6)"),
+    2: ("power_off", "Gentle descending chord (D6-G5-E5-C5)"),
+    3: ("bt_pairing", "Soft dual-pulse discovery sonar (A5-E5)"),
+    4: ("bt_connected", "Crisp upward fifth (F5 -> C6)"),
+    5: ("bt_disconnected", "Soft downward fourth (C6 -> G5)"),
+    6: ("anc_on", "Velvet low-mid quiet-lock chime (G4 -> D4)"),
+    7: ("anc_transparency", "Bright airy open-window shimmer (E5 -> B5)"),
+    8: ("anc_adaptive", "Balanced adaptive harmonic (D5 -> A5)"),
+    9: ("anc_off", "Neutral marimba single tap (E4)"),
+    10: ("mode_ldac", "Hi-Res golden sparkle triad (C6-E6-G6)"),
+    11: ("mode_le_audio", "Clean modern interval (A5 -> E6)"),
+    12: ("mode_auracast", "Broadcast beacon triad (G5-C6-D6)"),
+    13: ("volume_limit", "Subtle soft boundary tick (G6)"),
+    14: ("gesture_tick", "<40 ms crisp tactile micro-click (Nod/Shake/Double-Tap)"),
+    15: ("low_battery", "Gentle warm double chime (E4-C4)"),
+    16: ("dfu_or_ota", "Service mode ascending triad (D5-F#5-A5)"),
+}
+
+# Safe unmapped GPIO LED candidates (forbidding PC07 RF bond, PC03 hold, PC01 IMU, PB01..03, ADC0..4)
+S40_SAFE_LED_PINS: dict[str, int] = {
+    "PC02": 34,
+    "PA00": 0,
+    "PB00": 16,
+    "PB04": 20,
+    "PC00": 32,
+    "PC05": 37,
+    "PC06": 38,
+    "PD00": 48,
+    "PD01": 49,
+    "PD05": 53,
+    "PD06": 54,
+}
 
 
 @dataclass
@@ -179,7 +217,11 @@ def format_crash_record(
     bank_label = (
         "Bank 1 (0x001000)"
         if rec.active_bank_base == 0x001000
-        else ("Bank 2 (0x0FB000)" if rec.active_bank_base == 0x0FB000 else f"0x{rec.active_bank_base:06x}")
+        else (
+            "Bank 2 (0x0FB000)"
+            if rec.active_bank_base == 0x0FB000
+            else f"0x{rec.active_bank_base:06x}"
+        )
     )
     reti_sym = f" ({syms[rec.reti]})" if rec.reti in syms else ""
     rets_sym = f" ({syms[rec.rets]})" if rec.rets in syms else ""
@@ -220,7 +262,76 @@ def build_hid_dfu_escape_report(report_id: int = 0x00, report_len: int = 64) -> 
     return bytes(buf)
 
 
+def build_led_probe_cdc_command(pin_spec: str | None = None) -> str:
+    """Format a safe `led_probe [pin]` CDC command, validating against forbidden pins."""
+    if pin_spec is None or pin_spec.strip() == "" or pin_spec.strip().lower() == "next":
+        return "led_probe"
+    tok = pin_spec.strip().upper()
+    if tok in S40_SAFE_LED_PINS:
+        return f"led_probe {S40_SAFE_LED_PINS[tok]}"
+    try:
+        pin_num = int(tok, 0)
+    except ValueError as exc:
+        valid = ", ".join(f"{k}({v})" for k, v in S40_SAFE_LED_PINS.items())
+        raise ValueError(f"Unknown LED pin '{pin_spec}'. Safe candidates: {valid}") from exc
+    if pin_num not in S40_SAFE_LED_PINS.values():
+        valid = ", ".join(f"{k}({v})" for k, v in S40_SAFE_LED_PINS.items())
+        raise ValueError(
+            f"Refusing to probe GPIO {pin_num} (not in safe unmapped LED allowlist: {valid})"
+        )
+    return f"led_probe {pin_num}"
+
+
+def resolve_tone_cdc_command(cue_spec: str) -> str:
+    """Resolve a numeric ID (`1..16`), symbolic name (`power_on`, `s40_cue_anc_on`), or `all`."""
+    tok = cue_spec.strip().lower()
+    if tok == "all":
+        return "tone all"
+    if tok.startswith("s40_cue_"):
+        tok = tok[len("s40_cue_") :]
+    for cid, (name, _desc) in S40_CUE_CATALOG.items():
+        if tok == name:
+            return f"tone {cid}"
+    try:
+        cid = int(tok, 0)
+    except ValueError as exc:
+        names = ", ".join(f"{k}={v[0]}" for k, v in S40_CUE_CATALOG.items())
+        raise ValueError(f"Unknown audio cue '{cue_spec}'. Valid cues: all, {names}") from exc
+    if cid not in S40_CUE_CATALOG:
+        raise ValueError(f"Audio cue ID {cid} out of range (expected 1..16 or 'all')")
+    return f"tone {cid}"
+
+
+def send_cdc_command_once(port: str | None, command: str, baud: int = 115200, timeout: float = 1.0) -> int:
+    resolved_port = port or auto_discover_cdc_port()
+    if not resolved_port:
+        print("No USB-C CDC ACM port found (/dev/cu.usbmodem* or /dev/ttyACM*).", file=sys.stderr)
+        return 1
+    try:
+        import serial  # type: ignore[import-not-found]
+    except ImportError:
+        print(
+            f"Detected port {resolved_port}; install pyserial (`pip install pyserial`) "
+            f"or echo '{command}' > {resolved_port}.",
+            file=sys.stderr,
+        )
+        return 1
+
+    with serial.Serial(resolved_port, baudrate=baud, timeout=0.2) as ser:
+        ser.write((command.strip() + "\n").encode("utf-8"))
+        ser.flush()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            line = ser.readline()
+            if line:
+                print(redact_pii(line.decode("utf-8", errors="replace")), end="")
+    return 0
+
+
 def cmd_console(args: argparse.Namespace) -> int:
+    if args.send:
+        return send_cdc_command_once(args.port, args.send, baud=args.baud, timeout=args.timeout)
+
     port = args.port or auto_discover_cdc_port()
     if not port:
         print("No USB-C CDC ACM port found (/dev/cu.usbmodem* or /dev/ttyACM*).", file=sys.stderr)
@@ -235,16 +346,6 @@ def cmd_console(args: argparse.Namespace) -> int:
         return 1
 
     with serial.Serial(port, baudrate=args.baud, timeout=0.2) as ser:
-        if args.send:
-            ser.write((args.send.strip() + "\n").encode("utf-8"))
-            ser.flush()
-            deadline = time.monotonic() + args.timeout
-            while time.monotonic() < deadline:
-                line = ser.readline()
-                if line:
-                    print(redact_pii(line.decode("utf-8", errors="replace")), end="")
-            return 0
-
         print(f"Connected to S40 USB-C CDC console on {port} (Ctrl-C to exit)...")
         try:
             while True:
@@ -254,6 +355,70 @@ def cmd_console(args: argparse.Namespace) -> int:
         except KeyboardInterrupt:
             print("\nDisconnected.")
     return 0
+
+
+def cmd_led_probe(args: argparse.Namespace) -> int:
+    if args.list:
+        print("Safe S40 LED Probe Allowlist (2.4 mA current-limited -> High-Z restore):")
+        for name, gpio_id in S40_SAFE_LED_PINS.items():
+            primary = " [Primary S40 candidate]" if name == "PC02" else ""
+            print(f"  {name:4s} -> GPIO {gpio_id:2d}{primary}")
+        return 0
+
+    try:
+        cdc_cmd = build_led_probe_cdc_command(args.pin)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    if args.dry_run:
+        print(f"DRY-RUN CDC LED Probe: {cdc_cmd}")
+        return 0
+
+    if args.interactive and args.pin is None:
+        print(
+            "Interactive S40 LED Probe: press [Enter] to pulse next safe pin, "
+            "type a pin name (e.g. PC02), or 'q' to quit."
+        )
+        while True:
+            try:
+                user_in = input("led-probe> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return 0
+            if user_in.lower() in ("q", "quit", "exit"):
+                return 0
+            try:
+                step_cmd = build_led_probe_cdc_command(user_in if user_in else None)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                continue
+            rc = send_cdc_command_once(args.port, step_cmd, baud=args.baud, timeout=args.timeout)
+            if rc != 0:
+                return rc
+
+    return send_cdc_command_once(args.port, cdc_cmd, baud=args.baud, timeout=args.timeout)
+
+
+def cmd_tone(args: argparse.Namespace) -> int:
+    if args.list or args.cue is None:
+        print("S40 Zero-DC Polyphonic Audio Cues (1..16):")
+        for cid, (name, desc) in S40_CUE_CATALOG.items():
+            print(f"  {cid:2d}  {name:18s}  {desc}")
+        return 0 if args.list else 2
+
+    try:
+        cdc_cmd = resolve_tone_cdc_command(args.cue)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    if args.dry_run:
+        print(f"DRY-RUN CDC Tone Audition: {cdc_cmd}")
+        return 0
+
+    timeout = max(args.timeout, 8.0 if cdc_cmd == "tone all" else 1.2)
+    return send_cdc_command_once(args.port, cdc_cmd, baud=args.baud, timeout=timeout)
 
 
 def cmd_dfu(args: argparse.Namespace) -> int:
@@ -280,10 +445,7 @@ def cmd_dfu(args: argparse.Namespace) -> int:
     # 2. Fallback to USB-C CDC ACM `dfu\n` command
     port = args.port or auto_discover_cdc_port()
     if port:
-        args.send = "dfu"
-        args.baud = 115200
-        args.timeout = 0.5
-        return cmd_console(args)
+        return send_cdc_command_once(port, "dfu", baud=115200, timeout=0.5)
 
     print(
         "No active S40 Custom HID or CDC device found. Hardware fallback: "
@@ -306,20 +468,62 @@ def cmd_crash(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Haylou S40 USB-C Rescue, Live CDC Console & Crash-Dump Symbolication CLI."
+        description="Haylou S40 USB-C Rescue, Live CDC Console, LED Probe, Cue Synth & Crash Decoder CLI."
     )
     sub = parser.add_subparsers(dest="subcmd", required=True)
 
     p_con = sub.add_parser("console", help="Stream live USB-C CDC ACM logs or run a shell command")
     p_con.add_argument("--port", type=str, default=None, help="Serial device path (auto-detected if omitted)")
     p_con.add_argument("--baud", type=int, default=115200, help="Baud rate")
-    p_con.add_argument("--send", type=str, default=None, help="Send single CDC command (status, crash, rollback, dfu)")
+    p_con.add_argument(
+        "--send",
+        type=str,
+        default=None,
+        help="Send single CDC command (help, status, crash, rollback, dfu, led_probe, tone)",
+    )
     p_con.add_argument("--timeout", type=float, default=1.0, help="Read timeout in seconds when using --send")
 
-    p_crash = sub.add_parser("crash", help="Decode and symbolicate 0x1F4000 crash records")
+    p_led = sub.add_parser(
+        "led-probe",
+        help="Safely pulse unmapped S40 LED GPIO candidates (2.4 mA -> High-Z) over USB-C CDC",
+    )
+    p_led.add_argument(
+        "pin",
+        nargs="?",
+        default=None,
+        help="Optional safe pin name/number (e.g. PC02, PA00, 34); omit to step next candidate",
+    )
+    p_led.add_argument("--interactive", "-i", action="store_true", help="Interactive [Enter]-to-step loop")
+    p_led.add_argument("--list", action="store_true", help="List safe unmapped GPIO candidates and exit")
+    p_led.add_argument("--port", type=str, default=None, help="Serial device path")
+    p_led.add_argument("--baud", type=int, default=115200, help="Baud rate")
+    p_led.add_argument("--timeout", type=float, default=1.2, help="Response timeout in seconds")
+    p_led.add_argument("--dry-run", action="store_true", help="Validate & print CDC command without opening serial")
+
+    p_tone = sub.add_parser(
+        "tone",
+        help="Audition S40 polyphonic audio cues (1..16, symbolic name, or 'all') over USB-C CDC",
+    )
+    p_tone.add_argument(
+        "cue",
+        nargs="?",
+        default=None,
+        help="Cue ID (1..16), symbolic name (e.g. power_on, anc_on, mode_ldac), or 'all'",
+    )
+    p_tone.add_argument("--list", action="store_true", help="List all 16 S40 audio cues and exit")
+    p_tone.add_argument("--port", type=str, default=None, help="Serial device path")
+    p_tone.add_argument("--baud", type=int, default=115200, help="Baud rate")
+    p_tone.add_argument("--timeout", type=float, default=1.2, help="Response timeout in seconds")
+    p_tone.add_argument("--dry-run", action="store_true", help="Validate & print CDC command without opening serial")
+
+    p_crash = sub.add_parser(
+        "crash",
+        aliases=["crash-decode"],
+        help="Decode and symbolicate 0x1F4000 crash records",
+    )
     p_crash.add_argument("file", type=Path, help="Path to 128 B record, 4 KB sector, or 2 MB NOR flash dump")
-    p_crash.add_argument("--elf", type=Path, default=None, help="Optional sdk.elf for addr2line/llvm-symbolizer")
-    p_crash.add_argument("--lst", type=Path, default=None, help="Optional sdk.lst disassembly for symbol lookup")
+    p_crash.add_argument("--elf", type=Path, default=None, help="Optional s40_sdk.elf for addr2line/llvm-symbolizer")
+    p_crash.add_argument("--lst", type=Path, default=None, help="Optional s40_sdk.lst disassembly for symbol lookup")
 
     p_dfu = sub.add_parser("dfu", help="Reboot S40 into MaskROM USB ISP DFU via Custom HID or CDC")
     p_dfu.add_argument("--vid", type=lambda x: int(x, 0), default=DEFAULT_USB_VID, help="USB Vendor ID")
@@ -330,7 +534,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.subcmd == "console":
         return cmd_console(args)
-    if args.subcmd == "crash":
+    if args.subcmd == "led-probe":
+        return cmd_led_probe(args)
+    if args.subcmd == "tone":
+        return cmd_tone(args)
+    if args.subcmd in ("crash", "crash-decode"):
         return cmd_crash(args)
     if args.subcmd == "dfu":
         return cmd_dfu(args)

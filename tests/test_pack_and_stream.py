@@ -269,6 +269,31 @@ class TestPackAndStream(unittest.TestCase):
         self.assertEqual(len(hid_pkt), 64)
         self.assertEqual(hid_pkt[:4], bytes([0x53, 0x34, 0x30, 0xDF]))
 
+    def test_07_usb_rescue_led_probe_and_tone_subcommands(self) -> None:
+        self.assertEqual(rescue.build_led_probe_cdc_command(None), "led_probe")
+        self.assertEqual(rescue.build_led_probe_cdc_command("PC02"), "led_probe 34")
+        self.assertEqual(rescue.build_led_probe_cdc_command("34"), "led_probe 34")
+        # Forbidden pins (PC07=39 RF bond, PC03=35 hold, PC01=33 IMU, PB01=17 ADKEY, PA05=5 mic)
+        for forbidden in ("PC07", "39", "PC03", "35", "PC01", "33", "PB01", "17", "5"):
+            with self.assertRaises(ValueError):
+                rescue.build_led_probe_cdc_command(forbidden)
+
+        self.assertEqual(rescue.resolve_tone_cdc_command("1"), "tone 1")
+        self.assertEqual(rescue.resolve_tone_cdc_command("power_on"), "tone 1")
+        self.assertEqual(rescue.resolve_tone_cdc_command("S40_CUE_MODE_LDAC"), "tone 10")
+        self.assertEqual(rescue.resolve_tone_cdc_command("16"), "tone 16")
+        self.assertEqual(rescue.resolve_tone_cdc_command("all"), "tone all")
+        for bad_cue in ("0", "17", "nonexistent"):
+            with self.assertRaises(ValueError):
+                rescue.resolve_tone_cdc_command(bad_cue)
+
+        self.assertEqual(rescue.main(["led-probe", "--dry-run"]), 0)
+        self.assertEqual(rescue.main(["led-probe", "PC02", "--dry-run"]), 0)
+        self.assertEqual(rescue.main(["led-probe", "--list"]), 0)
+        self.assertEqual(rescue.main(["tone", "anc_on", "--dry-run"]), 0)
+        self.assertEqual(rescue.main(["tone", "all", "--dry-run"]), 0)
+        self.assertEqual(rescue.main(["tone", "--list"]), 0)
+
     def test_06_compile_stream_bin_verify_if_present(self) -> None:
         compiler = TOOLS_DIR / "compile_stream_bin.py"
         if compiler.is_file():
