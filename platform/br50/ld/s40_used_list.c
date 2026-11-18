@@ -7,6 +7,10 @@
  */
 
 app_main
+setup_arch
+cpu_assert
+s40_wrap_power_early_flowing
+__wrap_exception_analyze
 s40_early_boot
 s40_app_init
 s40_app_tick

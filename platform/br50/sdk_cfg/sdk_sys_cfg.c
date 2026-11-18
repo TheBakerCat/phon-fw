@@ -24,10 +24,13 @@ extern void s40_app_tick(void);
 
 extern void board_power_init(void);
 extern void s40_br50_usb_early_attach(void);
+extern void s40_boot_diag_stage(uint8_t stage, const char *label);
+extern void s40_boot_diag_usb_handover(void);
+extern void s40_boot_diag_led_blink(uint8_t count);
 extern void cfg_file_parse(u8 idx) __attribute__((weak));
 
 /* Core system.a / cpu.a / vm.a / OTA-deblobbed runtime flags */
-const int config_asser                                = 0; /* Route WDT to P11 HW reset */
+const int config_asser                                = 1; /* Route SDK ASSERTs into cpu_assert() broadcaster */
 const int config_printf_time                          = 0;
 const int config_exception_reset_enable               = 1;
 const int CONFIG_LOG_OUTPUT_ENABLE                    = 0;
@@ -100,27 +103,33 @@ void s40_br50_sys_cfg_anchor(void)
 static void s40_app_core_task(void *priv)
 {
     (void)priv;
+    s40_boot_diag_stage(4u, "app_core");
     if (cfg_file_parse != NULL) {
         cfg_file_parse(0u);
     }
+    s40_boot_diag_stage(5u, "early_initcall");
     do_early_initcall();
 
-    /* Boot P11 (3.5.2), DCDC triple-buck, adaptive DVDD, and GPADC BEFORE platform_initcall */
-    clk_voltage_init(CLOCK_MODE_ADAPTIVE, DVDD_VOL_1100V);
+    /* Boot P11 (3.5.2), DCDC dual-buck mode 6, and GPADC BEFORE platform_initcall */
+    s40_boot_diag_stage(6u, "board_power_init");
     board_power_init();
+    s40_boot_diag_stage(7u, "gpadc_charge_init");
     gpadc_init();
 
     do_platform_initcall();
+    s40_boot_diag_stage(8u, "late_initcall");
     do_initcall();
     do_module_initcall();
     do_late_initcall();
 
-    /* Attach Full-Speed USB SIE first so SOF/RESET host detection & CDC/HID rescue are live */
+    /* Cleanly hand USB D+/D- from 115200 UART beacon over to Full-Speed USB SIE */
+    s40_boot_diag_usb_handover();
     s40_br50_usb_early_attach();
 
     /* Run ADKEY rescue chord & tentative boot guard AFTER gpadc_init() & USB SOF check */
     s40_early_boot();
     (void)s40_app_init();
+    s40_boot_diag_led_blink(2u);
 
     while (1) {
         s40_app_tick();
@@ -133,6 +142,7 @@ void app_main(void)
 {
     /* Immediately latch PC03 HIGH after power_early_flowing() (WDT_16S already set in setup_arch) */
     s40_hal_gpio_configure(S40_BR50_PIN_POWER_HOLD_PC03, S40_GPIO_OUT_HIGH);
+    s40_boot_diag_stage(3u, "app_main");
     s40_br50_sys_cfg_anchor();
     (void)task_create(s40_app_core_task, NULL, "app_core");
     os_start();

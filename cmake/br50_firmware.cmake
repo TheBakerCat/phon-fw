@@ -170,7 +170,7 @@ target_compile_definitions(s40_sdk_glue PRIVATE
 )
 set_source_files_properties(
     "${JIELI_SDK_ROOT}/cpu/br50/setup.c"
-    PROPERTIES COMPILE_DEFINITIONS "exception_analyze_user_callback=sdk_unused_exception_cb"
+    PROPERTIES COMPILE_DEFINITIONS "exception_analyze_user_callback=sdk_unused_exception_cb;setup_arch=sdk_orig_setup_arch;cpu_assert=sdk_unused_cpu_assert;power_early_flowing=s40_wrap_power_early_flowing"
 )
 
 # Pruned essential static archives ONLY:
@@ -272,6 +272,7 @@ add_custom_command(
             --plugin-opt=-pi32v2-csync-before-rti=true
             --sort-common
             --gc-sections
+            --wrap=exception_analyze
             --start-group
             ${_S40_BR50_BACKEND_INPUT}
             $<TARGET_LINKER_FILE:s40_app>

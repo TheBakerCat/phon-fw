@@ -75,6 +75,7 @@ target_compile_options(s40_br50_sdk_usb PRIVATE
 )
 
 add_library(s40_platform_br50 STATIC
+    boot_diag.c
     sdk_cfg/sdk_sys_cfg.c
     sdk_cfg/sdk_log_tags.c
     sdk_cfg/sdk_media_cfg.c
