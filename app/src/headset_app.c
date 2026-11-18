@@ -96,7 +96,12 @@ int s40_app_init(void)
 
     /* Bring up USB-C CDC + Custom HID FIRST so host rescue console is live immediately */
     (void)s40_usb_console_init();
-    s40_usb_console_poll(s40_hal_pm_is_vbus_present());
+    const bool boot_vbus = s40_hal_pm_is_vbus_present();
+    s40_usb_console_poll(boot_vbus);
+    if (boot_vbus) {
+        s40_hal_wdt_kick();
+        s40_hal_delay_ms(250u);
+    }
 
     /* Fault-isolate upper Audio/ANC, IMU, and BT bring-up so USB-C stays alive on any error */
     int aud_rc = s40_audio_router_init();

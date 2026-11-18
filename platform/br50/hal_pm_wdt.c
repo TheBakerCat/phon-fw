@@ -98,8 +98,8 @@ bool s40_hal_pm_is_vbus_present(void)
 
 int s40_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_t full_v_enum)
 {
-    /* CRITICAL HARDWARE SAFETY INVARIANT: never exceed 20 mA / 4.20 V on internal PMU */
-    if (max_ma > S40_CHARGER_MAX_SAFE_MA || full_v_enum > S40_CHARGER_MAX_FULL_V_ENUM) {
+    /* CRITICAL HARDWARE SAFETY INVARIANT: S40 has no DCDC09 buck (must be 6), <= 20 mA / 4.20 V */
+    if (dcdc_mode != 6u || max_ma > S40_CHARGER_MAX_SAFE_MA || full_v_enum > S40_CHARGER_MAX_FULL_V_ENUM) {
         return S40_ERR_ARG;
     }
 

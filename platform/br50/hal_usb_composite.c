@@ -164,6 +164,27 @@ static void s40_cdc_rx_wakeup(struct usb_device_t *dev, u32 num)
     (void)num;
 }
 
+/*
+ * Wrap SDK cdc_desc_config (62 bytes) to insert the mandatory 4-byte USB PSTN120
+ * Abstract Control Management Functional Descriptor (04 24 02 02) right after
+ * cdc_head_desc (offset 22) and set 16 ms Interrupt IN interval so macOS
+ * AppleUSBACMControl always enumerates /dev/cu.usbmodem* cleanly.
+ */
+static u32 s40_cdc_acm_desc_config(const usb_dev usb_id, u8 *ptr, u32 *cur_itf)
+{
+    const u32 n = cdc_desc_config(usb_id, ptr, cur_itf);
+    if (n == 62u) {
+        memmove(ptr + 26u, ptr + 22u, 40u);
+        ptr[22] = 0x04u; /* bFunctionLength = 4 */
+        ptr[23] = 0x24u; /* CS_INTERFACE */
+        ptr[24] = 0x02u; /* ACM Functional Descriptor subtype */
+        ptr[25] = 0x02u; /* bmCapabilities: Set_Line_Coding / Set_Control_Line_State */
+        ptr[42] = 0x10u; /* EP2 IN Interrupt bInterval = 16 ms */
+        return 66u;
+    }
+    return n;
+}
+
 static u8 s40_usb_lp_idle_query(void)
 {
     return (g_usb_enumerated || s40_hal_pm_is_vbus_present()) ? 0u : 1u;
@@ -186,6 +207,7 @@ void s40_hal_usb_poll_vbus(bool vbus_present)
     if (vbus_present) {
         g_vbus_absent_ticks = 0u;
         if (!g_usb_enumerated && usb_device_mode(0, CDC_CLASS | CUSTOM_HID_CLASS) == 0) {
+            usb_add_desc_config(0u, 1u, s40_cdc_acm_desc_config);
             (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
             cdc_set_wakeup_handler(0u, s40_cdc_rx_wakeup);
             custom_hid_set_rx_hook(NULL, s40_custom_hid_rx_trampoline);

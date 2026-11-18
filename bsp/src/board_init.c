@@ -33,11 +33,15 @@ uint32_t s40_bsp_early_rescue_check(void)
     s40_hal_gpio_configure(S40_PIN_POWER_HOLD, S40_GPIO_OUT_HIGH);
     s40_hal_wdt_arm_hw_reset_8s();
 
-    /* 2. Enable PB01 ADKEY 10k pull-up + SARADC channel for pre-OS chord check */
+    /* 2. Enable PB01 ADKEY 10k pull-up + SARADC channel and settle RC filter */
     s40_hal_gpio_configure(S40_PIN_ADKEY, S40_GPIO_IN_PU10K);
     s40_hal_adc_enable_pin(S40_PIN_ADKEY);
+    s40_hal_delay_us(5000u);
 
-    const uint32_t keys = s40_adkey_read_mask();
+    const uint32_t k1   = s40_adkey_read_mask();
+    s40_hal_delay_us(2000u);
+    const uint32_t k2   = s40_adkey_read_mask();
+    const uint32_t keys = (k1 == k2) ? k1 : S40_KEY_NONE;
     const bool vbus     = s40_hal_pm_is_vbus_present();
 
     /*
@@ -87,7 +91,7 @@ int s40_bsp_init(void)
     s40_hal_gpio_configure(S40_PIN_IMU_VDD_EN, S40_GPIO_OUT_HIGH);
     (void)s40_hal_i2c_init(S40_PIN_I2C0_SCL, S40_PIN_I2C0_SDA);
 
-    /* 6. Initialize triple-buck DCDC (mode 7) and <= 20 mA VPWR sense charger */
+    /* 6. Initialize dual-buck DCDC (mode 6: DCDC18+DCDC12) and <= 20 mA VPWR sense charger */
     return s40_hal_pm_init_rails_and_charger(S40_PMU_DCDC_TYPE,
                                              S40_CHARGER_MAX_MA,
                                              S40_CHARGER_FULL_V_ENUM);

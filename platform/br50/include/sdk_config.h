@@ -10,7 +10,7 @@
 #define TCFG_CLOCK_OSC_HZ                       24000000
 #define TCFG_LOWPOWER_OSC_TYPE                  0   /* OSC_TYPE_LRC */
 #define TCFG_LOWPOWER_POWER_SEL                 PWR_DCDC15
-#define TCFG_DCDC_TYPE                          7   /* PWR_DCDC18_DCDC12_DCDC09 */
+#define TCFG_DCDC_TYPE                          6   /* PWR_DCDC18_DCDC12 (S40 has no DCDC09 inductor; DVDD shorted to DVDD2) */
 #define TCFG_LOWPOWER_VDDIOM_LEVEL              7   /* 2.8 V */
 #define TCFG_LOWPOWER_VDDIOW_LEVEL              6   /* 2.7 V */
 #define TCFG_LOWPOWER_VDDIO_KEEP                1

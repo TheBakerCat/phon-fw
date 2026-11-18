@@ -26,6 +26,8 @@
 #include "audio_dac.h"
 #include "audio_adc.h"
 #include "asm/audio_common.h"
+#include "asm/lpower_mem.h"
+#include "effects/audio_eq.h"
 
 #define S40_JL_EQ_TIER1_SRAM_BASE 0x002F0000u
 #define S40_JL_EQ_TIER1_SLOTS     20u
@@ -78,22 +80,21 @@ static struct audio_dac_channel g_cue_dac_ch;
 static bool g_dac_ready      = false;
 static bool g_cue_ch_opened  = false;
 
+void dac_power_on_hook(void)  { dev_mem_exit_low_power(DEV_DAC, DEV_MODE_PSD); }
+void dac_power_off_hook(void) { dev_mem_enter_low_power(DEV_DAC, DEV_MODE_PSD); }
+
 void audio_dac_ch_mute_notify(u8 mute_state, u8 step)
 {
-    if (audio_anc_dac_mute_notify != NULL) {
-        audio_anc_dac_mute_notify(mute_state, step);
-    }
+    if (audio_anc_dac_mute_notify != NULL) { audio_anc_dac_mute_notify(mute_state, step); }
 }
 
 int s40_hal_audio_init_diff_dac(void)
 {
-    if (g_dac_ready) {
-        return S40_OK;
-    }
+    if (g_dac_ready) { return S40_OK; }
     s40_br50_media_cfg_anchor();
-
     JL_WL_AUD->CON0 = 1u;
     audio_general_init();
+    (void)audio_eq_lib_init();
     audio_adc_init(&adc_hdl, &adc_private_param);
 
     audio_common_param_t common_param;
@@ -220,6 +221,8 @@ int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],
     if (count > S40_JL_EQ_MAX_BANDS || (count > 0u && (slots_l == NULL || slots_r == NULL))) {
         return S40_ERR_ARG;
     }
+    /* Wake DEV_EQ dedicated SRAM (0x002F0000..0x002F027F) before staging slots */
+    dev_mem_exit_low_power(DEV_EQ, DEV_MODE_NAP);
     const float gl = powf(10.0f, preamp_l_db * 0.05f);
     const float gr = powf(10.0f, preamp_r_db * 0.05f);
 
@@ -227,15 +230,12 @@ int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],
         s40_jleq_hw_slot_t *sl = s40_jleq_slot_ptr(b * 2u);
         s40_jleq_hw_slot_t *sr = s40_jleq_slot_ptr(b * 2u + 1u);
         for (size_t k = 0u; k < 5u; k++) {
-            const float scale_l = (b == 0u && k == 0u) ? gl : 1.0f;
-            const float scale_r = (b == 0u && k == 0u) ? gr : 1.0f;
-            sl->coeff[k] = slots_l[b][k] * scale_l;
-            sr->coeff[k] = slots_r[b][k] * scale_r;
+            sl->coeff[k] = slots_l[b][k] * ((b == 0u && k == 0u) ? gl : 1.0f);
+            sr->coeff[k] = slots_r[b][k] * ((b == 0u && k == 0u) ? gr : 1.0f);
         }
     }
+    /* Stage Tier-2 spill base; NEVER assert JL_EQ->CON0 BIT(0) (EQ_START) without active DMA */
     JL_EQ->FLT_ADR = (u32)(uintptr_t)g_jleq_tier2_spill;
-    JL_EQ->CON1    = (u32)(count * 2u);
-    JL_EQ->CON0   |= 1u;
     return S40_OK;
 }
 

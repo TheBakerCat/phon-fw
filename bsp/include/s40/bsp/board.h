@@ -23,7 +23,7 @@ uint32_t s40_bsp_early_rescue_check(void);
 /*
  * Latches PC03 power hold HIGH, places PA05/PA06 and all 11 unmapped pins in
  * High-Z (leaving PC07 untouched), enables PB01 ADKEY + PC04 wake + PC01 IMU
- * rail + PB03/PB02 I2C0, and initializes triple-buck DCDC + <= 20 mA charger.
+ * rail + PB03/PB02 I2C0, and initializes dual-buck DCDC (mode 6) + <= 20 mA charger.
  */
 int s40_bsp_init(void);
 

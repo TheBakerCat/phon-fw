@@ -100,10 +100,13 @@ _Static_assert((S40_FLASH_CRASH_SECTOR_ADDR + S40_FLASH_SECTOR_SIZE) <= S40_FLAS
 /* ==========================================================================
  * 3. PMU, Capless Differential DAC & <= 20 mA Charger Safety Invariants
  * ========================================================================== */
-#define S40_PMU_DCDC_TYPE               7u    /* PWR_DCDC18_DCDC12_DCDC09 */
+#define S40_PMU_DCDC_TYPE               6u    /* PWR_DCDC18_DCDC12 (DCDC09 unpopulated; DVDD shorted to DVDD2) */
 #define S40_CHARGER_FULL_V_ENUM         8u    /* <= 4.20 V (CHARGE_FULL_V_4199) */
 #define S40_CHARGER_MAX_MA              20u   /* <= 20 mA VPWR sense ceiling */
 #define S40_DAC_VCM_CAP_EN              0u    /* Capless differential speaker */
+
+_Static_assert(S40_PMU_DCDC_TYPE == 6u,
+               "S40 safety invariant: DCDC09 is unpopulated; must use PWR_DCDC18_DCDC12 (6)");
 
 _Static_assert(S40_CHARGER_MAX_MA <= 20u,
                "S40 safety invariant: internal charger current must stay <= 20 mA");
