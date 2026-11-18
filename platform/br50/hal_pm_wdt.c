@@ -1,0 +1,146 @@
+/*
+ * JL7083F6 (br50) PMU, DCDC, Safe <=20 mA Charger Guard, P11 HW WDT & MaskROM DFU HAL
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "s40/hal/types.h"
+#include "s40/hal/gpio.h"
+#include "s40/hal/pm.h"
+
+#include "app_config.h"
+#include "system/includes.h"
+#include "asm/power_interface.h"
+#include "asm/charge.h"
+
+#define S40_P11_WDT_CON0_ADDR         0x00F2A800u
+#define S40_P11_WDT_INT_MODE_BIT      (1u << 6)
+#define S40_UPGRADE_USB_MASKROM_KEY   2u
+#define S40_CHARGER_MAX_SAFE_MA       20u
+#define S40_CHARGER_MAX_FULL_V_ENUM   8u /* CHARGE_FULL_V_4199 (<= 4.20 V) */
+
+extern void s40_br50_sys_cfg_anchor(void);
+extern void s40_br50_p11_set_sf_keep(bool keep_p11_alive);
+extern int  s40_br50_p11_stage_wom(uint8_t wom_thr_mg, int detected_int_pin);
+extern void gpio_config_soft_poweroff(void);
+
+extern unsigned long jiffies_msec(void);
+extern void udelay(u32 us);
+extern void mdelay(u32 ms);
+extern void ram_protect_close(void) __attribute__((weak));
+extern void nvram_set_boot_state(u32 state);
+
+uint32_t s40_hal_uptime_ms(void)
+{
+    return (uint32_t)jiffies_msec();
+}
+
+void s40_hal_delay_us(uint32_t us)
+{
+    udelay(us);
+}
+
+void s40_hal_delay_ms(uint32_t ms)
+{
+    if (os_task_get_handle("app_core") != NULL && ms >= 10u) {
+        os_time_dly((int)(ms / 10u));
+    } else {
+        mdelay(ms);
+    }
+}
+
+void s40_hal_wdt_arm_hw_reset_8s(void)
+{
+    s40_br50_sys_cfg_anchor();
+    wdt_init(WDT_8S);
+    /* Force P11 WDT bit 6 = 0 so timeout triggers immediate hardware reset, never IRQ trap */
+    volatile uint32_t *p11_wdt_con0 = (volatile uint32_t *)(uintptr_t)S40_P11_WDT_CON0_ADDR;
+    *p11_wdt_con0 &= ~S40_P11_WDT_INT_MODE_BIT;
+    wdt_enable();
+    wdt_clear();
+}
+
+void s40_hal_wdt_kick(void)
+{
+    wdt_clear();
+}
+
+bool s40_hal_pm_is_vbus_present(void)
+{
+    if (LVCMP_DET_GET() != 0) {
+        return true;
+    }
+    return get_charge_online_flag() != 0u;
+}
+
+int s40_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_t full_v_enum)
+{
+    /* CRITICAL HARDWARE SAFETY INVARIANT: never exceed 20 mA / 4.20 V on internal PMU */
+    if (max_ma > S40_CHARGER_MAX_SAFE_MA || full_v_enum > S40_CHARGER_MAX_FULL_V_ENUM) {
+        return S40_ERR_ARG;
+    }
+
+    power_set_dcdc_type((enum POWER_DCDC_TYPE)dcdc_mode);
+
+    const struct charge_platform_data chg_cfg = {
+        .charge_en          = (max_ma > 0u) ? 1u : 0u,
+        .charge_poweron_en  = 1u,
+        .charge_full_V      = full_v_enum,
+        .charge_full_mA     = CHARGE_FC_IS_CC_DIV_10,
+        .charge_mA          = max_ma,
+        .charge_trickle_mA  = (uint16_t)((max_ma >= 10u) ? (max_ma / 2u) : max_ma),
+        .ldo5v_pulldown_en  = 1u,
+        .ldo5v_pulldown_lvl = CHARGE_PULLDOWN_100K,
+        .ldo5v_pulldown_keep = 0u,
+        .ldo5v_off_filter   = 50u,
+        .ldo5v_on_filter    = 50u,
+        .ldo5v_keep_filter  = 100u,
+        .charge_full_filter = 100u,
+    };
+    (void)charge_init(&chg_cfg);
+    return S40_OK;
+}
+
+void s40_hal_pm_reboot_system(void)
+{
+    cpu_reset();
+}
+
+void s40_hal_pm_reboot_maskrom_dfu(void)
+{
+    local_irq_disable();
+    if (ram_protect_close != NULL) {
+        ram_protect_close();
+    }
+    nvram_set_boot_state(S40_UPGRADE_USB_MASKROM_KEY);
+    cpu_reset();
+}
+
+int s40_hal_p11_stage_wom_watch(uint8_t wom_thr_mg, int detected_int_pin)
+{
+    return s40_br50_p11_stage_wom(wom_thr_mg, detected_int_pin);
+}
+
+void s40_hal_pm_enter_smart_soff(void)
+{
+    s40_br50_p11_set_sf_keep(true);
+    (void)power_control(PCONTROL_SF_VDDIO_KEEP, VDDIO_KEEP_TYPE_PG);
+    (void)power_control(PCONTROL_SF_KEEP_LRC, 1u);
+    (void)power_control(PCONTROL_SF_KEEP_NVDD, 1u);
+    (void)power_control(PCONTROL_SF_KEEP_PVDD, 1u);
+    gpio_config_soft_poweroff();
+    power_set_soft_poweroff();
+}
+
+void s40_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
+{
+    s40_br50_p11_set_sf_keep(false);
+    s40_hal_gpio_configure(imu_pwr_pin, S40_GPIO_OUT_LOW);
+    s40_hal_gpio_configure(hold_pin, S40_GPIO_OUT_LOW);
+    (void)power_control(PCONTROL_SF_KEEP_LRC, 0u);
+    (void)power_control(PCONTROL_SF_KEEP_NVDD, 0u);
+    gpio_config_soft_poweroff();
+    power_set_soft_poweroff();
+}

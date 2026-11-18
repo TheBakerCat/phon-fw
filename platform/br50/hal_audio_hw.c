@@ -1,0 +1,257 @@
+/*
+ * JL7083F6 (br50) Real Differential Capless JL_AUDDAC + Cue Channel + 64-Band JL_EQ + JL_ANC HAL
+ *
+ * Initializes audio_common_init (XOSC + eFuse VBG trim), differential capless
+ * dac_data (vcm_cap_en=0, DAC_MODE_DIFF=1, DAC_OUTPUT_LR), factory CFG_DAC_TRIM_INFO,
+ * a dedicated stereo PCM cue cfifo channel (16-bit -> 24-bit Q23), 2-tier JL_EQ
+ * hardware biquad slots (0x002F0000 + FLT_ADR spill), and hybrid ANC switching.
+ */
+
+#include <math.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "s40/hal/types.h"
+#include "s40/hal/adc.h"
+#include "s40/hal/pm.h"
+#include "s40/hal/audio_hw.h"
+
+#include "app_config.h"
+#include "system/includes.h"
+#include "syscfg_id.h"
+#include "media/includes.h"
+#include "media/audio_general.h"
+#include "audio_dac.h"
+#include "audio_adc.h"
+#include "asm/audio_common.h"
+
+#define S40_JL_EQ_TIER1_SRAM_BASE 0x002F0000u
+#define S40_JL_EQ_TIER1_SLOTS     20u
+#define S40_JL_EQ_MAX_BANDS       64u
+#define S40_CUE_CHUNK_FRAMES      64u
+
+extern void s40_br50_media_cfg_anchor(void);
+extern struct audio_dac_hdl dac_hdl;
+extern struct audio_adc_hdl adc_hdl;
+extern struct audio_adc_private_param adc_private_param;
+
+extern void audio_anc_common_param_init(void) __attribute__((weak));
+extern void audio_anc_dac_mute_notify(u8 mute_state, u8 step) __attribute__((weak));
+extern int anc_mode_switch(u8 mode, u8 tone_play) __attribute__((weak));
+extern void audio_anc_fade_ctr_set(int mode, int ch, u16 gain) __attribute__((weak));
+extern int audio_adt_env_ioctl(int cmd, int arg) __attribute__((weak));
+
+typedef struct {
+    float coeff[5]; /* {b0, b1, b2, a1, a2} */
+    float z1;
+    float z2;
+    float pad;
+} s40_jleq_hw_slot_t;
+
+_Static_assert(sizeof(s40_jleq_hw_slot_t) == 32u, "JL_EQ HW slot must be 32 bytes");
+
+static s40_jleq_hw_slot_t g_jleq_tier2_spill[108] __attribute__((aligned(32)));
+static struct dac_platform_data g_s40_dac_pdata = {
+    .vcm_cap_en      = 0u, /* Capless differential S40 speaker topology */
+    .power_on_mode   = 0u,
+    .performance_mode = DAC_MODE_HIGH_PERFORMANCE,
+    .hpvdd_sel       = DAC_HPVDD_18V,
+    .l_ana_gain      = 3u,
+    .r_ana_gain      = 3u,
+    .dcc_level       = 14u,
+    .bit_width       = DATA_BIT_WIDE_24BIT,
+    .fade_en         = 1u,
+    .fade_points     = 4u,
+    .fade_volume     = 1u,
+    .pa_isel0        = 4u,
+    .pa_isel1        = 6u,
+    .mute_delay_time = 20u,
+    .mute_delay_isel = 1u,
+    .fast_close      = 0u,
+    .dma_buf_time_ms = 50u,
+    .max_sample_rate = 96000u,
+};
+
+static struct audio_dac_channel g_cue_dac_ch;
+static bool g_dac_ready      = false;
+static bool g_cue_ch_opened  = false;
+
+void audio_dac_ch_mute_notify(u8 mute_state, u8 step)
+{
+    if (audio_anc_dac_mute_notify != NULL) {
+        audio_anc_dac_mute_notify(mute_state, step);
+    }
+}
+
+int s40_hal_audio_init_diff_dac(void)
+{
+    if (g_dac_ready) {
+        return S40_OK;
+    }
+    s40_br50_media_cfg_anchor();
+
+    JL_WL_AUD->CON0 = 1u;
+    audio_general_init();
+    audio_adc_init(&adc_hdl, &adc_private_param);
+
+    audio_common_param_t common_param;
+    memset(&common_param, 0, sizeof(common_param));
+    common_param.cic.en           = 1u;
+    common_param.cic.shift        = 15u;
+    common_param.drc.bypass       = 1u;
+    common_param.drc.threshold    = 1023u;
+    common_param.drc.ratio        = 64u;
+    common_param.drc.kneewidth    = 16u;
+    common_param.drc.attack_time  = 3u;
+    common_param.drc.release_time = 10u;
+    common_param.vbg_trim_value   = efuse_get_audio_vbg_trim();
+    if (common_param.vbg_trim_value == 0x1Fu) {
+        common_param.vbg_trim_value = 20u;
+    }
+    common_param.vbg_i_trim_value = (u8)((JL_ADDA->ADDA_CON0 >> 25u) & 0x0Fu);
+    if (common_param.vbg_i_trim_value == 0u) {
+        common_param.vbg_i_trim_value = 8u;
+    }
+    common_param.clock_mode = AUDIO_COMMON_CLK_DIF_XOSC;
+    audio_common_init(&common_param);
+    audio_common_clock_open();
+
+    const uint16_t hpvdd_mv = s40_hal_adc_read_hpvdd_mv();
+    g_s40_dac_pdata.hpvdd_sel = (hpvdd_mv > 1500u) ? DAC_HPVDD_18V : DAC_HPVDD_12V;
+    SFR(JL_ADDA->ADDA_CON0, 0, 1, 0);
+    SFR(JL_ADDA->ADDA_CON0, 3, 1, 0);
+    SFR(JL_ADDA->ADDA_CON0, 4, 3, 0);
+
+    if (audio_dac_init(&dac_hdl, &g_s40_dac_pdata) != 0) {
+        return S40_ERR_IO;
+    }
+    if (audio_anc_common_param_init != NULL) {
+        audio_anc_common_param_init();
+    }
+
+    struct audio_dac_trim dac_trim = {0, 0, 0};
+    if (syscfg_read(CFG_DAC_TRIM_INFO, &dac_trim, sizeof(dac_trim)) != (int)sizeof(dac_trim)) {
+        const s16 fallback = (JL_SYSTEM->CHIP_VER >= 0xA3u && JL_SYSTEM->CHIP_VER < 0xACu) ? -850 : 0;
+        dac_trim.left  = fallback;
+        dac_trim.right = fallback;
+    }
+    (void)audio_dac_set_trim_value(&dac_hdl, &dac_trim);
+    (void)audio_dac_set_analog_vol(&dac_hdl, 3u);
+    (void)audio_dac_set_digital_vol(&dac_hdl, 16384u);
+
+    if (audio_dac_new_channel(&dac_hdl, &g_cue_dac_ch) == 0) {
+        struct audio_dac_channel_attr attr = {
+            .write_mode   = WRITE_MODE_BLOCK,
+            .delay_time   = 45u,
+            .protect_time = 8u,
+        };
+        (void)audio_dac_channel_set_attr(&g_cue_dac_ch, &attr);
+        g_cue_ch_opened = true;
+    }
+    g_dac_ready = true;
+    return S40_OK;
+}
+
+int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames,
+                                uint32_t sr_hz, bool blocking)
+{
+    if (stereo_lr == NULL && frames > 0u) {
+        return S40_ERR_ARG;
+    }
+    if (sr_hz < 8000u || sr_hz > 96000u) {
+        return S40_ERR_ARG;
+    }
+    if (!g_dac_ready) {
+        int rc = s40_hal_audio_init_diff_dac();
+        if (rc != S40_OK) { return rc; }
+    }
+    if (!g_cue_ch_opened || frames == 0u) {
+        return g_cue_ch_opened ? S40_OK : S40_ERR_STATE;
+    }
+
+    (void)audio_dac_set_sample_rate(&dac_hdl, (int)sr_hz);
+    (void)audio_dac_start(&dac_hdl);
+    (void)audio_dac_set_analog_vol(&dac_hdl, 3u);
+    (void)audio_dac_set_digital_vol(&dac_hdl, 16384u);
+    audio_dac_channel_start(&g_cue_dac_ch);
+
+    int32_t q23_buf[S40_CUE_CHUNK_FRAMES * 2u];
+    size_t done = 0u;
+    while (done < frames) {
+        size_t n = frames - done;
+        if (n > S40_CUE_CHUNK_FRAMES) { n = S40_CUE_CHUNK_FRAMES; }
+
+        if (g_s40_dac_pdata.bit_width == DATA_BIT_WIDE_24BIT) {
+            for (size_t i = 0u; i < (n * 2u); i++) {
+                q23_buf[i] = ((int32_t)stereo_lr[done * 2u + i]) << 8;
+            }
+            (void)audio_dac_channel_write(&g_cue_dac_ch, q23_buf, (int)(n * 2u * sizeof(int32_t)));
+        } else {
+            (void)audio_dac_channel_write(&g_cue_dac_ch,
+                                          (void *)(uintptr_t)&stereo_lr[done * 2u],
+                                          (int)(n * 2u * sizeof(int16_t)));
+        }
+        done += n;
+    }
+
+    if (blocking) {
+        const uint32_t dur_ms = (uint32_t)((frames * 1000u + sr_hz - 1u) / sr_hz);
+        if (dur_ms > 0u) {
+            s40_hal_delay_ms(dur_ms);
+        }
+    }
+    return S40_OK;
+}
+
+static s40_jleq_hw_slot_t *s40_jleq_slot_ptr(size_t slot_idx)
+{
+    if (slot_idx < S40_JL_EQ_TIER1_SLOTS) {
+        return &((s40_jleq_hw_slot_t *)(uintptr_t)S40_JL_EQ_TIER1_SRAM_BASE)[slot_idx];
+    }
+    return &g_jleq_tier2_spill[slot_idx - S40_JL_EQ_TIER1_SLOTS];
+}
+
+int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],
+                          size_t count, float preamp_l_db, float preamp_r_db)
+{
+    if (count > S40_JL_EQ_MAX_BANDS || (count > 0u && (slots_l == NULL || slots_r == NULL))) {
+        return S40_ERR_ARG;
+    }
+    const float gl = powf(10.0f, preamp_l_db * 0.05f);
+    const float gr = powf(10.0f, preamp_r_db * 0.05f);
+
+    for (size_t b = 0u; b < count; b++) {
+        s40_jleq_hw_slot_t *sl = s40_jleq_slot_ptr(b * 2u);
+        s40_jleq_hw_slot_t *sr = s40_jleq_slot_ptr(b * 2u + 1u);
+        for (size_t k = 0u; k < 5u; k++) {
+            const float scale_l = (b == 0u && k < 3u) ? gl : 1.0f;
+            const float scale_r = (b == 0u && k < 3u) ? gr : 1.0f;
+            sl->coeff[k] = slots_l[b][k] * scale_l;
+            sr->coeff[k] = slots_r[b][k] * scale_r;
+        }
+    }
+    JL_EQ->FLT_ADR = (u32)(uintptr_t)g_jleq_tier2_spill;
+    JL_EQ->CON1    = (u32)(count * 2u);
+    JL_EQ->CON0   |= 1u;
+    return S40_OK;
+}
+
+int s40_hal_anc_apply(uint8_t sdk_mode, uint16_t fade_q14, uint16_t wind_q14, bool adaptive_en)
+{
+    if (fade_q14 > 16384u || wind_q14 > 16384u) {
+        return S40_ERR_ARG;
+    }
+    if (audio_adt_env_ioctl != NULL) {
+        (void)audio_adt_env_ioctl(1, adaptive_en ? 1 : 0);
+    }
+    if (anc_mode_switch != NULL) {
+        (void)anc_mode_switch(sdk_mode, 0u);
+    }
+    if (audio_anc_fade_ctr_set != NULL) {
+        const u16 net_q14 = (u16)(((uint32_t)fade_q14 * (uint32_t)wind_q14) >> 14u);
+        audio_anc_fade_ctr_set(4 /* ANC_FADE_MODE_USER */, 0x0Fu /* ALL */, net_q14);
+    }
+    return S40_OK;
+}

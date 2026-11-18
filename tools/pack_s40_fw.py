@@ -540,13 +540,20 @@ def build_ufw_container(
     ancif_override: bytes | None = None,
     ancif1_override: bytes | None = None,
 ) -> bytes:
-    """Pack a complete 13-entry JLUFW v4 image."""
-    n_ent = len(tmpl.entries_meta)
-    cur_off = 0x000600  # stock S40 first entry offset after 0x40 hdr + 13*0x50 dir + 0xFF pad
+    """Pack a JLUFW v4 image (11-entry when `preserve_ancif=True`, 13-entry when `False`).
+
+    Important JLUFW entry-type uniqueness invariant (#92):
+    `type = 0x00` is exclusively `UFW_TYPE_FLASH_BIN` (`"flash.bin"`). To preserve
+    per-unit factory `ANCIF`/`ANCIF1` calibration in NOR (`0x1FE000`), omit `ANCIF`
+    and `ANCIF1` from the directory (`n_ent = 11`, sequential `idx = 0..10`) and
+    fill their `0x0640..0x0B20` data span with `0xFF` rather than setting `type=0x00`.
+    """
+    cur_off = 0x000600  # stock S40 first entry offset after 0x40 hdr + dir + 0xFF pad
     enc_dir = bytearray()
     data_blobs = bytearray()
+    out_idx = 0
 
-    for b0, b1, idx, u6, enc_flag, addr_f, rest32, name, orig_plain in tmpl.entries_meta:
+    for b0, b1, _orig_idx, u6, enc_flag, addr_f, rest32, name, orig_plain in tmpl.entries_meta:
         payload = orig_plain
         entry_type = b0
         if name == "flash.bin":
@@ -554,15 +561,21 @@ def build_ufw_container(
         elif name == "flash2.bin":
             payload = flash2_raw
         elif name == "ANCIF":
+            if preserve_ancif:
+                d_plen = 0 if len(payload) == 0 else align_up(len(payload), 0x20)
+                data_blobs.extend(b"\xff" * d_plen)
+                cur_off += d_plen
+                continue
             if ancif_override is not None:
                 payload = ancif_override
-            if preserve_ancif:
-                entry_type = 0x00
         elif name == "ANCIF1":
+            if preserve_ancif:
+                d_plen = 0 if len(payload) == 0 else align_up(len(payload), 0x20)
+                data_blobs.extend(b"\xff" * d_plen)
+                cur_off += d_plen
+                continue
             if ancif1_override is not None:
                 payload = ancif1_override
-            if preserve_ancif:
-                entry_type = 0x00
 
         d_len = len(payload)
         d_plen = 0 if d_len == 0 else align_up(d_len, 0x20)
@@ -583,7 +596,7 @@ def build_ufw_container(
             0,
             entry_type,
             b1,
-            idx,
+            out_idx,
             dcrc,
             u6,
             d_off,
@@ -600,6 +613,9 @@ def build_ufw_container(
         enc_dir.extend(jl_crypt(bytes(ent), 0xFFFF))
         data_blobs.extend(padded)
         cur_off += d_plen
+        out_idx += 1
+
+    n_ent = out_idx
 
     gap = b"\xff" * (0x000600 - (0x40 + len(enc_dir)))
     total_flen = 0x000600 + len(data_blobs)
@@ -643,12 +659,23 @@ def verify_ufw_container(ufw: bytes, expected_preserve_ancif: bool | None = None
             chip_key = derive_chip_key_from_tail(tail_blob[:32])
 
     assert chip_key == S40_CHIP_KEY, f"Unexpected chip_key 0x{chip_key:04x}"
+    assert n_ent in (11, 13), f"Unexpected UFW directory entry count: {n_ent}"
+    assert all(b == 0xFF for b in ufw[0x40 + n_ent * 0x50 : 0x0600]), "Non-0xFF dir padding"
+    assert [e[-1] for e in entries if e[1] == 0x00] == ["flash.bin"], (
+        f"UFW type=0x00 collision or missing flash.bin: {[e[-1] for e in entries if e[1] == 0x00]}"
+    )
+    if expected_preserve_ancif is True:
+        assert n_ent == 11, f"Expected 11-entry preserve-ancif UFW, got {n_ent}"
+        assert not any(e[-1] in ("ANCIF", "ANCIF1") or e[1] == 0x32 for e in entries)
+        assert all(b == 0xFF for b in ufw[0x0640:0x0B20]), "Expected 0xFF fill in omitted ANCIF region"
+    elif expected_preserve_ancif is False:
+        assert n_ent == 13, f"Expected 13-entry UFW, got {n_ent}"
 
     flash_slices: dict[str, tuple[int, int, bytes]] = {}
-    for _i, b0, _idx, dcrc, d_off, d_len, d_plen, e_off, e_len, _addr_f, name in entries:
-        if expected_preserve_ancif is not None and name in ("ANCIF", "ANCIF1"):
-            exp_b0 = 0x00 if expected_preserve_ancif else 0x32
-            assert b0 == exp_b0, f"{name} expected type 0x{exp_b0:02x}, got 0x{b0:02x}"
+    for exp_i, b0, idx, dcrc, d_off, d_len, d_plen, e_off, e_len, _addr_f, name in entries:
+        assert idx == exp_i, f"UFW[{exp_i}] {name} non-sequential index {idx} != {exp_i}"
+        if name in ("ANCIF", "ANCIF1"):
+            assert b0 == 0x32, f"UFW[{exp_i}] {name} must have type=0x32"
         buf = bytearray(ufw[d_off : d_off + d_plen])
         if e_len:
             buf[e_off : e_off + e_len] = jl_sector_crypt(

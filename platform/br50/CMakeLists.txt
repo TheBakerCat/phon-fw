@@ -1,0 +1,99 @@
+# platform/br50/CMakeLists.txt — Real JL7083F6 (br50 + P11 q32s) Silicon Backend
+#
+# Compiled ONLY in Mode B (S40_TARGET_BR50=ON). References the JieLi JL708N SDK
+# strictly read-only (D-009) and implements 100% of s40_hal on real silicon.
+
+if(NOT DEFINED JIELI_SDK_ROOT OR "${JIELI_SDK_ROOT}" STREQUAL "")
+    if(DEFINED ENV{JIELI_SDK_ROOT} AND NOT "$ENV{JIELI_SDK_ROOT}" STREQUAL "")
+        set(JIELI_SDK_ROOT "$ENV{JIELI_SDK_ROOT}")
+    elseif(EXISTS "/sdk/cpu/br50/sdk_ld.c")
+        set(JIELI_SDK_ROOT "/sdk")
+    else()
+        get_filename_component(_S40_WS_UP "${CMAKE_SOURCE_DIR}/../../.." ABSOLUTE)
+        if(EXISTS "${_S40_WS_UP}/git-repos/jieli-gitlab/ai_test/jl708n/SDK/cpu/br50/sdk_ld.c")
+            set(JIELI_SDK_ROOT "${_S40_WS_UP}/git-repos/jieli-gitlab/ai_test/jl708n/SDK")
+        endif()
+    endif()
+endif()
+
+# Read-only JieLi USB SIE / CDC-ACM / Custom-HID device drivers
+add_library(s40_br50_sdk_usb OBJECT
+    "${JIELI_SDK_ROOT}/apps/common/device/usb/usb_config.c"
+    "${JIELI_SDK_ROOT}/apps/common/device/usb/usb_epbuf_manager.c"
+    "${JIELI_SDK_ROOT}/apps/common/device/usb/device/usb_device.c"
+    "${JIELI_SDK_ROOT}/apps/common/device/usb/device/cdc.c"
+    "${JIELI_SDK_ROOT}/apps/common/device/usb/device/custom_hid.c"
+)
+
+target_include_directories(s40_br50_sdk_usb PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${JIELI_SDK_ROOT}/interface"
+    "${JIELI_SDK_ROOT}/interface/driver"
+    "${JIELI_SDK_ROOT}/interface/driver/device"
+    "${JIELI_SDK_ROOT}/interface/driver/utils"
+    "${JIELI_SDK_ROOT}/interface/driver/cpu/br50"
+    "${JIELI_SDK_ROOT}/interface/driver/cpu/periph"
+    "${JIELI_SDK_ROOT}/interface/media"
+    "${JIELI_SDK_ROOT}/interface/media/cpu/br50"
+    "${JIELI_SDK_ROOT}/interface/system"
+    "${JIELI_SDK_ROOT}/interface/system/generic"
+    "${JIELI_SDK_ROOT}/interface/system/device"
+    "${JIELI_SDK_ROOT}/interface/utils"
+    "${JIELI_SDK_ROOT}/interface/utils/generic"
+    "${JIELI_SDK_ROOT}/interface/utils/device"
+    "${JIELI_SDK_ROOT}/cpu"
+    "${JIELI_SDK_ROOT}/cpu/br50"
+    "${JIELI_SDK_ROOT}/apps/common"
+    "${JIELI_SDK_ROOT}/apps/common/clock_manager"
+    "${JIELI_SDK_ROOT}/apps/common/include"
+    "${JIELI_SDK_ROOT}/apps/common/device"
+    "${JIELI_SDK_ROOT}/apps/common/device/usb"
+    "${JIELI_SDK_ROOT}/apps/common/device/usb/device"
+)
+
+target_compile_definitions(s40_br50_sdk_usb PRIVATE
+    -DCONFIG_RELEASE_ENABLE
+    -DCONFIG_CPU_BR50
+    -D__GCC_PI32V2__
+    -DCONFIG_UCOS_ENABLE
+    -DCONFIG_MMU_ENABLE
+    -DEXPORT_CONFIG_USB_ENABLE=1
+    -DVFS_ENABLE=1
+    -DEVENT_HANDLER_NUM_CONFIG=2
+    -DEVENT_TOUCH_ENABLE_CONFIG=0
+    -DEVENT_POOL_SIZE_CONFIG=256
+    -DTIMER_POOL_NUM_CONFIG=15
+)
+
+target_compile_options(s40_br50_sdk_usb PRIVATE
+    -Wno-unused-parameter
+    -Wno-unused-variable
+    -Wno-unused-function
+    -Wno-sign-compare
+    -Wno-missing-field-initializers
+)
+
+add_library(s40_platform_br50 STATIC
+    sdk_cfg/sdk_sys_cfg.c
+    sdk_cfg/sdk_log_tags.c
+    sdk_cfg/sdk_media_cfg.c
+    sdk_cfg/sdk_bt_cfg.c
+    p11/p11_wom_isr.c
+    p11/p11_loader.c
+    hal_gpio_i2c_adc.c
+    hal_pm_wdt.c
+    hal_flash_sfc.c
+    hal_usb_composite.c
+    hal_audio_hw.c
+    hal_bt_radio.c
+    hal_ble_gatt.c
+    $<TARGET_OBJECTS:s40_br50_sdk_usb>
+)
+
+# BEFORE guarantees platform/br50/include/{sdk_config.h,board_config.h,app_config.h}
+# take precedence over ${JIELI_SDK_ROOT}/apps/earphone/board/br50/.
+target_include_directories(s40_platform_br50 BEFORE PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+
+target_link_libraries(s40_platform_br50 PUBLIC s40_hal)

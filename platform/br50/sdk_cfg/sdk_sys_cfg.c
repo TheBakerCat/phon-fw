@@ -1,0 +1,111 @@
+/*
+ * JL7083F6 (br50) System Configuration, RTOS Task Table & app_main() Trampoline
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "app_config.h"
+#include "system/includes.h"
+#include "s40/hal/usb.h"
+
+/* Forward declarations into Layer 6 (s40_app) without upward header coupling */
+extern void s40_early_boot(void);
+extern int  s40_app_init(void);
+extern void s40_app_tick(void);
+
+extern void cfg_file_parse(u8 idx) __attribute__((weak));
+
+/* Core system.a / cpu.a / vm.a / OTA-deblobbed runtime flags */
+const int config_asser                                = 0; /* Route WDT to P11 HW reset */
+const int config_printf_time                          = 0;
+const int config_exception_reset_enable               = 1;
+const int CONFIG_LOG_OUTPUT_ENABLE                    = 0;
+const int config_ulog_enable                          = 0;
+const int config_dlog_enable                          = 0;
+const int config_dlog_flash_enable                    = 0;
+const int config_dlog_print_enable                    = 0;
+const int config_dlog_cache_buf_num                   = 0;
+const int config_debug_exception_record               = 0;
+const int config_debug_exception_record_dump_info     = 0;
+const int config_debug_exception_record_p11           = 0;
+const int config_debug_exception_record_stack         = 0;
+const int config_debug_exception_record_ret_instrcion = 0;
+const int config_irq_time_debug_enable                = 0;
+const int config_irq_time_debug_time                  = 0;
+const int config_os_core_affinity_en                  = 1;
+const int CONFIG_CPU_UNMASK_IRQ_ENABLE                = 1;
+const u32 CONFIG_HEAP_MEMORY_TRACE                    = 0u;
+const u32 CONFIG_HEAP_MEMORY_MINIMAL_VALUE            = 256u;
+const int DMA_MALLOC_USED_VMEM_ENABLE                 = 0;
+const int IDLE_RAM_ENTER_SD_MODE_ENABLE               = 0;
+const int PHYSIC_MALLOC_DEFRAG_ENABLE                 = 1;
+const int clock_tree_auto_disable_all_pll             = 0;
+const int SDFILE_VFS_REDUCE_ENABLE                    = 1;
+const int device_bulk_read_async_enable               = 0;
+const int config_VFS_ENABLE                           = 1;
+const int config_vm_Saved_in_ram                      = 0;
+const int vm_max_page_align_size_config               = 8192;
+const int vm_max_sector_align_size_config             = 256;
+const int config_tws_auto_role_switch_by_rssi         = 0;
+
+/* Deblobbed update.a replacement flags (0 = use s40_services Dual-Bank OTA) */
+const int CONFIG_UPDATE_ENABLE                        = 0;
+const int CONFIG_UPDATE_BT_LMP_EN                     = 0;
+
+/* Pruned RTOS task table: zero RCSP, zero TWS, includes usb_stack */
+const struct task_info task_info_table[] = {
+    {"app_core",    1, 0, 1024, 512},
+    {"btctrler",    4, 0,  512, 512},
+    {"btencry",     1, 0,  512, 128},
+    {"btstack",     3, 0, 1024, 512},
+    {"jlstream",    3, 0,  768, 128},
+    {"jlstream_0",  5, 0,  768,   0},
+    {"jlstream_1",  5, 0,  768,   0},
+    {"a2dp_dec",    4, 1,  512,   0},
+    {"aec",         2, 1,  768, 128},
+    {"dac",         2, 0,  256, 128},
+    {"anc",         3, 0,  512, 128},
+    {"usb_stack",   1, 0,  512, 128},
+    {"pmu_task",    6, 0,  256, 128},
+    {NULL,          0, 0,    0,   0}
+};
+
+extern void s40_br50_log_tags_anchor(void);
+
+void s40_br50_sys_cfg_anchor(void)
+{
+    s40_br50_log_tags_anchor();
+}
+
+static void s40_app_core_task(void *priv)
+{
+    (void)priv;
+    if (cfg_file_parse != NULL) {
+        cfg_file_parse(0u);
+    }
+    do_early_initcall();
+    do_platform_initcall();
+    do_initcall();
+    do_module_initcall();
+    do_late_initcall();
+
+    (void)s40_app_init();
+
+    while (1) {
+        s40_app_tick();
+        (void)os_time_dly(1); /* 10 ms RTOS tick */
+    }
+}
+
+/* Strong override of SDK/cpu/br50/setup.c:216 weak app_main() */
+void app_main(void)
+{
+    s40_early_boot();
+    (void)task_create(s40_app_core_task, NULL, "app_core");
+    os_start();
+    while (1) {
+        __asm__ volatile("idle");
+    }
+}
