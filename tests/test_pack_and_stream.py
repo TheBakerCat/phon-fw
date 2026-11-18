@@ -231,8 +231,9 @@ class TestPackAndStream(unittest.TestCase):
         sector[0:128] = rec
 
         with tempfile.TemporaryDirectory() as tmp:
-            lst_p = Path(tmp) / "sdk.lst"
-            lst_p.write_text(
+            # 1. GNU objdump (`040020f0 <symbol>:`) format
+            gnu_lst = Path(tmp) / "gnu_sdk.lst"
+            gnu_lst.write_text(
                 "040020f0 <s40_bt_gatt_init>:\n"
                 " 4002100:\tcall4 0x4002340\n"
                 "04002340 <s40_faulty_helper>:\n"
@@ -241,11 +242,28 @@ class TestPackAndStream(unittest.TestCase):
             parsed = rescue.parse_crash_sector_or_dump(bytes(sector))
             self.assertEqual(len(parsed), 1)
             self.assertTrue(parsed[0].crc_valid)
-            rendered = rescue.format_crash_record(parsed[0], lst_path=lst_p)
-            self.assertIn("s40_faulty_helper+0x8", rendered)
-            self.assertIn("s40_bt_gatt_init+0x10", rendered)
-            self.assertIn("XX:XX:XX:XX:XX:XX", rendered)
-            self.assertNotIn(synthetic_mac_upper, rendered)
+            rendered_gnu = rescue.format_crash_record(parsed[0], lst_path=gnu_lst)
+            self.assertIn("s40_faulty_helper+0x8", rendered_gnu)
+            self.assertIn("s40_bt_gatt_init+0x10", rendered_gnu)
+            self.assertIn("XX:XX:XX:XX:XX:XX", rendered_gnu)
+            self.assertNotIn(synthetic_mac_upper, rendered_gnu)
+
+            # 2. JieLi LLVM pi32v2 objdump (`symbol:\n 40020f0: ...`) format (`s40_sdk.lst`)
+            jieli_lst = Path(tmp) / "s40_sdk.lst"
+            jieli_lst.write_text(
+                "Disassembly of section .text:\n\n"
+                "s40_bt_gatt_init:\n"
+                " 40020f0:    76 04             \t[--sp] = {rets, r6-r4}\n"
+                " 4002100:    80 ff 40 02 00 00 \tcall 0x240 <s40_faulty_helper : 4002340 >\n\n"
+                "s40_faulty_helper:\n"
+                " 4002340:    00 60             \tr0 = [r0+0x0]\n"
+                " 4002348:    10 60             \tr0 = [r1+0x0]\n"
+            )
+            rendered_jieli = rescue.format_crash_record(parsed[0], lst_path=jieli_lst)
+            self.assertIn("s40_faulty_helper+0x8", rendered_jieli)
+            self.assertIn("s40_bt_gatt_init+0x10", rendered_jieli)
+            self.assertIn("XX:XX:XX:XX:XX:XX", rendered_jieli)
+            self.assertNotIn(synthetic_mac_upper, rendered_jieli)
 
         hid_pkt = rescue.build_hid_dfu_escape_report()
         self.assertEqual(len(hid_pkt), 64)

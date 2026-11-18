@@ -9,8 +9,14 @@
 
 #include "app_config.h"
 #include "system/includes.h"
+#include "media/includes.h"
+#include "media/audio_general.h"
+#include "media/audio_def.h"
+#include "effects/audio_eq.h"
+#include "effects/eq_func_define.h"
 #include "syscfg_id.h"
 #include "btstack/le/ble_api.h"
+#include "usb/device/cdc.h"
 
 /* --------------------------------------------------------------------------
  * 1. Core system.a / cpu.a / vm.a / dlog / OTA-deblobbed Configuration Flags
@@ -49,6 +55,133 @@ const int config_tws_auto_role_switch_by_rssi         = 0;
 /* Deblobbed update.a replacement flags (0 = use s40_dualbank_ota.c instead) */
 const int CONFIG_UPDATE_ENABLE                        = 0;
 const int CONFIG_UPDATE_BT_LMP_EN                     = 0;
+
+/* --------------------------------------------------------------------------
+ * 1b. Clean-Slate 24-Bit Media / Codec / DAC / LC3 / LDAC / EQ / Limiter Config
+ *     (Replaces bulky earphone lib_media_config.c + audio_general.c; zero Spatial!)
+ * -------------------------------------------------------------------------- */
+const int AAC_DEC_LIB_SUPPORT_24BIT_OUTPUT            = 1;
+const int AAC_DEC_MP4A_LATM_ANALYSIS                  = 1;
+const int AAC_DEC_STKBUF_RELEASE_ENABLE               = 1;
+const int CONFIG_A2DP_AFATER_TONE_COEXIST_ENABLE      = 0;
+const int CONFIG_DAC_CACHE_MSEC                       = 35;
+const int CONFIG_DECODE_NODE_TASK_ENABLE              = 1;
+const int CONFIG_DEC_SUPPORT_CHANNELS                 = 2;
+const int CONFIG_DEC_SUPPORT_SAMPLERATE               = 96000;
+const int CONFIG_FAST_ALIGNED_PCM_SILENCE             = 1;
+const int CONFIG_JLSTREAM_ASYNC_NODE_ENABLE           = 0;
+const int CONFIG_JLSTREAM_BIND_BT_NAME_ENABLE         = 1;
+const int CONFIG_JLSTREAM_FADE_TIME_MSEC              = 100;
+const int CONFIG_JLSTREAM_SCENE_DEBUG                 = 0;
+const int CONFIG_MAX_ENC_DATA_CACHE_SIZE              = 4096;
+const int CONFIG_MEDIA_MEM_DEBUG                      = 0;
+const int CONFIG_MUSIC_FILE_BUF_SIZE                  = 0;
+const int CONFIG_SEAMLESS_RECORDER_ENABLE             = 0;
+const int CONFIG_SRC_V2_SELECT_MODE                   = 0;
+const int CONFIG_SRC_V2_TAPLEN                        = 96;
+const int CONFIG_STREAM_BIN_ENC_ENABLE                = 0; /* Plaintext TLV stream.bin! */
+const int CONFIG_STREAM_FRAME_DEBUG                   = 0;
+const float CONFIG_SYCN_INTO_SILENC_THRESHOLD         = 0.08f;
+const int CONST_SRC_COEF_16000_TO_8000_ENABLE         = 0;
+const int CONST_SRC_COEF_46875_TO_16000_ENABLE        = 0;
+const float FRAME_DURATION_THREAD                     = 1.5f;
+
+const int LC3_CODEC_STKBUF_RELEASE_ENABLE             = 1;
+const int LC3_DECODE_O24bit_ENABLE                    = 1;
+const int LC3_ENCODE_I24bit_ENABLE                    = 1;
+const int LC3_SUPPORT_CH                              = 2;
+const int LC3_DMS_VAL                                 = 100;
+const char LC3_FRAME_LEN_SUPPORT_25_DMS               = 0;
+const char LC3_FRAME_LEN_SUPPORT_50_DMS               = 0;
+const char LC3_FRAME_LEN_SUPPORT_75_DMS               = 1;
+const char LC3_FRAME_LEN_SUPPORT_100_DMS              = 1;
+const char LC3_SAMPLE_RATE_SUPPORT_8K                 = 1;
+const char LC3_SAMPLE_RATE_SUPPORT_16K                = 1;
+const char LC3_SAMPLE_RATE_SUPPORT_24K                = 1;
+const char LC3_SAMPLE_RATE_SUPPORT_32K                = 1;
+const char LC3_SAMPLE_RATE_SUPPORT_48K                = 1;
+const int LC3_HW_FFT                                  = 1;
+const int LC3_PLC_EN                                  = LC3_PLC_TD_MODE;
+const int LC3_PLC_FADE_OUT_START_POINT                = 480;
+const int LC3_PLC_FADE_OUT_POINTS                     = 1200;
+const int LC3_PLC_FADE_IN_POINTS                      = 1200;
+const int LE_AUDIO_TIME_ENABLE                        = 1;
+const int TWS_TONE_PLAYER_REFERENCE_CLOCK             = 1;
+
+const int config_audio_cfg_debug_online               = 0;
+const int config_audio_cfg_online_enable              = 0;
+const int config_audio_cvp_ref_ch_recognize_enable    = 0;
+const int config_audio_dac_delay_off_ms               = 300;
+const int config_audio_dac_dma_buf_realloc_enable     = 0;
+const int config_audio_dac_enable                     = 1;
+const int config_audio_dac_mix_enable                 = 1;
+const int config_audio_dac_noisefloor_optimize_enable = DAC_NG_THRESHOLD_MUTE;
+const int config_audio_dac_output_channel             = DAC_OUTPUT_LR;
+const int config_audio_dac_output_mode                = DAC_MODE_SINGLE;
+const int config_audio_dac_underrun_detect_enable     = 1;
+
+const int AUDIO_EQ_CLEAR_MEM_BY_MUTE_TIME_MS          = 0;
+const int AUDIO_EQ_CLEAR_MEM_BY_MUTE_LIMIT            = 0;
+const int config_audio_eq_en                          = EQ_EN; /* Backed by open s40_hw_eq_direct.c; zero lib_eq_design_coeff.a */
+const int config_audio_eq_hp_enable                   = 1;
+const int config_audio_eq_lp_enable                   = 1;
+const int config_audio_eq_bp_enable                   = 1;
+const int config_audio_eq_hs_enable                   = 1;
+const int config_audio_eq_ls_enable                   = 1;
+const int config_audio_eq_hp_adv_enable               = 1;
+const int config_audio_eq_lp_adv_enable               = 1;
+const int config_audio_eq_hs_q_enable                 = 1;
+const int config_audio_eq_ls_q_enable                 = 1;
+const float config_audio_eq_xfade_time                = 0.0f;
+const int const_eq_debug                              = 0;
+
+const int config_audio_gain_enable                    = 1;
+const char config_audio_mixer_ch_highlight_enable     = 0;
+const int config_audio_split_gain_enable              = 0;
+const int config_audio_split_gain_fade_enable         = 0;
+const int config_audio_stereomix_enable               = 0;
+const char config_bt_aac_dec_fifo_precision           = 24;
+const int config_ch_adapter_32bit_enable              = 1;
+const int config_dev_sync_enable                      = 0;
+const int config_esco_media_stream_dump_enable        = 0;
+const int config_jlstream_fade_32bit_enable           = 1;
+const int config_jlstream_fade_in_silence_check_enable = 1;
+const int config_jlstream_node_report_enable          = 0;
+const int config_lc3_dec_use_malloc                   = 1;
+const char config_lib_lc3_codec_debug_level           = 0;
+const char config_lib_lc3_enc_ltpf_idx_enable         = 0;
+const int config_mixer_32bit_enable                   = 1;
+const int config_msbc_decode_input_frame_replace      = 0;
+const int config_msbc_encode_used_software_enable     = 0;
+const int config_out_dev_data_convert_enable          = 0;
+const int config_out_dev_limiter_enable               = 0;
+const int config_resample_pcm_frame_buffer            = 512;
+const int limiter_run_mode                            = (int)(EFx_PRECISION_PRO | EFx_BW_32t32 | EFx_BW_16t16);
+const int local_tws_source_play_use_enc_data          = 0;
+const int mp3encode_input_mode                        = 1;
+
+struct audio_dac_hdl dac_hdl;
+
+static struct audio_general_params g_s40_audio_general_param = {
+    .sample_rate         = 48000,
+    .bit_width_update    = DATA_BIT_WIDE_24BIT,
+    .system_bit_width    = DATA_BIT_WIDE_24BIT,
+    .media_bit_width     = DATA_BIT_WIDE_24BIT,
+    .esco_bit_width      = DATA_BIT_WIDE_16BIT,
+    .mic_bit_width       = DATA_BIT_WIDE_16BIT,
+    .usb_audio_bit_width = DATA_BIT_WIDE_24BIT,
+};
+
+struct audio_general_params *audio_general_get_param(void)
+{
+    return &g_s40_audio_general_param;
+}
+
+__attribute__((weak)) void uartSendData(void *buf, u16 len)
+{
+    (void)buf;
+    (void)len;
+}
 
 /* --------------------------------------------------------------------------
  * 2. Factory BTIF Sector Mapping (0x1FD000: MAC & XOSC Trim Preservation)
@@ -233,20 +366,22 @@ __attribute__((weak)) int a2dp_player_get_btaddr(u8 *btaddr)
     return 0;
 }
 
-/* USB CDC / Custom HID weak link hooks */
-__attribute__((weak)) u32 cdc_read_data(u32 usb_id, u8 *buf, u32 len)
+/* USB CDC / Custom HID weak link hooks (exact 4-arg SDK cdc.h ABI) */
+__attribute__((weak)) u32 cdc_read_data(const usb_dev usb_id, u8 *buf, u32 len, u32 num)
 {
     (void)usb_id;
     (void)buf;
     (void)len;
+    (void)num;
     return 0u;
 }
 
-__attribute__((weak)) int cdc_write_data(u32 usb_id, u8 *buf, u32 len)
+__attribute__((weak)) u32 cdc_write_data(const usb_dev usb_id, u8 *buf, u32 len, u32 num)
 {
     (void)usb_id;
     (void)buf;
-    return (int)len;
+    (void)num;
+    return len;
 }
 
 __attribute__((weak)) int custom_hid_tx_data(const u8 usb_id, const u8 *buffer, u32 len)

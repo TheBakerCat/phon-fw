@@ -12,9 +12,22 @@ s40_bsp_init
 s40_audio_init
 s40_imu_p11_init
 s40_bt_gatt_init
+gpio_config_soft_poweroff
 lpctmu_is_sf_keep
 
-#ifdef S40_ENABLE_MEDIA_PLUGS
+/* Classic Bluetooth SDP Service Discovery Records (.sdp_record_item) */
+pnp_sdp_record_item
+a2dp_sdp_record_item
+arp_ct_sdp_record_item
+arp_ta_sdp_record_item
+hfp_sdp_record_item
+sdp_pnp_service_data
+sdp_a2dp_service_data
+sdp_avctp_ct_service_data
+sdp_avctp_ta_service_data
+sdp_hfp_service_data
+
+/* Core 24-bit jlstream Graph Nodes & Codec Plugs (SBC / AAC / LDAC / LC3 / HFP) */
 source_node_adapter
 dac_node_adapter
 decoder_node_adapter
@@ -23,7 +36,6 @@ mixer_node_adapter
 resample_node_adapter
 bt_audio_sync_node_adapter
 clk_sync_node_adapter
-adc_file_plug
 tone_file_plug
 key_tone_file_plug
 ring_file_plug
@@ -31,6 +43,7 @@ eq_node_adapter
 limiter_node_adapter
 gain_node_adapter
 convert_node_adapter
+convert_data_round_node_adapter
 sbc_hwaccel
 sbc_decoder_hw_plug
 msbc_decoder_hw_plug
@@ -46,6 +59,4 @@ pcm_dec_plug
 a2dp_1sbc_codec_private
 a2dp_2aac_sink_codec
 a2dp_4ldac_sink_codec
-nor_fs_vfs_ops
-nor_sdfile_vfs_ops
-#endif
+sdfile_vfs_ops

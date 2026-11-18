@@ -132,12 +132,29 @@ def symbolicate_addresses(
                     return resolved
 
     if lst_path is not None and lst_path.is_file():
-        func_re = re.compile(r"^([0-9a-fA-F]{7,8})\s+<([^>]+)>:")
+        gnu_func_re = re.compile(r"^([0-9a-fA-F]{6,8})\s+<([^>]+)>:$")
+        jieli_label_re = re.compile(r"^([A-Za-z_.$][A-Za-z0-9_.$]*):$")
+        jieli_insn_re = re.compile(r"^\s*([0-9a-fA-F]{5,8}):\s+")
         sym_table: list[tuple[int, str]] = []
-        for line in lst_path.read_text(errors="replace").splitlines():
-            m = func_re.match(line.strip())
-            if m:
-                sym_table.append((int(m.group(1), 16), m.group(2)))
+        pending_label: str | None = None
+        for raw_line in lst_path.read_text(errors="replace").splitlines():
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            m_gnu = gnu_func_re.match(stripped)
+            if m_gnu:
+                sym_table.append((int(m_gnu.group(1), 16), m_gnu.group(2)))
+                pending_label = None
+                continue
+            m_lbl = jieli_label_re.match(stripped)
+            if m_lbl:
+                pending_label = m_lbl.group(1)
+                continue
+            if pending_label is not None:
+                m_insn = jieli_insn_re.match(raw_line)
+                if m_insn:
+                    sym_table.append((int(m_insn.group(1), 16), pending_label))
+                    pending_label = None
         sym_table.sort(key=lambda item: item[0])
         for addr in addrs:
             masked = addr & 0x07FFFFFF

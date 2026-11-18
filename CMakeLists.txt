@@ -223,6 +223,7 @@ else()
         "${JIELI_SDK_ROOT}/audio/interface/include"
         "${JIELI_SDK_ROOT}/audio/framework/include"
         "${JIELI_SDK_ROOT}/apps/common"
+        "${JIELI_SDK_ROOT}/apps/common/clock_manager"
         "${JIELI_SDK_ROOT}/apps/common/include"
         "${JIELI_SDK_ROOT}/apps/common/config/include"
         "${JIELI_SDK_ROOT}/apps/common/device"
@@ -239,12 +240,13 @@ else()
         "${JIELI_SDK_ROOT}/cpu/br50/setup.c"
         "${JIELI_SDK_ROOT}/cpu/br50/overlay_code.c"
         "${JIELI_SDK_ROOT}/cpu/br50/power/power_config.c"
-        "${JIELI_SDK_ROOT}/cpu/br50/power/power_port.c"
         "${JIELI_SDK_ROOT}/cpu/br50/power/power_app.c"
         "${JIELI_SDK_ROOT}/cpu/br50/power/key_wakeup.c"
         "${JIELI_SDK_ROOT}/cpu/br50/charge/charge.c"
         "${JIELI_SDK_ROOT}/cpu/br50/charge/charge_config.c"
         "${JIELI_SDK_ROOT}/cpu/config/lib_power_config.c"
+        "${JIELI_SDK_ROOT}/audio/cpu/br50/audio_accelerator/hw_fft.c"
+        "${JIELI_SDK_ROOT}/apps/common/clock_manager/clock_manager.c"
         "${JIELI_SDK_ROOT}/apps/earphone/log_config/lib_driver_config.c"
         "${JIELI_SDK_ROOT}/apps/earphone/sdk_version.z.S"
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/br50_shim/s40_sdk_link_glue.c"
@@ -257,19 +259,37 @@ else()
         "${JIELI_SDK_ROOT}/cpu/br50/setup.c"
         PROPERTIES COMPILE_DEFINITIONS "exception_analyze_user_callback=sdk_unused_exception_cb"
     )
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/audio_and_eq/s40_hw_eq_direct.c"
+        PROPERTIES COMPILE_DEFINITIONS "eq_get_AllpassCoeff=s40_host_eq_get_AllpassCoeff"
+    )
 
-    # Pruned ~14 essential static archives ONLY:
+    # Pruned essential static archives ONLY:
     # ZERO rcsp_stack.a, ZERO update.a, ZERO SomatosensoryControl.a,
-    # ZERO lib_eq_design_coeff.a, ZERO SpatialAudio.a / spatial_*.a!
+    # ZERO lib_eq_design_coeff.a, ZERO SpatialAudio.a / 3DSpatial.a / spatial_*.a!
     set(S40_PRUNED_SDK_LIBS
         "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/system.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/device.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/btstack.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/bt_hash_enc.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/le_audio_profile.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_lc3_codec.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_ldac_dec.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_bt_aac_dec_rom_ext.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/sbc_eng_lib.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_sbc_msbc.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_jl_codec_common.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_limiter.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_gain_mix.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_iir_filter.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_resample_cal.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_resample_fast_cal.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_advaudio_plc.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_esco_audio_plc.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/aec.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/math_fast_func.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/vm.a"
         "${JIELI_SDK_ROOT}/cpu/br50/liba/crypto_toolbox_Osize.a"
@@ -342,7 +362,7 @@ else()
                 "${PI32V2_SYS_LIB_DIR}/libc.a"
                 "${PI32V2_SYS_LIB_DIR}/libm.a"
                 "${PI32V2_SYS_LIB_DIR}/libcompiler-rt.a"
-        DEPENDS s40_br50_objs "${S40_GEN_USED}" "${S40_GEN_LD}"
+        DEPENDS s40_br50_objs $<TARGET_OBJECTS:s40_br50_objs> "${S40_GEN_USED}" "${S40_GEN_LD}"
         COMMAND_EXPAND_LISTS
         COMMENT "Linking JL7083F6 (br50 / pi32v2 r3 +fprev1) s40_sdk.elf"
         VERBATIM

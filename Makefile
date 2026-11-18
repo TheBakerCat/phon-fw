@@ -16,8 +16,9 @@ DOCKER_IMAGE ?= s40-pi32v2-builder:latest
 
 HOST_BUILD_DIR ?= build-host
 BR50_BUILD_DIR ?= build-br50
+Q32S_WORK_DIR ?= $(WS_DIR)/.agent-tmp/p11_q32s_build
 
-.PHONY: all test check stream toolchain fw pack clean
+.PHONY: all test check stream toolchain q32s-wom fw pack clean
 
 all: test
 
@@ -31,6 +32,13 @@ stream:
 
 toolchain:
 	bash "$(FW_DIR)/tools/setup_toolchain.sh"
+
+q32s-wom:
+	docker run --rm --platform linux/amd64 \
+		-v "$(TOOLCHAIN_CACHE):/opt/jieli:ro" \
+		-v "$(Q32S_WORK_DIR):/work" \
+		"$(DOCKER_IMAGE)" \
+		bash /work/build_q32s.sh
 
 fw:
 	@bash "$(FW_DIR)/tools/setup_toolchain.sh" --check >/dev/null || bash "$(FW_DIR)/tools/setup_toolchain.sh"
