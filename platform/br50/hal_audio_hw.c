@@ -44,7 +44,7 @@ extern void audio_anc_fade_ctr_set(int mode, int ch, u16 gain) __attribute__((we
 extern int audio_adt_env_ioctl(int cmd, int arg) __attribute__((weak));
 
 typedef struct {
-    float coeff[5]; /* {b0, b1, b2, a1, a2} */
+    float coeff[5]; /* JieLi factored SOS: {b0/a0, -a2/a0, b2/b0, -a1/a0, b1/b0} */
     float z1;
     float z2;
     float pad;
@@ -226,8 +226,8 @@ int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],
         s40_jleq_hw_slot_t *sl = s40_jleq_slot_ptr(b * 2u);
         s40_jleq_hw_slot_t *sr = s40_jleq_slot_ptr(b * 2u + 1u);
         for (size_t k = 0u; k < 5u; k++) {
-            const float scale_l = (b == 0u && k < 3u) ? gl : 1.0f;
-            const float scale_r = (b == 0u && k < 3u) ? gr : 1.0f;
+            const float scale_l = (b == 0u && k == 0u) ? gl : 1.0f;
+            const float scale_r = (b == 0u && k == 0u) ? gr : 1.0f;
             sl->coeff[k] = slots_l[b][k] * scale_l;
             sr->coeff[k] = slots_r[b][k] * scale_r;
         }

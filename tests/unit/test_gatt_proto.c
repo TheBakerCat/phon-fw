@@ -84,13 +84,35 @@ static void test_state_anc_audio_auracast_peq_and_cues(void)
     CHECK(rlen == (S40_GATT_OVERHEAD_SIZE + 1u + S40_DEVICE_STATE_WIRE_BYTES), "24B wire snapshot");
     CHECK(rsp[7] == S40_GATT_STATUS_OK && rsp[11] == 1u, "Bank 1 active");
 
-    /* 0x02 SET_ANC_MODE */
+    /* 0x02 SET_ANC_MODE (+ ANC mode-change audio cues across all 4 modes) */
     uint8_t anc_pl[3] = {(uint8_t)S40_ANC_ON, (uint8_t)S40_ANC_DEPTH_MODERATE, 1u};
-    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0, "SET_ANC_MODE");
+    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0, "SET_ANC_MODE ON");
     uint16_t fade = 0u, wind = 0u;
     CHECK(s40_sim_anc_get_sdk_mode(&fade, &wind, NULL) == 2u &&
           fade == S40_ANC_GAIN_Q14_MODERATE && wind == S40_ANC_GAIN_Q14_MODERATE,
           "HAL ANC received MODERATE fade + wind Q14");
+    CHECK(s40_cues_get_last_played() == S40_CUE_ANC_ON, "GATT 0x02 played S40_CUE_ANC_ON");
+
+    uint32_t writes_before_same = s40_sim_audio_get_cue_write_count();
+    anc_pl[1] = (uint8_t)S40_ANC_DEPTH_DEEP;
+    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
+          s40_sim_audio_get_cue_write_count() == writes_before_same,
+          "Same ANC mode depth update does not replay ANC cue");
+
+    anc_pl[0] = (uint8_t)S40_ANC_TRANSPARENCY;
+    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
+          s40_cues_get_last_played() == S40_CUE_ANC_TRANSPARENCY,
+          "GATT 0x02 played S40_CUE_ANC_TRANSPARENCY");
+
+    anc_pl[0] = (uint8_t)S40_ANC_ADAPTIVE;
+    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
+          s40_cues_get_last_played() == S40_CUE_ANC_ADAPTIVE,
+          "GATT 0x02 played S40_CUE_ANC_ADAPTIVE");
+
+    anc_pl[0] = (uint8_t)S40_ANC_OFF;
+    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
+          s40_cues_get_last_played() == S40_CUE_ANC_OFF,
+          "GATT 0x02 played S40_CUE_ANC_OFF");
 
     /* 0x03 SET_AUDIO_MODE + 0x04 AURACAST_CONTROL */
     uint8_t mode_cis = (uint8_t)S40_AUDIO_MODE_LE_UNICAST_CIS;

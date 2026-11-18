@@ -12,7 +12,7 @@
 
 ## 1. True 1% Battery Telemetry & Playtime Estimation
 
-### 1.1 On-Chip 4-Stage Sensing & Compensation Pipeline (`s40_battery.c`)
+### 1.1 On-Chip 4-Stage Sensing & Compensation Pipeline (`services/src/battery.c`)
 
 Haylou S40 (`JL7083F6`) has no external I2C fuel-gauge IC, and stock firmware (`v1.0.3.0`) artificially quantized reporting into coarse `10%` jumps. `s40-firmware` unlocks smooth, monotonic **`1%` (`0..100%`) + millivolt (`mV`)** telemetry:
 
@@ -58,7 +58,7 @@ Because `s40-firmware` reports `1%` granularity plus exact `audio_mode` and `anc
 
 ### 2.1 How the 4 Power Tiers Affect BLE Connectivity
 
-`s40_smart_sleep.c` continuously evaluates `ICM-42607-P` (`WHO_AM_I == 0x60` on `PB03`/`PB02` @ `0x69`, powered by `PC01` `2.8 V`) in S40's earcup frame (`-X = Up`, `-Y = Forward`, `-Z = Right`):
+`services/src/smart_sleep.c` continuously evaluates `ICM-42607-P` (`WHO_AM_I == 0x60` on `PB03`/`PB02` @ `0x69`, powered by `PC01` `2.8 V`) in S40's earcup frame (`-X = Up`, `-Y = Forward`, `-Z = Right`):
 - **Desk Lay-Flat Gate**: $|a_{\text{right}}| > 0.75\,g$ and $|a_{\text{up}}| < 0.35\,g$ (earcups swiveled flat on desk).
 - **Headphone Stand Micro-Stillness Gate**: 3-axis acceleration variance $\sigma_x^2 + \sigma_y^2 + \sigma_z^2 < (8\,\text{mg})^2$ over a `2.0 s` (`25`-sample) window (rejects human breathing/pulse sway when worn quietly!).
 
@@ -106,7 +106,7 @@ Recall that `s40_sleep_set_config()` requires **`idle_to_standby_sec >= 1`, `lay
 
 ## 3. 3D Spatial Head Gestures (`Nod`, `Shake`, `Double-Tap`)
 
-### 3.1 Deterministic Gesture Classifier Physics (`s40_head_gestures.c`)
+### 3.1 Deterministic Gesture Classifier Physics (`dsp/src/head_gestures.c`)
 
 `s40-firmware` replaces JieLi's closed `SomatosensoryControl.a` with an open C11 classifier operating at `0.5 ms` internal timing precision in S40's earcup frame:
 

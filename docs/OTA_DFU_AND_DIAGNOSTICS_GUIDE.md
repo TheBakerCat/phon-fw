@@ -93,7 +93,7 @@ sequenceDiagram
      ```
    - **Window Pacing (`4,096 B` per Checkpoint)**:
      - Stream slices of `enc_bank[offset .. offset + n]` directly to `0004` (**raw bytes — NO `"S4"` header or CRC!**) until either `bytes_in_current_window >= 4096` (Note: `s40_gatt_handle_ota_stream` triggers `S40_EVT_OTA_WINDOW_ACK` whenever `ota_window_accum >= 4096` or `ota_rx_offset == ota_total_size`! With `chunk_size = 508`, `8 * 508 = 4064 < 4096`, so either use **`chunk_size = 512` if allowed? NO — `max_chunk_bytes = 508`, so use `chunk_size = 256` (`16 * 256 == 4096` exact!) or `512 B` split as `8 * 508 + 32 = 4096 B`** so every window lands on an exact `4,096 B` boundary!).
-     - **Pro Tip — Exact `4,096 B` Window Slicing**: Slice each `4,096 B` sector into **`8` chunks of `508 B` followed by `1` tail chunk of `32 B`** (or **`9` chunks: `8 × 456 B + 448 B`**, or **`8 × 504 B + 64 B`**, or **`16 × 256 B`**)! Why? Because `ota_window_accum` in `s40_gatt_server.c:641-646` resets to `0` when `ota_window_accum >= 4096`; making every window sum to **exact `4,096 B`** guarantees `rx_offset` in `S40_EVT_OTA_WINDOW_ACK` is always an exact multiple of `4,096`!
+     - **Pro Tip — Exact `4,096 B` Window Slicing**: Slice each `4,096 B` sector into **`8` chunks of `508 B` followed by `1` tail chunk of `32 B`** (or **`9` chunks: `8 × 456 B + 448 B`**, or **`8 × 504 B + 64 B`**, or **`16 × 256 B`**)! Why? Because `g_ota_win_accum` in `proto/src/gatt_ops_peq_ota.c` resets to `0` when `g_ota_win_accum >= 4096`; making every window sum to **exact `4,096 B`** guarantees `rx_offset` in `S40_EVT_OTA_WINDOW_ACK` is always an exact multiple of `4,096`!
      - **Respect Local OS BLE Buffer Backpressure Inside Each 4 KB Burst**:
        - **iOS / macOS (`CoreBluetooth`)**: Check `peripheral.canSendWriteWithoutResponse`; if `false`, pause chunk loop until `peripheralIsReady(toSendWriteWithoutResponse:)` fires.
        - **Android**: Wait for `onCharacteristicWrite` callback before queuing the next `WRITE_TYPE_NO_RESPONSE` PDU (Android 13+ completes local HCI enqueue in `< 1 ms` without waiting for over-the-air ATT response!).
@@ -111,16 +111,16 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> Armed_0xFF : OTA_FINALIZE writes 0x1F5000 (S4TB, state=0xFF) + h1000
-    Armed_0xFF --> Booting_0xFE : Next Boot -> s40_ota_early_boot_guard() clears bit 0 (0xFE)\nP11_WDT hardware reset armed!
-    Booting_0xFE --> Confirmed_0x00 : s40_bt_gatt_init() succeeds (< 15s)\nWrites state = 0x00 (Permanent!)
-    Booting_0xFE --> Auto_Rollback_0xF0 : Crash / P11_WDT Reset / 15,000 ms Timeout\ns40_ota_force_rollback() writes 0x00*32 to h1000 (eh=0xDFFF != 0xAC87)
+    Armed_0xFF --> Booting_0xFE : Next Boot -> s40_tentative_early_boot_guard() clears bit 0 (0xFE)\nP11_WDT hardware reset armed!
+    Booting_0xFE --> Confirmed_0x00 : s40_bt_audio_init() succeeds (< 15s)\nWrites state = 0x00 (Permanent!)
+    Booting_0xFE --> Auto_Rollback_0xF0 : Crash / P11_WDT Reset / 15,000 ms Timeout\ns40_ota_rollback_active_bank() writes 0x00*32 to h1000 (eh=0xDFFF != 0xAC87)
     Auto_Rollback_0xF0 --> Previous_Bank : uboot.boot rejects zeroed h1000 -> Boots Known-Good Bank!
 ```
 
 1. **Post-Finalize App Verification Flow**:
    - After `0xB2` `OTA_FINALIZE` returns `STATUS_OK`, display **"Restarting & Verifying Firmware..."** and reconnect over BLE GATT.
    - Upon reconnect, send `GET_DEVICE_STATE (0x01)`:
-     - **If `active_bank != pre_ota_bank`**: Update succeeded and `s40_bt_gatt_init()` has already permanently confirmed the new bank (`state_bits = 0x00`)! Show **"Update Complete (Bank 2 Active)"**.
+     - **If `active_bank != pre_ota_bank`**: Update succeeded and `s40_bt_audio_init()` has already permanently confirmed the new bank (`state_bits = 0x00`)! Show **"Update Complete (Bank 2 Active)"**.
      - **If `active_bank == pre_ota_bank`** (after a reboot occurred): The candidate image failed tentative boot (`< 15 s` watchdog or exception) and **automatically rolled back to the safe bank**! Immediately call `READ_CRASH_DUMP (0x35)` to display the exact failure reason (`RETI` fault PC + log tail) to the developer/user!
 2. **Manual One-Tap Rollback (`S40_OP_OTA_ROLLBACK = 0x33`)**:
    - In **Firmware Settings -> Dual-Bank Recovery**, display the running bank (`Bank 1` or `Bank 2`) and a **"Revert to Previous Firmware Bank"** action (sending `0x33` with payload `52 42 4B 21` = `"RBK!"`).

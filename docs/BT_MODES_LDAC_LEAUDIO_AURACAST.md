@@ -47,7 +47,7 @@ stateDiagram-v2
 
 A major ecosystem pain point today is that **only Android 14/15/16+ (on select Pixel/Samsung/flagship devices) provides a system-level Auracast Broadcast Assistant UI**, whereas **iOS, iPadOS, macOS, Windows 11, Linux, and older Android phones have zero OS UI to browse or join Auracast transmitters** (airport gates, gym TVs, cinema assistive audio, lecture halls, or friend's shared streams).
 
-`s40-firmware` solves this completely by running **both** standard Bluetooth SIG **`BASS 0x184F` (Scan Delegator)** and **autonomous on-headphone EA+PA scanning exposed over Custom GATT `S40_OP_AURACAST_CONTROL (0x04)`** side-by-side (`s40_le_audio_auracast.c`)!
+`s40-firmware` solves this completely by running **both** standard Bluetooth SIG **`BASS 0x184F` (Scan Delegator)** and **autonomous on-headphone EA+PA scanning exposed over Custom GATT `S40_OP_AURACAST_CONTROL (0x04)`** side-by-side (`services/src/auracast_mgr.c`)!
 
 ```mermaid
 sequenceDiagram
@@ -76,7 +76,7 @@ sequenceDiagram
 
 On Android 14+ (`Build.VERSION.SDK_INT >= 34`) when LE Audio is active:
 1. **System Settings Coexistence**: If the user joins or leaves an Auracast stream directly from Android's System Settings QR scanner / Hearing Devices sheet, Android writes to `s40-firmware`'s **`0x184F` BASS Control Point** (`s40_auracast_on_bass_write`).
-2. **Automatic App UI Mirroring**: `s40_auracast_emit_state_notify()` (`s40_le_audio_auracast.c:143`) simultaneously updates both `BASS` `Broadcast Receive State` **and** our Custom GATT `0003` **`S40_EVT_AURACAST_STATE` (`0x05`)** notification!
+2. **Automatic App UI Mirroring**: `services/src/auracast_mgr.c` and `platform/br50/hal_bt_radio.c` simultaneously update both `BASS` `Broadcast Receive State` **and** our Custom GATT `0003` **`S40_EVT_AURACAST_STATE` (`0x05`)** notification!
    - If `auracast_state == S40_AURACAST_STATE_CODE_REQ (3)` (`bass_enc_state == 0x01`), either Android's system dialog *or* our companion app can prompt for the password and submit the 16-byte `Broadcast_Code` via `AURACAST_CONTROL` `ACT_JOIN (0x03)`!
    - Even on Android 14+, **still expose our in-app Custom GATT Auracast scanner**, because many Android OEM builds hide the system Broadcast Assistant behind developer flags or restrict it when connected via Classic A2DP!
 

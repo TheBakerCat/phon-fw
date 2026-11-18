@@ -4,7 +4,7 @@
 - [`../proto/include/s40/proto/gatt_wire.h`](../proto/include/s40/proto/gatt_wire.h) *(self-contained C11/C++20 wire header — directly `#include`-able by `huylo::core`)*
 - [`../proto/include/s40/proto/gatt_router.h`](../proto/include/s40/proto/gatt_router.h)
 - [`../proto/src/gatt_codec.c`](../proto/src/gatt_codec.c) & [`../proto/src/gatt_dispatcher.c`](../proto/src/gatt_dispatcher.c)
-- [`../services/src/bt_audio_mgr.c`](../services/src/bt_audio_mgr.c) & [`../platform/br50/hal_bt_radio.c`](../platform/br50/hal_bt_radio.c)
+- [`../services/src/bt_audio_mgr.c`](../services/src/bt_audio_mgr.c), [`../platform/br50/hal_bt_radio.c`](../platform/br50/hal_bt_radio.c) & [`../platform/br50/hal_ble_gatt.c`](../platform/br50/hal_ble_gatt.c)
 
 `s40-firmware` completely removes JieLi's proprietary `rcsp_stack.a` (`0 B` linked) and disables all Classic RFCOMM/SPP SDP records (`TCFG_BT_SUPPORT_SPP = 0`), replacing them with a stateless, alignment-safe, single-frame binary protocol (**S40 GATT Protocol v1**) over Bluetooth 5.4 Low Energy.
 
@@ -12,18 +12,18 @@
 
 ## 1. BLE Advertising, Discovery & Dual-Mode Coexistence
 
-### 1.1 Secondary Custom GATT Advertisement (`s40_gatt_server.c`)
+### 1.1 Secondary Custom GATT Advertisement (`platform/br50/hal_ble_gatt.c`)
 
 `s40-firmware` advertises its custom GATT service every **`100 ms`** (`160 * 0.625 ms`, `ADV_IND`, channels `37/38/39`) alongside LE Audio Extended Advertising (`0x184E` ASCS / `0x184F` BASS):
 
 | PDU | Total Bytes | Raw On-Air Bytes (Hex) | Decoded AD Structures |
 | :--- | :---: | :--- | :--- |
-| **`ADV_IND` Payload** (`k_s40_custom_adv_data`) | `18 B` | `11 07 00 00 00 00 00 00 01 00 30 34 53 4F 4C 59 55 48` | `Len = 0x11 (17)`, `Type = 0x07` (*Complete List of 128-Bit Service Class UUIDs*), `4855594C-4F53-3430-0001-000000000000` (little-endian) |
-| **`SCAN_RSP` Payload** (`k_s40_custom_scan_rsp`) | `12 B` | `0B 09 48 61 79 6C 6F 75 20 53 34 30` | `Len = 0x0B (11)`, `Type = 0x09` (*Complete Local Name*), `"Haylou S40"` |
+| **`ADV_IND` Payload** (`k_s40_adv_data`) | `27 B` | `02 01 02 05 03 0F 18 4F 18 11 07 00 00 00 00 00 00 01 00 30 34 53 4F 4C 59 55 48` | `02 01 02` (*Flags = `0x02` LE General Discoverable, Dual-Mode BR/EDR Capable*), `05 03 0F 18 4F 18` (*16-Bit Service UUIDs: `0x180F` BAS + `0x184F` BASS*), `11 07 ...` (*128-Bit Service UUID: `4855594C-4F53-3430-0001-000000000000` little-endian*) |
+| **`SCAN_RSP` Payload** (`k_s40_scan_rsp`) | `12 B` | `0B 09 53 34 30 2D 4F 70 65 6E 46 57` | `Len = 0x0B (11)`, `Type = 0x09` (*Complete Local Name*), `"S40-OpenFW"` (`10 B` UTF-8) |
 
 > [!IMPORTANT]
-> **Why AD Type `0x01` (`Flags = 0x06`) Is Intentionally Omitted (`397e4fa` Fix)**:
-> When LE Audio (`0x184E` ASCS) is active on `JL7083F6`, including `FLAGS_LE_GENERAL_DISCOVERABLE_MODE (0x06)` on the secondary custom GATT advertisement causes Android 14–16 Settings to misclassify the secondary BLE set as a standalone non-audio peripheral rather than binding Classic + LE Audio + Custom GATT onto one unified Dual-Mode headset entry. Because `0x01` Flags is omitted on the secondary set, **companion apps MUST scan by 128-bit Service UUID `4855594C-4F53-3430-0001-000000000000` (or inspect already-connected/bonded peripherals)** rather than filtering on `GeneralDiscoverable` flags.
+> **Why AD Type `0x01` Uses `Flags = 0x02` (`LE General Discoverable`) Instead of `0x06` (`BR/EDR Not Supported`)**:
+> Setting bit 2 (`0x04 = BR_EDR_NOT_SUPPORTED`, yielding `0x06`) on a Dual-Mode `CTKD` headset causes Android 14–16 Settings to misclassify the BLE advertisement as a standalone LE-only non-audio peripheral rather than binding Classic BR/EDR (`"S40-OpenFW"`) + LE Audio (`0x184E` ASCS / `0x184F` BASS) + Custom GATT onto one unified Dual-Mode headset entry. **`Flags = 0x02`** keeps the headset standard-discoverable while truthfully signaling Dual-Mode BR/EDR capability. Companion apps should filter by 128-bit Service UUID `4855594C-4F53-3430-0001-000000000000` (and enumerate already-connected/bonded peripherals first).
 
 ### 1.2 Client Discovery Rules (`Stock v1.0.3.0` vs. `s40-firmware`)
 
@@ -52,28 +52,26 @@ All custom 128-bit UUIDs share the ASCII prefix **`"HUYLOS40"`** (`48 55 59 4C -
 On-air little-endian 16-byte encoding (`S40_UUID128_S40_LE(lo, hi)`):
 `00 00 00 00 00 00 <lo> <hi> 30 34 53 4F 4C 59 55 48`.
 
-### 2.1 Complete ATT Attribute Table (`k_s40_att_profile_db` in `s40_gatt_server.c`)
+### 2.1 Complete ATT Attribute Table (`k_s40_att_profile_db` in `platform/br50/hal_ble_gatt.c`)
 
 | Service | Characteristic / Descriptor | UUID | ATT Value Handle | CCCD Handle | Properties | Purpose |
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- |
-| **GAP** (`0x1800`) | Device Name | `0x2A00` | `0x0003` | — | `Read` (`0x02`) | UTF-8 `"Haylou S40 Custom"` (`17 B`) |
-| **DIS** (`0x180A`) | Manufacturer Name | `0x2A29` | `0x0007` | — | `Read` (`0x02`) | UTF-8 `"Haylou / OpenS40"` (`16 B`) |
-| **DIS** (`0x180A`) | Model Number | `0x2A24` | `0x0009` | — | `Read` (`0x02`) | UTF-8 `"S40-JL7083F6"` (`12 B`) |
-| **DIS** (`0x180A`) | Firmware Revision | `0x2A26` | `0x000B` | — | `Read` (`0x02`) | UTF-8 `"1.0.0-open"` (`10 B`) |
-| **BAS** (`0x180F`) | Battery Level | `0x2A19` | `0x000E` | `0x000F` | `Read \| Notify` (`0x12`) | `uint8_t` `0..100` (`1%` resolution) |
-| **S40 Custom** (`...0001`) | **Command / Response (`CMD_RSP`)** | `4855594C-4F53-3430-0002-000000000000` | `0x0012` | `0x0013` | `Read \| WriteNoRsp \| Write \| Notify` (`0x1E`) | Client writes `"S4"` v1 request frames; firmware pushes `"S4"` v1 response frames (`opcode \| 0x80`) via `Notify` (and caches last response for `Read` fallback) |
-| **S40 Custom** (`...0001`) | **Live Telemetry / Events (`TELEM`)** | `4855594C-4F53-3430-0003-000000000000` | `0x0015` | `0x0016` | `Read \| Notify` (`0x12`) | Firmware pushes unsolicited `"S4"` v1 event frames (`opcode = 0x7F`); `Read` returns most recent event frame |
-| **S40 Custom** (`...0001`) | **Fast OTA Data (`OTA_DATA`)** | `4855594C-4F53-3430-0004-000000000000` | `0x0018` | — | `WriteWithoutResponse` (`0x04`) | Raw unframed passive-bank ciphertext chunks (`1..508 B`) with 4 KB window ACKs pushed on `...0003` |
-| **LE Audio** *(via `le_audio_profile.a`)* | **BASS**, **ASCS**, **PACS**, **VCS**, **MICS** | `0x184F`, `0x184E`, `0x1850`, `0x1844`, `0x184D` | Managed dynamically | Managed dynamically | Standard Bluetooth 5.4 | Shared on the same BLE ACL link via `app_ble_no_profile_flag_set(hdl, 1)` |
+| **GAP** (`0x1800`) | Device Name | `0x2A00` | `0x0003` | — | `Read` (`0x02`) | UTF-8 `"S40-OpenFW"` (`10 B`) |
+| **DIS** (`0x180A`) | Firmware Revision | `0x2A26` | `0x0007` | — | `Read` (`0x02`) | UTF-8 `"2.0.0"` (`5 B`) |
+| **BAS** (`0x180F`) | Battery Level | `0x2A19` | `0x000A` | `0x000B` | `Read \| Notify` (`0x12`) | `uint8_t` `0..100` (`1%` resolution) |
+| **S40 Custom** (`...0001`) | **Command / Response (`CMD_RSP`)** | `4855594C-4F53-3430-0002-000000000000` | `0x000E` | `0x000F` | `Read \| Write \| Notify` (`0x1A`) | Client writes `"S4"` v1 request frames; firmware pushes `"S4"` v1 response frames (`opcode \| 0x80`) via `Notify` (and caches `g_last_rsp` for `Read` fallback) |
+| **S40 Custom** (`...0001`) | **Live Telemetry / Events (`TELEM`)** | `4855594C-4F53-3430-0003-000000000000` | `0x0011` | `0x0012` | `Read \| Notify` (`0x12`) | Firmware pushes unsolicited `"S4"` v1 event frames (`opcode = 0x7F`); `Read` returns most recent cached event frame |
+| **S40 Custom** (`...0001`) | **Fast OTA Data (`OTA_DATA`)** | `4855594C-4F53-3430-0004-000000000000` | `0x0014` | — | `WriteWithoutResponse \| Write` (`0x0C`) | Raw unframed passive-bank ciphertext chunks (`1..508 B`) with 4 KB window ACKs pushed on `...0003` |
+| **LE Audio** *(via `le_audio_profile.a`)* | **BASS**, **ASCS**, **PACS**, **VCS**, **MICS** | `0x184F`, `0x184E`, `0x1850`, `0x1844`, `0x184D` | Managed dynamically | Managed dynamically | Standard Bluetooth 5.4 | Co-hosted alongside `app_ble` (`S40_ATT_HDL_*` static offsets `0x0003..0x0014`) |
 
 > [!TIP]
-> Always resolve characteristics by **UUID** rather than hardcoding ATT handles (`0x0012`/`0x0015`/`0x0018`), because when `le_audio_profile.a` grafts services into the unified GATT server on real hardware, ATT handle bases shift dynamically while UUIDs never change.
+> Always resolve characteristics by **UUID** rather than hardcoding ATT handles (`0x000E`/`0x0011`/`0x0014`), because when `le_audio_profile.a` grafts services into the unified GATT server on real hardware, ATT handle bases shift dynamically while UUIDs never change.
 
 ---
 
 ## 3. Link-Layer Negotiation (`MTU 517`, `DLE 251 B`, `2M PHY`) & Cross-Platform `CTKD`
 
-Immediately upon `HCI_LE_Connection_Complete` (`s40_ble_hci_event_cb`), `s40-firmware` initiates:
+Immediately upon `HCI_LE_Connection_Complete` (`s40_ble_hci_cb` in `platform/br50/hal_ble_gatt.c`), `s40-firmware` initiates:
 - **ATT MTU Exchange**: `517` bytes (`S40_BLE_DEFAULT_ATT_MTU`, yielding `512 B` max ATT attribute value; `514 B` unsegmented write payload).
 - **LE Data Length Extension (`DLE`)**: `251` octets / `2120 µs` (`S40_BLE_DLE_TX_OCTETS`, `config_btctler_le_acl_packet_length = 255` with 4-byte AES-CCM MIC).
 - **LE 2M PHY**: `CONN_SET_2M_PHY` (`2 Mbps` symbol rate).
@@ -164,7 +162,7 @@ Parameters: `width = 16`, `poly = 0x1021`, **`init = 0xFFFF`**, `refin = false`,
 ## 5. Request / Response Correlation, Timeouts & In-Flight Concurrency Rules
 
 1. **Single In-Flight Command Rule on `0002`**:
-   - Firmware processes `0002` packets synchronously inside `s40_ble_att_write_cb` and overwrites `g_gatt.last_cmd_rsp_buf` on each command.
+   - Firmware processes `0002` packets synchronously inside `s40_att_write_cb` (`platform/br50/hal_ble_gatt.c` -> `s40_gatt_handle_packet()`) and overwrites `g_last_rsp` on each command.
    - `S40CustomGattDriver` MUST serialize outbound commands on `0002` through an async mutex / FIFO queue (`max_in_flight = 1`), matching inbound `0002` notifications where `(rx_opcode == (req_opcode | 0x80)) && (rx_seq == req_seq)`.
 2. **Write Type Selection on `0002`**:
    - Use **`Write With Response` (`ATT_WRITE_REQ`)** for state-mutating / critical commands (`SET_ANC_MODE`, `SET_AUDIO_MODE`, `AURACAST_CONTROL`, `SLEEP_AND_GESTURE_CFG`, `OTA_BEGIN`, `OTA_FINALIZE`, `OTA_ROLLBACK`, `REBOOT_MASKROM_DFU`, `READ_CRASH_DUMP`).
@@ -175,7 +173,7 @@ Parameters: `width = 16`, `poly = 0x1021`, **`init = 0xFFFF`**, `refin = false`,
    - `OTA_FINALIZE` (`0x32`, streams full passive NOR readback through `CRC16` + `SHA-256` + `ECDSA P-256` + erases/writes `0x1F5000` + commits `h1000`): **`5,000 ms`** timeout, **0 retries**.
    - `OTA_ROLLBACK` (`0x33`) & `REBOOT_MASKROM_DFU` (`0x34`): Firmware resets the SoC **inside** the command handler (`cpu_reset()`), so the BLE ACL link may drop *before* the `0xB3`/`0xB4` notification reaches the radio! Treat either `0xB3`/`0xB4` `STATUS_OK` **or** an immediate BLE disconnect within `500 ms` of the write as success.
 4. **`Read` Fallback on `0002`**:
-   - If a host platform misses a `0002` notification due to OS CCCD race right after bonding, issuing an ATT `Read` on `0002` (`handle 0x0012`) returns `g_gatt.last_cmd_rsp_buf` (`seq` and `opcode | 0x80` intact).
+   - If a host platform misses a `0002` notification due to OS CCCD race right after bonding, issuing an ATT `Read` on `0002` (`handle 0x000E`) returns `g_last_rsp` (`seq` and `opcode | 0x80` intact).
 
 ---
 
@@ -349,7 +347,7 @@ Verifies optional NIST P-256 ECDSA signature upfront and erases the first 4 KB s
 ### `0x32` — `S40_OP_OTA_FINALIZE` (Rsp `0xB2`)
 Verifies streaming + physical NOR readback `CRC16-XMODEM`, `SHA-256`, and `ECDSA P-256`, writes tentative boot guard metadata (`0x1F5000`, `15,000 ms` window), and commits `jl_crypt(0xFFFF)`-encrypted `h1000` (`seq = active_seq + 1`) to `passive_bank + 0x00`.
 - **Request Payload (`0 B`)**: Empty.
-- **Response Payload (`5 B`)**: `[status:u8 (0x00), finalized_bytes:u32_le]`. *(Client then triggers reboot or informs user; on next boot into the new bank, `s40_bt_gatt_init()` confirms the bank once BT+GATT come up cleanly within 15 s).*
+- **Response Payload (`5 B`)**: `[status:u8 (0x00), finalized_bytes:u32_le]`. *(Client then triggers reboot or informs user; on next boot into the new bank, `s40_bt_audio_init()` confirms the bank once `s40_hal_bt_init()` brings BT+GATT up cleanly within 15 s).*
 
 ---
 

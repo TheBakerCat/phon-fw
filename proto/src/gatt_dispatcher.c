@@ -52,9 +52,17 @@ static s40_gatt_status_t op_get_state(const uint8_t *p, uint16_t plen, uint8_t *
 static s40_gatt_status_t op_set_anc(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     if (plen != 3u || p[0] > 3u || p[1] < 1u || p[1] > 3u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    s40_anc_mode_t prev_mode = s40_anc_get_mode();
+    s40_anc_mode_t new_mode  = (s40_anc_mode_t)p[0];
     bool wind = (p[2] != 0u);
-    if (s40_anc_set_mode((s40_anc_mode_t)p[0], (s40_anc_depth_t)p[1], wind) != 0) {
+    if (s40_anc_set_mode(new_mode, (s40_anc_depth_t)p[1], wind) != 0) {
         return S40_GATT_STATUS_ERR_HW_FAIL;
+    }
+    if (new_mode != prev_mode) {
+        static const s40_cue_id_t k_anc_cues[4] = {
+            S40_CUE_ANC_OFF, S40_CUE_ANC_ON, S40_CUE_ANC_TRANSPARENCY, S40_CUE_ANC_ADAPTIVE
+        };
+        (void)s40_cues_play(k_anc_cues[(uint8_t)new_mode], false);
     }
     r[(*rl)++] = p[0]; r[(*rl)++] = p[1]; r[(*rl)++] = wind ? 1u : 0u;
     return S40_GATT_STATUS_OK;

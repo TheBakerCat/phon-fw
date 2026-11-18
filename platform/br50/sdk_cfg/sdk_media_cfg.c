@@ -159,7 +159,7 @@ int audio_general_init(void)
 /* Exact Haylou S40 5-Differential-Mic Platform Configuration (ADC0..ADC4) */
 struct audio_adc_private_param adc_private_param = {
     .performance_mode = ADC_MODE_HIGH_PERFORMANCE,
-    .mic_ldo_vsel     = 4,   /* 2.7 V ANC LDO */
+    .mic_ldo_vsel     = 0,   /* 1.5 V base / factory trim on PD09 per S40 v1.0.3.0 */
     .adca_reserved0   = 0,
     .adcb_reserved0   = 0,
     .lowpower_lvl     = 0,

@@ -44,48 +44,31 @@ void s40_hal_gpio_configure(uint8_t pin, s40_gpio_mode_t mode)
 
     switch (mode) {
     case S40_GPIO_HIGHZ:
-        port->DIR |= mask;
-        port->DIE &= ~mask;
-        port->PU0 &= ~mask;
-        port->PU1 &= ~mask;
-        port->PD0 &= ~mask;
-        port->PD1 &= ~mask;
+        port->DIR |= mask; port->DIE &= ~mask;
+        port->PU0 &= ~mask; port->PU1 &= ~mask;
+        port->PD0 &= ~mask; port->PD1 &= ~mask;
         break;
     case S40_GPIO_IN_PU10K:
-        port->DIR |= mask;
-        port->PD0 &= ~mask;
-        port->PD1 &= ~mask;
-        port->PU1 &= ~mask;
-        port->PU0 |= mask;
-        port->DIE |= mask;
+        port->DIR |= mask; port->PD0 &= ~mask; port->PD1 &= ~mask;
+        port->PU1 &= ~mask; port->PU0 |= mask; port->DIE |= mask;
         break;
     case S40_GPIO_IN_PD10K:
-        port->DIR |= mask;
-        port->PU0 &= ~mask;
-        port->PU1 &= ~mask;
-        port->PD1 &= ~mask;
-        port->PD0 |= mask;
-        port->DIE |= mask;
+        port->DIR |= mask; port->PU0 &= ~mask; port->PU1 &= ~mask;
+        port->PD1 &= ~mask; port->PD0 |= mask; port->DIE |= mask;
         break;
     case S40_GPIO_OUT_LOW:
     case S40_GPIO_OUT_HIGH:
-        port->PU0 &= ~mask;
-        port->PD0 &= ~mask;
-        port->HD0 |= mask;
-        port->HD1 &= ~mask;
+        port->PU0 &= ~mask; port->PD0 &= ~mask;
+        port->HD0 |= mask; port->HD1 &= ~mask;
         if (mode == S40_GPIO_OUT_HIGH) { port->OUT |= mask; } else { port->OUT &= ~mask; }
-        port->DIR &= ~mask;
-        port->DIE |= mask;
+        port->DIR &= ~mask; port->DIE |= mask;
         break;
     case S40_GPIO_OUT_LOW_2MA4:
     case S40_GPIO_OUT_HIGH_2MA4:
-        port->PU0 &= ~mask;
-        port->PD0 &= ~mask;
-        port->HD0 &= ~mask; /* Lowest 2.4 mA drive current for LED probing */
-        port->HD1 &= ~mask;
+        port->PU0 &= ~mask; port->PD0 &= ~mask;
+        port->HD0 &= ~mask; port->HD1 &= ~mask; /* Lowest 2.4 mA drive current for LED probing */
         if (mode == S40_GPIO_OUT_HIGH_2MA4) { port->OUT |= mask; } else { port->OUT &= ~mask; }
-        port->DIR &= ~mask;
-        port->DIE |= mask;
+        port->DIR &= ~mask; port->DIE |= mask;
         break;
     }
 }
@@ -133,22 +116,14 @@ static void s40_i2c_scl_low(void) { s40_hal_gpio_configure(g_i2c_scl, S40_GPIO_O
 
 static void s40_i2c_start(void)
 {
-    s40_i2c_sda_rel();
-    s40_i2c_scl_rel();
-    s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US);
-    s40_i2c_sda_low();
-    s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US);
-    s40_i2c_scl_low();
+    s40_i2c_sda_rel(); s40_i2c_scl_rel(); s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US);
+    s40_i2c_sda_low(); s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US); s40_i2c_scl_low();
 }
 
 static void s40_i2c_stop(void)
 {
-    s40_i2c_sda_low();
-    s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US);
-    s40_i2c_scl_rel();
-    s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US);
-    s40_i2c_sda_rel();
-    s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US);
+    s40_i2c_sda_low(); s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US); s40_i2c_scl_rel();
+    s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US); s40_i2c_sda_rel(); s40_hal_delay_us(S40_BR50_I2C_HALF_PERIOD_US);
 }
 
 static bool s40_i2c_tx_byte(uint8_t val)

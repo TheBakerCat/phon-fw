@@ -156,5 +156,5 @@ Record which GPIO illuminates the white and/or red/amber earcup indicator LEDs w
 3. Press physical `[ANC]` on the earcup to verify `ANC_ON (6)` → `ANC_TRANSPARENCY (7)` → `ANC_ADAPTIVE (8)` → `ANC_OFF (9)` cues and Hybrid ANC transitions.
 
 ### Step 6 — On-Air Bluetooth (`LDAC` + `BLE GATT v1` + `2-CIS` + `Auracast`) & `P11` Sleep
-1. Verify BLE scanner discovers `"Haylou S40"` advertising Service UUID `4855594C-4F53-3430-0001-000000000000` and Classic BT Inquiry discovers `"Haylou S40"`.
+1. Verify BLE scanner discovers `"S40-OpenFW"` advertising Service UUID `4855594C-4F53-3430-0001-000000000000` (`Flags = 0x02`) and Classic BT Inquiry discovers `"S40-OpenFW"`.
 2. Pair from `PHONE_A` (`CTKD` single prompt), verify `S40_CUE_BT_CONNECTED (4)` plays, stream `96 kHz / 24-bit LDAC`, test `0x10..0x13` 64-band PEQ and `0x42..0x43` Cue Config over GATT `0002`, and verify lay-flat `P11` `WOM` deep sleep + `< 500 ms` pickup wake.
