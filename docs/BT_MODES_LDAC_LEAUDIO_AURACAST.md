@@ -1,9 +1,9 @@
 # Tri-Mode Audio (`LDAC` / `LE Audio 2-CIS` / `Auracast 2-BIS`) & Cross-OS Cooperation
 
 **Authoritative Firmware Sources**:
-- [`../include/s40/s40_gatt_proto.h`](../include/s40/s40_gatt_proto.h)
-- [`../src/bt_and_gatt/s40_bt_manager.c`](../src/bt_and_gatt/s40_bt_manager.c)
-- [`../src/bt_and_gatt/s40_le_audio_auracast.c`](../src/bt_and_gatt/s40_le_audio_auracast.c)
+- [`../proto/include/s40/proto/gatt_wire.h`](../proto/include/s40/proto/gatt_wire.h)
+- [`../services/include/s40/services/bt_audio_mgr.h`](../services/include/s40/services/bt_audio_mgr.h) & [`../services/src/bt_audio_mgr.c`](../services/src/bt_audio_mgr.c)
+- [`../platform/br50/hal_bt_radio.c`](../platform/br50/hal_bt_radio.c)
 
 ---
 

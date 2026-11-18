@@ -1,9 +1,10 @@
 # S40 Clean-Slate BLE GATT Protocol v1 Specification
 
 **Authoritative Firmware Sources**:
-- [`../include/s40/s40_gatt_proto.h`](../include/s40/s40_gatt_proto.h)
-- [`../src/bt_and_gatt/s40_gatt_server.c`](../src/bt_and_gatt/s40_gatt_server.c)
-- [`../src/bt_and_gatt/s40_bt_manager.c`](../src/bt_and_gatt/s40_bt_manager.c)
+- [`../proto/include/s40/proto/gatt_wire.h`](../proto/include/s40/proto/gatt_wire.h) *(self-contained C11/C++20 wire header — directly `#include`-able by `huylo::core`)*
+- [`../proto/include/s40/proto/gatt_router.h`](../proto/include/s40/proto/gatt_router.h)
+- [`../proto/src/gatt_codec.c`](../proto/src/gatt_codec.c) & [`../proto/src/gatt_dispatcher.c`](../proto/src/gatt_dispatcher.c)
+- [`../services/src/bt_audio_mgr.c`](../services/src/bt_audio_mgr.c) & [`../platform/br50/hal_bt_radio.c`](../platform/br50/hal_bt_radio.c)
 
 `s40-firmware` completely removes JieLi's proprietary `rcsp_stack.a` (`0 B` linked) and disables all Classic RFCOMM/SPP SDP records (`TCFG_BT_SUPPORT_SPP = 0`), replacing them with a stateless, alignment-safe, single-frame binary protocol (**S40 GATT Protocol v1**) over Bluetooth 5.4 Low Energy.
 
@@ -129,7 +130,7 @@ All frames written to `0002` (`CMD_RSP`), notified from `0002` (`CMD_RSP`), and 
 | `1` | `1 B` | `uint8_t` | `magic1` | `0x34` (`'4'`, `S40_GATT_MAGIC_1`) |
 | `2` | `1 B` | `uint8_t` | `version` | `0x01` (`S40_GATT_PROTO_VERSION`) |
 | `3` | `1 B` | `uint8_t` | `seq` | Monotonic wrapping `0..255` counter. On `0002`, responses echo the request's `seq` verbatim. On `0003`, firmware increments its own independent `notify_seq`. |
-| `4` | `1 B` | `uint8_t` | `opcode` | • **Client Request (`0002`)**: `0x01 .. 0x35`<br>• **Firmware Response (`0002`)**: `req_opcode \| 0x80` (`S40_GATT_OP_RSP_FLAG`)<br>• **Firmware Unsolicited Event (`0003`)**: `0x7F` (`S40_GATT_OP_EVT_NOTIFY`) |
+| `4` | `1 B` | `uint8_t` | `opcode` | • **Client Request (`0002`)**: `0x01 .. 0x43`<br>• **Firmware Response (`0002`)**: `req_opcode \| 0x80` (`S40_GATT_OP_RSP_FLAG`)<br>• **Firmware Unsolicited Event (`0003`)**: `0x7F` (`S40_GATT_OP_EVT_NOTIFY`) |
 | `5..6` | `2 B` | `uint16_t` | `len_le16` | Little-endian byte length $N$ of `payload` (`0 .. 503`, `S40_GATT_MAX_PAYLOAD`). Total frame length MUST equal `7 + N + 2` (`<= 512`). |
 | `7 .. 7+N-1` | `N B` | `uint8_t[N]` | `payload` | • **Request**: Command parameters (`0..503 B`)<br>• **Response (`opcode \| 0x80`)**: `payload[0]` is **always** `s40_gatt_status_t` (`0x00` = OK), followed by `0..502 B` response fields<br>• **Event (`0x7F`)**: `payload[0]` is **always** `s40_gatt_event_id_t` (`0x01..0x07`), followed by event fields |
 | `7+N .. 8+N` | `2 B` | `uint16_t` | `crc16_le` | **Little-endian** `CRC-16/CCITT-FALSE` computed over `frame[0 .. 7+N-1]` (`7 + N` bytes). |
@@ -169,7 +170,7 @@ Parameters: `width = 16`, `poly = 0x1021`, **`init = 0xFFFF`**, `refin = false`,
    - Use **`Write With Response` (`ATT_WRITE_REQ`)** for state-mutating / critical commands (`SET_ANC_MODE`, `SET_AUDIO_MODE`, `AURACAST_CONTROL`, `SLEEP_AND_GESTURE_CFG`, `OTA_BEGIN`, `OTA_FINALIZE`, `OTA_ROLLBACK`, `REBOOT_MASKROM_DFU`, `READ_CRASH_DUMP`).
    - During live 20–30 Hz PEQ slider dragging (`PEQ_SET_PREAMP`, `PEQ_SET_BANDS_BATCH`, `PEQ_COMMIT`), you may still use `Write With Response` (at `7.5–15 ms` CI, a round-trip takes `15–30 ms`) or coalesce updates so only the latest slider state is sent once the prior `0x91`/`0x92` response arrives (**latest-wins coalescing**, zero queue buildup!).
 3. **Recommended Client Timeouts & Retries**:
-   - Standard commands (`0x01..0x20`, `0x35`): **`1,500 ms`** timeout; retry at most **once** with a newly incremented `seq` on timeout (commands `0x01..0x20`, `0x35` are idempotent!).
+   - Standard commands (`0x01..0x20`, `0x35`, `0x42..0x43`): **`1,500 ms`** timeout; retry at most **once** with a newly incremented `seq` on timeout (commands `0x01..0x20`, `0x35`, `0x42..0x43` are idempotent!).
    - `OTA_BEGIN` (`0x30`, verifies ECDSA P-256 + erases first 4 KB passive sector): **`3,000 ms`** timeout, **0 automatic retries** without resetting OTA session.
    - `OTA_FINALIZE` (`0x32`, streams full passive NOR readback through `CRC16` + `SHA-256` + `ECDSA P-256` + erases/writes `0x1F5000` + commits `h1000`): **`5,000 ms`** timeout, **0 retries**.
    - `OTA_ROLLBACK` (`0x33`) & `REBOOT_MASKROM_DFU` (`0x34`): Firmware resets the SoC **inside** the command handler (`cpu_reset()`), so the BLE ACL link may drop *before* the `0xB3`/`0xB4` notification reaches the radio! Treat either `0xB3`/`0xB4` `STATUS_OK` **or** an immediate BLE disconnect within `500 ms` of the write as success.
@@ -182,7 +183,7 @@ Parameters: `width = 16`, `poly = 0x1021`, **`init = 0xFFFF`**, `refin = false`,
 
 Every response frame (`opcode | 0x80`) on `0002` carries one status byte at `payload[0]`:
 
-| Code | C Enum (`s40_gatt_proto.h`) | Meaning & Recommended `huylo::ErrorCode` Mapping |
+| Code | C Enum (`s40/proto/gatt_wire.h`) | Meaning & Recommended `huylo::ErrorCode` Mapping |
 | :---: | :--- | :--- |
 | `0x00` | `S40_GATT_STATUS_OK` | Command succeeded (`ErrorCode::Ok`). Response fields follow at `payload[1..]`. |
 | `0x01` | `S40_GATT_STATUS_ERR_BAD_MAGIC` | `frame[0..1] != "S4"` (`ErrorCode::ProtocolError`). |
@@ -199,7 +200,7 @@ Every response frame (`opcode | 0x80`) on `0002` carries one status byte at `pay
 
 ---
 
-## 7. Complete Command & Response Reference (`0x01 .. 0x35`)
+## 7. Complete Command & Response Reference (`0x01 .. 0x43`)
 
 All offsets below are **within `payload`** (`frame[7 .. 7 + len_le16 - 1]`).
 
@@ -208,7 +209,7 @@ All offsets below are **within `payload`** (`frame[7 .. 7 + len_le16 - 1]`).
 - **Response Payload (`25 B` = `1 B` status + `24 B` packed snapshot)**:
 
 > [!WARNING]
-> **Wire Packing Warning (`24 B` on Wire vs. `32 B` C Struct)**: On 32-bit/64-bit hosts, `s40_device_state_snapshot_t` in `s40_gatt_proto.h` is declared *without* `__attribute__((packed))`, so C compiler alignment pads `uint16_t`/`uint32_t` fields to `32` bytes in RAM, whereas `s40_gatt_server.c` serializes the fields byte-tight into **`S40_DEVICE_STATE_WIRE_BYTES = 24` bytes** (`len_le16 = 25` including `status`). Always deserialize explicitly from byte offsets `payload[1..24]`!
+> **Wire Packing Warning (`24 B` on Wire vs. `32 B` C Struct)**: On 32-bit/64-bit hosts, `s40_device_state_snapshot_t` in `s40/proto/gatt_wire.h` is declared *without* `__attribute__((packed))`, so C compiler alignment pads `uint16_t`/`uint32_t` fields to `32` bytes in RAM, whereas `gatt_dispatcher.c` serializes the fields byte-tight into **`S40_DEVICE_STATE_WIRE_BYTES = 24` bytes** (`len_le16 = 25` including `status`). Always deserialize explicitly from byte offsets `payload[1..24]`!
 
 | `payload` Offset | Size | Type | Field | Wire Values & Bitfields |
 | :---: | :---: | :---: | :--- | :--- |
@@ -375,7 +376,32 @@ Reads the most recent valid 128-byte `s40_crash_record_t` from NOR sector `0x1F4
   - `+0`: `status:u8 (0x00)`
   - `+1..+2`: `total_bytes:u16_le` (`0` if `0x1F4000` is clean, `128` if a crash record exists)
   - `+3..+4`: `slice_len:u16_le` (`0 .. 128`)
-  - `+5 .. +5+slice_len-1`: Raw bytes of `s40_crash_record_t` (decoded in [`OTA_DFU_AND_DIAGNOSTICS_GUIDE.md`](OTA_DFU_AND_DIAGNOSTICS_GUIDE.md) §2).
+  - `+5 .. +5+slice_len-1`: Raw bytes of `s40_crash_record_t` (decoded in [`OTA_DFU_AND_DIAGNOSTICS_GUIDE.md`](OTA_DFU_AND_DIAGNOSTICS_GUIDE.md) §5).
+
+---
+
+### `0x42` — `S40_OP_SET_CUE_CONFIG` (Rsp `0xC2`)
+Configures the 16-event zero-DC polyphonic audio cue player (`s40_cues_set_config()` in `services/src/audio_router.c`).
+- **Request Payload (`6 B` = `S40_CUE_CONFIG_WIRE_BYTES`)**:
+
+| Offset | Size | Type | Field | Valid Values & Defaults |
+| :---: | :---: | :---: | :--- | :--- |
+| `+0` | `1 B` | `u8` | `enabled` | `0` = mute all audio cues globally, `1` (non-zero) = audio cues enabled (default `1`) |
+| `+1` | `1 B` | `u8` | `volume_pct` | `0 .. 100` (`> 100` rejected with `S40_GATT_STATUS_ERR_INVALID_ARG = 0x06`!). Default: `60` (`-12 dBFS`; `100` = `-6 dBFS` ceiling) |
+| `+2..+5` | `4 B` | `u32_le` | `enabled_mask` | Per-cue enable bitmask where **`bit (id - 1)`** (`1u << (id - 1)`) gates `s40_cue_id_t` `1..16`. Default: `0x0000FFFF` (`S40_CUE_MASK_ALL`) |
+
+- **Response Payload (`7 B`)**: `[status:u8 (0x00), enabled:u8 (0|1), volume_pct:u8 (0..100), enabled_mask:u32_le]`.
+
+---
+
+### `0x43` — `S40_OP_GET_CUE_CONFIG` (Rsp `0xC3`)
+Reads the active audio cue configuration (`s40_cues_get_config()`).
+- **Request Payload (`0 B`)**: Empty (`len_le16 = 0`).
+- **Response Payload (`7 B` = `1 B` status + `6 B` `s40_cue_config_wire_t`)**:
+  - `+0`: `status:u8 (0x00)`
+  - `+1`: `enabled:u8 (0|1)`
+  - `+2`: `volume_pct:u8 (0..100)`
+  - `+3..+6`: `enabled_mask:u32_le` (little-endian 16-cue bitmask; see [`AUDIO_PEQ_AND_ANC_COOPERATION.md`](AUDIO_PEQ_AND_ANC_COOPERATION.md) §5 for all 16 `cue_id` bit assignments).
 
 ---
 
@@ -383,12 +409,12 @@ Reads the most recent valid 128-byte `s40_crash_record_t` from NOR sector `0x1F4
 
 All asynchronous notifications pushed on `4855594C-4F53-3430-0003-000000000000` (`TELEM`) carry `opcode = 0x7F` (`S40_GATT_OP_EVT_NOTIFY`) and dispatch on `payload[0] = event_id`:
 
-| `event_id` | C Enum (`s40_gatt_proto.h`) | Total `len_le16` | Exact `payload` Layout (`payload[0 .. len-1]`) | Trigger Condition |
+| `event_id` | C Enum (`s40/proto/gatt_wire.h`) | Total `len_le16` | Exact `payload` Layout (`payload[0 .. len-1]`) | Trigger Condition |
 | :---: | :--- | :---: | :--- | :--- |
-| `0x01` | `S40_EVT_GESTURE_DETECTED` | `2 B` | `[0x01, gesture:u8]`<br>`1` = `NOD`, `2` = `SHAKE`, `3` = `DOUBLE_TAP`, `4` = `PICKUP` | User nods, shakes head, double-taps earcup shell, or wakes headset via desk pickup (`app_main.c:108`) |
-| `0x02` | `S40_EVT_BATTERY_CHANGED` | `5 B` | `[0x02, reported_pct:u8 (0..100), terminal_mv:u16_le, flags:u8]`<br>`flags`: `bit0` = charging, `bit1` = VBUS, `bit2` = full latched | Every `1%` SoC step or USB-C VBUS plug/unplug transition (`s40_battery.c:349`) |
-| `0x03` | `S40_EVT_ANC_MODE_CHANGED` | `4 B` | `[0x03, anc_mode:u8 (0..3), anc_depth:u8 (1..3), wind_cancel:u8 (0\|1)]` | Physical `PB01` `[ANC]` button (`3.0 kΩ`) pressed on earcup (`app_main.c:118`) |
-| `0x04` | `S40_EVT_AUDIO_MODE_CHANGED` | `7 B` | `[0x04, audio_mode:u8 (0..3), active_codec:u8 (0..7), sample_rate_hz:u32_le]` | Audio transport mode transitions (`LDAC` ↔ `AAC/SBC` ↔ `CIS` ↔ `Auracast BIS`, `s40_bt_manager.c:549`) |
-| `0x05` | `S40_EVT_AURACAST_STATE` | `8 B` | `[0x05, auracast_state:u8 (0..4), broadcast_id:u32_le, encrypted:u8, bass_enc_state:u8]`<br>`bass_enc_state`: `0` = open, `1` = code required, `2` = decrypting | Auracast scan start/stop, BASS `0x184F` write from OS Broadcast Assistant, `BIG` sync locked/lost, or missing `Broadcast_Code` (`s40_le_audio_auracast.c:143`) |
-| `0x06` | `S40_EVT_SLEEP_TIER_CHANGED` | `2 B` | `[0x06, sleep_tier:u8 (0..3)]` | Power tier transition notification before deep standby |
-| `0x07` | `S40_EVT_OTA_WINDOW_ACK` | `7 B` | `[0x07, rx_offset:u32_le, status:u8 (0x00), progress_pct:u8 (0..100)]` | Emitted every `4,096 B` (`S40_GATT_OTA_WINDOW_BYTES`) and on final byte of `0004` `WriteWithoutResponse` OTA stream (`s40_gatt_server.c:644`) |
+| `0x01` | `S40_EVT_GESTURE_DETECTED` | `2 B` | `[0x01, gesture:u8]`<br>`1` = `NOD`, `2` = `SHAKE`, `3` = `DOUBLE_TAP`, `4` = `PICKUP` | User nods, shakes head, double-taps earcup shell, or wakes headset via desk pickup (`headset_app.c`) |
+| `0x02` | `S40_EVT_BATTERY_CHANGED` | `5 B` | `[0x02, reported_pct:u8 (0..100), terminal_mv:u16_le, flags:u8]`<br>`flags`: `bit0` = charging, `bit1` = VBUS, `bit2` = full latched | Every `1%` SoC step or USB-C VBUS plug/unplug transition (`battery.c`) |
+| `0x03` | `S40_EVT_ANC_MODE_CHANGED` | `4 B` | `[0x03, anc_mode:u8 (0..3), anc_depth:u8 (1..3), wind_cancel:u8 (0\|1)]` | Physical `PB01` `[ANC]` button (`3.0 kΩ`) pressed on earcup (`headset_app.c`) |
+| `0x04` | `S40_EVT_AUDIO_MODE_CHANGED` | `7 B` | `[0x04, audio_mode:u8 (0..3), active_codec:u8 (0..7), sample_rate_hz:u32_le]` | Audio transport mode transitions (`LDAC` ↔ `AAC/SBC` ↔ `CIS` ↔ `Auracast BIS`, `bt_audio_mgr.c`) |
+| `0x05` | `S40_EVT_AURACAST_STATE` | `8 B` | `[0x05, auracast_state:u8 (0..4), broadcast_id:u32_le, encrypted:u8, bass_enc_state:u8]`<br>`bass_enc_state`: `0` = open, `1` = code required, `2` = decrypting | Auracast scan start/stop, BASS `0x184F` write, `BIG` sync locked/lost, or missing `Broadcast_Code` (`bt_audio_mgr.c`) |
+| `0x06` | `S40_EVT_SLEEP_TIER_CHANGED` | `2 B` | `[0x06, sleep_tier:u8 (0..3)]` | Power tier transition notification before deep standby (`smart_sleep.c`) |
+| `0x07` | `S40_EVT_OTA_WINDOW_ACK` | `7 B` | `[0x07, rx_offset:u32_le, status:u8 (0x00), progress_pct:u8 (0..100)]` | Emitted every `4,096 B` (`S40_GATT_OTA_WINDOW_BYTES`) and on final byte of `0004` `WriteWithoutResponse` OTA stream (`gatt_dispatcher.c`) |

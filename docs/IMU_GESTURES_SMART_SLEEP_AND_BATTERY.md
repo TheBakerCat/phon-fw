@@ -1,13 +1,12 @@
 # 1% Battery Telemetry, Smart Lay-Flat Deep Sleep (`P11` + `WOM`) & 3D Head Gestures
 
 **Authoritative Firmware Sources**:
-- [`../include/s40/s40_imu_p11.h`](../include/s40/s40_imu_p11.h)
-- [`../include/s40/s40_board.h`](../include/s40/s40_board.h)
-- [`../src/bt_and_gatt/s40_battery.c`](../src/bt_and_gatt/s40_battery.c)
-- [`../src/p11_and_imu/s40_icm42607p.c`](../src/p11_and_imu/s40_icm42607p.c)
-- [`../src/p11_and_imu/s40_smart_sleep.c`](../src/p11_and_imu/s40_smart_sleep.c)
-- [`../src/p11_and_imu/s40_head_gestures.c`](../src/p11_and_imu/s40_head_gestures.c)
-- [`../src/p11_and_imu/p11_wom_overlay.c`](../src/p11_and_imu/p11_wom_overlay.c)
+- [`../bsp/include/s40/bsp/board_pins.h`](../bsp/include/s40/bsp/board_pins.h)
+- [`../drivers/include/s40/drivers/icm42607p.h`](../drivers/include/s40/drivers/icm42607p.h) & [`../drivers/src/icm42607p_core.c`](../drivers/src/icm42607p_core.c)
+- [`../dsp/include/s40/dsp/head_gestures.h`](../dsp/include/s40/dsp/head_gestures.h) & [`../dsp/src/head_gestures.c`](../dsp/src/head_gestures.c)
+- [`../services/include/s40/services/battery.h`](../services/include/s40/services/battery.h) & [`../services/src/battery.c`](../services/src/battery.c)
+- [`../services/include/s40/services/smart_sleep.h`](../services/include/s40/services/smart_sleep.h) & [`../services/src/smart_sleep.c`](../services/src/smart_sleep.c)
+- [`../platform/br50/p11/p11_wom_isr.c`](../platform/br50/p11/p11_wom_isr.c) & [`../platform/br50/p11/p11_loader.c`](../platform/br50/p11/p11_loader.c)
 
 ---
 

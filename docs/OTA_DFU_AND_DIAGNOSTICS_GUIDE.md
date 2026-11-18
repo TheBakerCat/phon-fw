@@ -1,11 +1,11 @@
 # 15-Second Dual-Bank BLE GATT OTA, Crash Dump Decoding & USB-C Rescue Guide
 
 **Authoritative Firmware Sources**:
-- [`../include/s40/s40_ota_rescue.h`](../include/s40/s40_ota_rescue.h)
-- [`../include/s40/s40_gatt_proto.h`](../include/s40/s40_gatt_proto.h)
-- [`../include/s40/s40_board.h`](../include/s40/s40_board.h)
-- [`../src/boot_and_bsp/s40_dualbank_ota.c`](../src/boot_and_bsp/s40_dualbank_ota.c)
-- [`../src/boot_and_bsp/s40_usb_console.c`](../src/boot_and_bsp/s40_usb_console.c)
+- [`../services/include/s40/services/ota_dualbank.h`](../services/include/s40/services/ota_dualbank.h) & [`../services/src/ota_dualbank.c`](../services/src/ota_dualbank.c)
+- [`../services/include/s40/services/crash_store.h`](../services/include/s40/services/crash_store.h) & [`../services/src/crash_store.c`](../services/src/crash_store.c)
+- [`../services/include/s40/services/usb_console.h`](../services/include/s40/services/usb_console.h) & [`../services/src/usb_console.c`](../services/src/usb_console.c)
+- [`../proto/include/s40/proto/gatt_wire.h`](../proto/include/s40/proto/gatt_wire.h)
+- [`../bsp/include/s40/bsp/board_pins.h`](../bsp/include/s40/bsp/board_pins.h) & [`../bsp/include/s40/bsp/led_probe.h`](../bsp/include/s40/bsp/led_probe.h)
 - [`../tools/pack_s40_fw.py`](../tools/pack_s40_fw.py)
 - [`../tools/usb_rescue_cli.py`](../tools/usb_rescue_cli.py)
 
@@ -130,9 +130,9 @@ stateDiagram-v2
 
 ## 5. Decoding `0x1F4000` Crash Dumps (`READ_CRASH_DUMP = 0x35`)
 
-Whenever a `pi32v2` CPU fault occurs (`exception_analyze_user_callback` in `s40_dualbank_ota.c:1457`), firmware appends a `128-byte` `s40_crash_record_t` into NOR sector `0x1F4000..0x1F4FFF` (`32` append-only slots) in SRAM without `malloc`:
+Whenever a `pi32v2` CPU fault occurs (`crash_store.c`), firmware appends a `128-byte` `s40_crash_record_t` into NOR sector `0x1F4000..0x1F4FFF` (`32` append-only slots) in SRAM without `malloc`:
 
-### 5.1 Exact `128-Byte` `s40_crash_record_t` Layout (`s40_ota_rescue.h:101-115`)
+### 5.1 Exact `128-Byte` `s40_crash_record_t` Layout (`crash_store.h`)
 
 | Record Offset | Size | Type | Field | Description |
 | :---: | :---: | :---: | :--- | :--- |
@@ -165,7 +165,7 @@ In the Companion App's **"Recovery & Diagnostics"** help sheet (especially on `a
 
 | Rescue Layer | How to Trigger | What Happens Under the Hood |
 | :--- | :--- | :--- |
-| **1. Background USB-C `CDC ACM` Live Console** | Plug in USB-C data cable → run `python3 tools/usb_rescue_cli.py console` (or `screen /dev/cu.usbmodem* 115200`). | `EP1` CDC ACM runs in the background (`TCFG_USB_CDC_BACKGROUND_RUN = 1`) **without disconnecting Bluetooth audio**! Interactive commands: `help`, `status`, `crash`, `crash clear`, `rollback`, `dfu`, `dump_maskrom`. |
-| **2. Driverless USB Custom Vendor HID Escape (`EP4`, `0xFF02`)** | Run `python3 tools/usb_rescue_cli.py dfu` (or send `[0x53, 0x34, 0x30, 0xDF]` via `hidapi` / WebHID in desktop app). | `s40_usb_custom_hid_rx()` (`s40_usb_console.c:293`) also supports crash readout (`53 34 30 C0 <0\|1>`) and crash clear (`53 34 30 C1`), and `53 34 30 DF` jumps immediately into MaskROM USB DFU (`nvram_set_boot_state(2)` @ `0x000FFF78`). |
-| **3. Pre-OS Button Chord B: Hardware Bank Rollback** | **Hold `[ANC] + [Vol-]`** (`PB01` parallel `3.0 kΩ \|\| 9.1 kΩ ≈ 2.26 kΩ`, SARADC `155..210`) while powering on or plugging in USB-C. | Runs inside `s40_early_boot_check()` at `< 10 ms` (before RTOS, Bluetooth, or Audio starts!), zeroes the broken bank's `h1000` (`0x00*32` → `eh = 0xDFFF != 0xAC87`), and boots the previous working bank! |
-| **4. Pre-OS Button Chord A: Bare-Metal MaskROM USB ISP DFU** | **Hold `[ANC]`** (`PB01` `3.0 kΩ`, SARADC `211..310`) **while plugging in a USB-C cable (`VBUS == 1`)**. | Calls MaskROM `nvram_set_boot_state(2)` (`0x000FFF78`) + `cpu_reset()` at `< 10 ms` pre-OS, enumerating `JL7083F6` directly in MaskROM USB ISP Loader mode to flash a full `s40_custom.ufw` (`chip_key = 0x3496`) even if both banks' RTOS/BT stacks were broken! |
+| **1. Background USB-C `CDC ACM` Live Console** | Plug in USB-C data cable → run `python3 tools/usb_rescue_cli.py console` (or `led-probe` / `tone`). | `CDC ACM` runs in the background (`hal_usb_composite.c` + `usb_console.c`) **without disconnecting Bluetooth audio**! Interactive commands: `help`, `status`, `crash`, `crash clear`, `rollback`, `dfu`, `dump_maskrom`, `led_probe [pin]`, `tone <1..16\|all>`. |
+| **2. Driverless USB Custom Vendor HID Escape (`0xFF02`)** | Run `python3 tools/usb_rescue_cli.py dfu` (or send `[0x53, 0x34, 0x30, 0xDF]` via `hidapi` / WebHID in desktop app). | `s40_usb_custom_hid_rx()` (`usb_console.c`) supports crash readout (`53 34 30 C0 <0\|1>`) and crash clear (`53 34 30 C1`), and `53 34 30 DF` jumps immediately into MaskROM USB DFU (`nvram_set_boot_state(2)` @ `0x000FFF78`). |
+| **3. Pre-OS Button Chord B: Hardware Bank Rollback** | **Hold `[ANC] + [Vol-]`** (`PB01` parallel `3.0 kΩ \|\| 9.1 kΩ ≈ 2.26 kΩ`, SARADC `155..210`) while powering on or plugging in USB-C. | Runs inside `s40_early_boot()` at `< 10 ms` (before RTOS, Bluetooth, or Audio starts!), zeroes the broken bank's `h1000` (`0x00*32` → `eh = 0xDFFF != 0xAC87`), and boots the previous working bank! |
+| **4. Pre-OS Button Chord A: Bare-Metal MaskROM USB ISP DFU** | **Hold `[ANC]`** (`PB01` `3.0 kΩ`, SARADC `211..310`) **while plugging in a USB-C cable (`VBUS == 1`)**. | Calls MaskROM `nvram_set_boot_state(2)` (`0x000FFF78`) + `cpu_reset()` via `s40_hal_pm_reboot_maskrom_dfu()` at `< 10 ms` pre-OS, enumerating `JL7083F6` directly in MaskROM USB ISP Loader mode to flash a full `s40_custom.ufw` (`chip_key = 0x3496`). |
