@@ -149,12 +149,12 @@ Whenever a `pi32v2` CPU fault occurs (`exception_analyze_user_callback` in `s40_
 
 ### 5.2 Offline & CLI Symbolication (`tools/usb_rescue_cli.py`)
 
-Companion apps can export the raw `128-byte` crash blob as `s40_crash.bin` (or copy formatted hex/JSON) for instant offline symbolication against `sdk.elf` or `sdk.lst`:
+Companion apps can export the raw `128-byte` crash blob as `s40_crash.bin` (or copy formatted hex/JSON) for instant offline symbolication against `s40_sdk.elf` or `s40_sdk.lst`:
 
 ```bash
 python3 s40-firmware/tools/usb_rescue_cli.py crash s40_crash.bin \
-    --elf s40-firmware/build-br50/sdk.elf \
-    --lst s40-firmware/build-br50/sdk.lst
+    --elf s40-firmware/build-br50/s40_sdk.elf \
+    --lst s40-firmware/build-br50/s40_sdk.lst
 ```
 
 ---
