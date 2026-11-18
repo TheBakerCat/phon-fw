@@ -123,11 +123,11 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
         case BT_STATUS_INIT_OK:
             lmp_hci_write_local_name("S40-OpenFW");
             s40_br50_ble_start_stack();
+            (void)auracast_sink_init(AURACAST_SINK_API_VERSION);
             auracast_sink_event_callback_register(s40_auracast_sink_evt_cb);
             if (le_audio_bass_event_callback_register != NULL) {
                 le_audio_bass_event_callback_register(s40_bass_server_evt_cb);
             }
-            (void)auracast_sink_init(AURACAST_SINK_API_VERSION);
             s40_enable_classic_discoverable();
             if (g_bt_evt_cb != NULL) {
                 g_bt_evt_cb(S40_BT_EVT_PAIRING_STARTED, 0u);

@@ -35,6 +35,7 @@
 #define S40_LE_SUB_CONN_CMPL  0x01u
 #define S40_LE_SUB_ENH_CONN   0x0Au
 
+extern void le_device_db_init(void);
 extern void le_audio_sm_setup_init(io_capability_t io_type, u8 auth_req,
                                    uint8_t min_key_size, u8 security_en) __attribute__((weak));
 
@@ -52,6 +53,7 @@ static uint8_t               g_last_rsp[512];
 static uint16_t              g_last_rsp_n = 0u;
 static uint8_t               g_last_evt[256];
 static uint16_t              g_last_evt_n = 0u;
+static uint8_t               g_att_ram_buf[2048] __attribute__((aligned(4)));
 
 /* Compact BTstack binary ATT DB: GAP + DIS + BAS + 4855594C-4F53-3430-0001..0004 */
 static const uint8_t k_s40_att_profile_db[] = {
@@ -188,21 +190,18 @@ void s40_br50_ble_bind_callbacks(s40_hal_gatt_cmd_cb_t cmd_cb,
 
 void s40_br50_ble_start_stack(void)
 {
-    if (g_ble_hdl != NULL) {
-        return;
-    }
-    (void)ble_vendor_set_default_att_mtu(517u);
-    (void)app_ble_init();
+    if (g_ble_hdl != NULL) { return; }
+    le_device_db_init();
+    (void)app_ble_sm_init(IO_CAPABILITY_NO_INPUT_NO_OUTPUT, 0x0Du /* SC|BOND|CTKD */, 7u, 1u);
     if (le_audio_sm_setup_init != NULL) {
-        le_audio_sm_setup_init(IO_CAPABILITY_NO_INPUT_NO_OUTPUT, 0x0Du /* SC|BOND|CTKD */, 7u, 1u);
-    } else {
-        (void)app_ble_sm_init(IO_CAPABILITY_NO_INPUT_NO_OUTPUT, 0x0Du, 7u, 1u);
+        le_audio_sm_setup_init(IO_CAPABILITY_NO_INPUT_NO_OUTPUT, 0x0Du, 7u, 1u);
     }
+    (void)app_ble_init();
+    ble_op_multi_att_send_init(g_att_ram_buf, sizeof(g_att_ram_buf), 517u);
+    (void)ble_vendor_set_default_att_mtu(517u);
 
     g_ble_hdl = app_ble_hdl_alloc();
-    if (g_ble_hdl == NULL) {
-        return;
-    }
+    if (g_ble_hdl == NULL) { return; }
     (void)app_ble_profile_set(g_ble_hdl, k_s40_att_profile_db);
     (void)app_ble_att_read_callback_register(g_ble_hdl, s40_att_read_cb);
     (void)app_ble_att_write_callback_register(g_ble_hdl, s40_att_write_cb);

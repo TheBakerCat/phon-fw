@@ -155,6 +155,8 @@ set(S40_SDK_GLUE_SOURCES
     "${JIELI_SDK_ROOT}/cpu/config/lib_power_config.c"
     "${JIELI_SDK_ROOT}/audio/cpu/br50/audio_accelerator/hw_fft.c"
     "${JIELI_SDK_ROOT}/apps/common/clock_manager/clock_manager.c"
+    "${JIELI_SDK_ROOT}/apps/common/debug/debug.c"
+    "${JIELI_SDK_ROOT}/apps/common/debug/debug_lite.c"
     "${JIELI_SDK_ROOT}/apps/earphone/log_config/lib_driver_config.c"
     "${JIELI_SDK_ROOT}/apps/earphone/sdk_version.z.S"
 )

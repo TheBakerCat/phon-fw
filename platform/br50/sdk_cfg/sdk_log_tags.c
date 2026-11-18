@@ -133,6 +133,5 @@ __attribute__((weak)) void uartSendData(void *buf, u16 len) { (void)buf; (void)l
 
 __attribute__((weak)) void putbyte(char c)
 {
-    uint8_t ch = (uint8_t)c;
-    (void)s40_hal_usb_cdc_write(&ch, 1u);
+    (void)c;
 }

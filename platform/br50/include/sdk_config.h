@@ -88,10 +88,11 @@
 #define USB_MALLOC_ENABLE                       1
 #define USB_AUDIO_VERSION                       0x10
 
-#define CDC_INTR_EP_ENABLE                      0
+#define CDC_INTR_EP_ENABLE                      1
+#define CDC_INTR_EP_IN                          2
 #define CDC_DATA_EP_IN                          1
 #define CDC_DATA_EP_OUT                         1
-#define HID_EP_IN                               2
+#define HID_EP_IN                               3
 #define SPK_ISO_EP_OUT                          3
 #define MIC_ISO_EP_IN                           3
 #define CUSTOM_HID_EP_IN                        4

@@ -25,8 +25,10 @@
 #include "usb/device/custom_hid.h"
 
 static s40_hal_usb_hid_rx_cb_t g_usb_hid_rx_cb = NULL;
-static bool g_usb_enumerated = false;
-static u32  g_usb_host_type[USB_MAX_HW_NUM];
+static bool    g_usb_enumerated    = false;
+static uint8_t g_vbus_absent_ticks = 0u;
+static u32     g_usb_host_type[USB_MAX_HW_NUM];
+static u8      g_cdc_ep2_dma[16] __attribute__((aligned(8)));
 
 static const u8 k_s40_usb_dev_desc[USB_DT_DEVICE_SIZE] = {
     USB_DT_DEVICE_SIZE, USB_DT_DEVICE,
@@ -112,6 +114,11 @@ static u32 s40_usb_setup_filter(struct usb_device_t *usb_device, struct usb_ctrl
         return 0u;
     }
 
+    if (recip == USB_RECIP_DEVICE && req->bRequest == USB_REQ_SET_CONFIGURATION) {
+        (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
+        return 0u;
+    }
+
     if (recip == USB_RECIP_DEVICE && req->bRequest == USB_REQ_GET_DESCRIPTOR &&
         HIBYTE(req->wValue) == USB_DT_DEVICE) {
         get_device_descriptor(tx_payload);
@@ -176,15 +183,18 @@ int s40_hal_usb_init(s40_hal_usb_hid_rx_cb_t hid_cb)
 
 void s40_hal_usb_poll_vbus(bool vbus_present)
 {
-    if (vbus_present && !g_usb_enumerated) {
-        if (usb_device_mode(0, CDC_CLASS | CUSTOM_HID_CLASS) == 0) {
+    if (vbus_present) {
+        g_vbus_absent_ticks = 0u;
+        if (!g_usb_enumerated && usb_device_mode(0, CDC_CLASS | CUSTOM_HID_CLASS) == 0) {
+            (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
             cdc_set_wakeup_handler(0u, s40_cdc_rx_wakeup);
             custom_hid_set_rx_hook(NULL, s40_custom_hid_rx_trampoline);
             g_usb_enumerated = true;
         }
-    } else if (!vbus_present && g_usb_enumerated) {
+    } else if (g_usb_enumerated && ++g_vbus_absent_ticks >= 20u) {
         (void)usb_device_mode(0, 0);
-        g_usb_enumerated = false;
+        g_usb_enumerated    = false;
+        g_vbus_absent_ticks = 0u;
     }
 }
 

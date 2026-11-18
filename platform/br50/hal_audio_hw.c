@@ -183,15 +183,16 @@ int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames,
         size_t n = frames - done;
         if (n > S40_CUE_CHUNK_FRAMES) { n = S40_CUE_CHUNK_FRAMES; }
 
-        if (g_s40_dac_pdata.bit_width == DATA_BIT_WIDE_24BIT) {
-            for (size_t i = 0u; i < (n * 2u); i++) {
-                q23_buf[i] = ((int32_t)stereo_lr[done * 2u + i]) << 8;
-            }
-            (void)audio_dac_channel_write(&g_cue_dac_ch, q23_buf, (int)(n * 2u * sizeof(int32_t)));
-        } else {
-            (void)audio_dac_channel_write(&g_cue_dac_ch,
-                                          (void *)(uintptr_t)&stereo_lr[done * 2u],
-                                          (int)(n * 2u * sizeof(int16_t)));
+        const bool is_24b = (g_s40_dac_pdata.bit_width == DATA_BIT_WIDE_24BIT);
+        if (is_24b) {
+            for (size_t i = 0u; i < (n * 2u); i++) { q23_buf[i] = ((int32_t)stereo_lr[done * 2u + i]) << 8; }
+        }
+        const uint8_t *src = is_24b ? (const uint8_t *)q23_buf : (const uint8_t *)&stereo_lr[done * 2u];
+        int rem = (int)(n * 2u * (is_24b ? sizeof(int32_t) : sizeof(int16_t)));
+        for (uint8_t tries = 0u; rem > 0 && tries < 40u; tries++) {
+            const int w = audio_dac_channel_write(&g_cue_dac_ch, (void *)(uintptr_t)src, rem);
+            if (w > 0) { src += w; rem -= w; }
+            if (rem > 0) { s40_hal_delay_ms(5u); }
         }
         done += n;
     }

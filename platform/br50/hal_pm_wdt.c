@@ -77,10 +77,8 @@ void s40_hal_delay_ms(uint32_t ms)
 void s40_hal_wdt_arm_hw_reset_8s(void)
 {
     s40_br50_sys_cfg_anchor();
+    /* wdt_init(WDT_8S) unlocks wdt_key_patch() and clears INT_MODE bit 6 -> HW reset */
     wdt_init(WDT_8S);
-    /* Force P11 WDT bit 6 = 0 so timeout triggers immediate hardware reset, never IRQ trap */
-    volatile uint32_t *p11_wdt_con0 = (volatile uint32_t *)(uintptr_t)S40_P11_WDT_CON0_ADDR;
-    *p11_wdt_con0 &= ~S40_P11_WDT_INT_MODE_BIT;
     wdt_enable();
     wdt_clear();
 }

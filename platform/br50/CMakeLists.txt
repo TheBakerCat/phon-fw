@@ -63,6 +63,7 @@ target_compile_definitions(s40_br50_sdk_usb PRIVATE
     -DEVENT_TOUCH_ENABLE_CONFIG=0
     -DEVENT_POOL_SIZE_CONFIG=256
     -DTIMER_POOL_NUM_CONFIG=15
+    -Dintr_ep_in_buf=intr_ep_in_buffer
 )
 
 target_compile_options(s40_br50_sdk_usb PRIVATE

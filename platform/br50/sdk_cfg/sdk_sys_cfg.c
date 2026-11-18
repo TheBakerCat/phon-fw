@@ -42,11 +42,11 @@ const int config_debug_exception_record_stack         = 0;
 const int config_debug_exception_record_ret_instrcion = 0;
 const int config_irq_time_debug_enable                = 0;
 const int config_irq_time_debug_time                  = 0;
-const int config_os_core_affinity_en                  = 1;
+const int config_os_core_affinity_en                  = 0;
 const int CONFIG_CPU_UNMASK_IRQ_ENABLE                = 1;
 const u32 CONFIG_HEAP_MEMORY_TRACE                    = 0u;
 const u32 CONFIG_HEAP_MEMORY_MINIMAL_VALUE            = 256u;
-const int DMA_MALLOC_USED_VMEM_ENABLE                 = 0;
+const int DMA_MALLOC_USED_VMEM_ENABLE                 = 1;
 const int IDLE_RAM_ENTER_SD_MODE_ENABLE               = 0;
 const int PHYSIC_MALLOC_DEFRAG_ENABLE                 = 1;
 const int clock_tree_auto_disable_all_pll             = 0;
@@ -54,8 +54,8 @@ const int SDFILE_VFS_REDUCE_ENABLE                    = 1;
 const int device_bulk_read_async_enable               = 0;
 const int config_VFS_ENABLE                           = 1;
 const int config_vm_Saved_in_ram                      = 0;
-const int vm_max_page_align_size_config               = 8192;
-const int vm_max_sector_align_size_config             = 256;
+const int vm_max_page_align_size_config               = TCFG_VM_SIZE;
+const int vm_max_sector_align_size_config             = TCFG_VM_SIZE;
 const int config_tws_auto_role_switch_by_rssi         = 0;
 
 /* Deblobbed update.a replacement flags (0 = use s40_services Dual-Bank OTA) */
@@ -118,9 +118,9 @@ static void s40_app_core_task(void *priv)
 /* Strong override of SDK/cpu/br50/setup.c weak app_main() */
 void app_main(void)
 {
-    /* Immediately latch PC03 HIGH & arm 8s P11 HW WDT after power_early_flowing() (zero GPADC) */
+    /* Immediately latch PC03 HIGH after power_early_flowing() (WDT_16S already set in setup_arch) */
     s40_hal_gpio_configure(S40_BR50_PIN_POWER_HOLD_PC03, S40_GPIO_OUT_HIGH);
-    s40_hal_wdt_arm_hw_reset_8s();
+    s40_br50_sys_cfg_anchor();
     (void)task_create(s40_app_core_task, NULL, "app_core");
     os_start();
     while (1) {
