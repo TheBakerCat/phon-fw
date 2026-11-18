@@ -443,6 +443,7 @@ _MALLOC_SIZE       = _HEAP_END - _HEAP_BEGIN;
 PROVIDE(MALLOC_SIZE = _MALLOC_SIZE);
 
 S40_STATIC_SRAM_USED = _HEAP_BEGIN - RAM0_BEG;
+ASSERT(mmu_tlb_addr <= 0x104000, ".os_data_code overflowed past 0x104000 MMU TLB boundary!");
 ASSERT(text_size < S40_MAX_BANK_CODE, "XIP text_size exceeds passive Dual-Bank slot limit (988 KB)!");
 ASSERT(S40_STATIC_SRAM_USED < 0x05FC00, "Static SRAM exceeds 383 KB usable budget!");
 ASSERT(MALLOC_SIZE >= 0x8000, "Remaining dynamic heap space < 32 KB!");

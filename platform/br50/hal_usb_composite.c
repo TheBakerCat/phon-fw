@@ -25,44 +25,29 @@
 #include "usb/device/custom_hid.h"
 
 static s40_hal_usb_hid_rx_cb_t g_usb_hid_rx_cb = NULL;
-static bool    g_usb_enumerated    = false;
-static uint8_t g_vbus_absent_ticks = 0u;
-static u32     g_usb_host_type[USB_MAX_HW_NUM];
-static u8      g_cdc_ep2_dma[16] __attribute__((aligned(8)));
+static bool     g_usb_sie_started  = false;
+static uint16_t g_last_sof_frame   = 0u;
+static uint32_t g_usb_last_bus_ms  = 0u;
+static u32      g_usb_host_type[USB_MAX_HW_NUM];
+static u8       g_cdc_ep2_dma[16] __attribute__((aligned(8)));
 
 static const u8 k_s40_usb_dev_desc[USB_DT_DEVICE_SIZE] = {
-    USB_DT_DEVICE_SIZE, USB_DT_DEVICE,
-    0x00, 0x02,       /* USB 2.0 */
-    0xEF, 0x02, 0x01, /* Miscellaneous / Common / IAD Composite (required by macOS) */
-    EP0_SETUP_LEN,
-    0x54, 0x36,       /* VID 0x3654 */
-    0x40, 0x53,       /* PID 0x5340 ("S40") */
-    0x00, 0x02,       /* bcdDevice 2.00 */
-    0x01, 0x02, 0x03, /* Manufacturer, Product, SerialNumber */
-    0x01              /* bNumConfigurations */
+    USB_DT_DEVICE_SIZE, USB_DT_DEVICE, 0x00, 0x02, 0xEF, 0x02, 0x01, EP0_SETUP_LEN,
+    0x54, 0x36, /* VID 0x3654 */ 0x40, 0x53, /* PID 0x5340 ("S40") */
+    0x00, 0x02, 0x01, 0x02, 0x03, 0x01
 };
-
 static const u8 k_s40_usb_cfg_desc[USB_DT_CONFIG_SIZE] = {
     USB_DT_CONFIG_SIZE, USB_DT_CONFIG, 0, 0, 0, 0x01, 0x00, 0x80, 50 /* 100 mA */
 };
-
 static const u8 k_s40_lang_str[] = { 0x04, 0x03, 0x09, 0x04 };
-
 static const u8 k_s40_mfg_str[] = {
-    32, 0x03,
-    'H',0, 'u',0, 'y',0, 'l',0, 'o',0, ' ',0, 'O',0, 'p',0,
-    'e',0, 'n',0, 'A',0, 'u',0, 'd',0, 'i',0, 'o',0
+    32, 0x03, 'H',0,'u',0,'y',0,'l',0,'o',0,' ',0,'O',0,'p',0,'e',0,'n',0,'A',0,'u',0,'d',0,'i',0,'o',0
 };
-
 static const u8 k_s40_prod_str[] = {
-    36, 0x03,
-    'H',0, 'a',0, 'y',0, 'l',0, 'o',0, 'u',0, ' ',0, 'S',0, '4',0,
-    '0',0, ' ',0, 'O',0, 'p',0, 'e',0, 'n',0, 'F',0, 'W',0
+    36, 0x03, 'H',0,'a',0,'y',0,'l',0,'o',0,'u',0,' ',0,'S',0,'4',0,'0',0,' ',0,'O',0,'p',0,'e',0,'n',0,'F',0,'W',0
 };
-
 static const u8 k_s40_serial_str[] = {
-    26, 0x03,
-    'S',0, '4',0, '0',0, '-',0, '0',0, '0',0, '0',0, '0',0, '0',0, '0',0, '0',0, '1',0
+    26, 0x03, 'S',0,'4',0,'0',0,'-',0,'0',0,'0',0,'0',0,'0',0,'0',0,'0',0,'0',0,'1',0
 };
 
 void get_device_descriptor(u8 *ptr)  { memcpy(ptr, k_s40_usb_dev_desc, sizeof(k_s40_usb_dev_desc)); }
@@ -73,37 +58,17 @@ void get_iserialnumber_str(u8 *ptr)  { memcpy(ptr, k_s40_serial_str, sizeof(k_s4
 const u8 *usb_get_config_desc(void)  { return k_s40_usb_cfg_desc; }
 const u8 *usb_get_string_desc(u32 id) { (void)id; return NULL; }
 u32 usb_root2_testing(void)          { return 0u; }
-
-void get_device_info_to_ota(void *parm_priv)
-{
-    if (parm_priv != NULL) {
-        memset(parm_priv, 0, 32u);
-    }
-}
-
-void usb_reset_host_type(const usb_dev usb_id)
-{
-    if (usb_id < USB_MAX_HW_NUM) { g_usb_host_type[usb_id] = HOST_TYPE_UNKNOW; }
-}
-u32 usb_get_host_type(const usb_dev usb_id)
-{
-    return (usb_id < USB_MAX_HW_NUM) ? g_usb_host_type[usb_id] : HOST_TYPE_UNKNOW;
-}
-void usb_set_host_type(const usb_dev usb_id, u32 type)
-{
-    if (usb_id < USB_MAX_HW_NUM) { g_usb_host_type[usb_id] = type; }
-}
-
-/* Fix SDK user_setup.c bug: explicitly permit EP0, EP1 (CDC Data), EP2 (CDC Intr) & EP4 (Custom HID) */
-u32 check_ep_vaild(u32 ep)
-{
-    return (ep == 0u || ep == 1u || ep == 2u || ep == 4u) ? 1u : 0u;
-}
+void get_device_info_to_ota(void *p) { if (p != NULL) { memset(p, 0, 32u); } }
+void usb_reset_host_type(const usb_dev id)     { if (id < USB_MAX_HW_NUM) { g_usb_host_type[id] = HOST_TYPE_UNKNOW; } }
+u32  usb_get_host_type(const usb_dev id)       { return (id < USB_MAX_HW_NUM) ? g_usb_host_type[id] : HOST_TYPE_UNKNOW; }
+void usb_set_host_type(const usb_dev id, u32 t){ if (id < USB_MAX_HW_NUM) { g_usb_host_type[id] = t; } }
+u32  check_ep_vaild(u32 ep)                    { return (ep == 0u || ep == 1u || ep == 2u || ep == 4u) ? 1u : 0u; }
 
 static u32 s40_usb_setup_filter(struct usb_device_t *usb_device, struct usb_ctrlrequest *req)
 {
     const u32 recip = req->bRequestType & USB_RECIP_MASK;
     u8 *tx_payload  = usb_get_setup_buffer(usb_device);
+    g_usb_last_bus_ms = (s40_hal_uptime_ms() | 1u);
 
     if (recip == USB_RECIP_ENDPOINT) {
         const u32 ep = (u32)(LOBYTE(req->wIndex) & 0x0Fu);
@@ -185,9 +150,47 @@ static u32 s40_cdc_acm_desc_config(const usb_dev usb_id, u8 *ptr, u32 *cur_itf)
     return n;
 }
 
+bool s40_br50_usb_is_host_online(void)
+{
+    if (!g_usb_sie_started) {
+        return false;
+    }
+    const uint32_t now_ms = (s40_hal_uptime_ms() | 1u);
+    const uint16_t sof    = (uint16_t)usb_read_sofframe(0);
+    if (sof != g_last_sof_frame) {
+        g_last_sof_frame  = sof;
+        g_usb_last_bus_ms = now_ms;
+    }
+    return (g_usb_last_bus_ms != 0u) && ((now_ms - g_usb_last_bus_ms) < 1500u);
+}
+
+void s40_br50_usb_early_attach(void)
+{
+    if (!g_usb_sie_started && usb_device_mode(0, CDC_CLASS | CUSTOM_HID_CLASS) == 0) {
+        usb_add_desc_config(0u, 1u, s40_cdc_acm_desc_config);
+        (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
+        cdc_set_wakeup_handler(0u, s40_cdc_rx_wakeup);
+        custom_hid_set_rx_hook(NULL, s40_custom_hid_rx_trampoline);
+        g_last_sof_frame  = (uint16_t)usb_read_sofframe(0);
+        g_usb_sie_started = true;
+        s40_hal_wdt_kick();
+        s40_hal_delay_ms(150u);
+        (void)s40_br50_usb_is_host_online();
+    }
+}
+
+void s40_br50_usb_shutdown(void)
+{
+    if (g_usb_sie_started) {
+        (void)usb_device_mode(0, 0);
+        g_usb_sie_started = false;
+        g_usb_last_bus_ms = 0u;
+    }
+}
+
 static u8 s40_usb_lp_idle_query(void)
 {
-    return (g_usb_enumerated || s40_hal_pm_is_vbus_present()) ? 0u : 1u;
+    return s40_hal_pm_is_vbus_present() ? 0u : 1u;
 }
 
 REGISTER_LP_TARGET(s40_usb_lp_target) = {
@@ -197,32 +200,25 @@ REGISTER_LP_TARGET(s40_usb_lp_target) = {
 
 int s40_hal_usb_init(s40_hal_usb_hid_rx_cb_t hid_cb)
 {
-    g_usb_hid_rx_cb  = hid_cb;
-    g_usb_enumerated = false;
+    g_usb_hid_rx_cb = hid_cb;
+    s40_br50_usb_early_attach();
+    s40_hal_wdt_kick();
+    s40_hal_delay_ms(150u);
     return S40_OK;
 }
 
 void s40_hal_usb_poll_vbus(bool vbus_present)
 {
-    if (vbus_present) {
-        g_vbus_absent_ticks = 0u;
-        if (!g_usb_enumerated && usb_device_mode(0, CDC_CLASS | CUSTOM_HID_CLASS) == 0) {
-            usb_add_desc_config(0u, 1u, s40_cdc_acm_desc_config);
-            (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
-            cdc_set_wakeup_handler(0u, s40_cdc_rx_wakeup);
-            custom_hid_set_rx_hook(NULL, s40_custom_hid_rx_trampoline);
-            g_usb_enumerated = true;
-        }
-    } else if (g_usb_enumerated && ++g_vbus_absent_ticks >= 20u) {
-        (void)usb_device_mode(0, 0);
-        g_usb_enumerated    = false;
-        g_vbus_absent_ticks = 0u;
+    (void)vbus_present;
+    if (!g_usb_sie_started) {
+        s40_br50_usb_early_attach();
     }
+    (void)s40_br50_usb_is_host_online();
 }
 
 size_t s40_hal_usb_cdc_read(uint8_t *out, size_t max_len)
 {
-    if (!g_usb_enumerated || out == NULL || max_len == 0u) {
+    if (!g_usb_sie_started || out == NULL || max_len == 0u) {
         return 0u;
     }
     return (size_t)cdc_read_data(0, out, (u32)max_len, 0u);
@@ -230,7 +226,7 @@ size_t s40_hal_usb_cdc_read(uint8_t *out, size_t max_len)
 
 size_t s40_hal_usb_cdc_write(const uint8_t *data, size_t len)
 {
-    if (!g_usb_enumerated || data == NULL || len == 0u) {
+    if (!g_usb_sie_started || data == NULL || len == 0u) {
         return 0u;
     }
     return (size_t)cdc_write_data(0, (u8 *)(uintptr_t)data, (u32)len, 0u);
@@ -238,7 +234,7 @@ size_t s40_hal_usb_cdc_write(const uint8_t *data, size_t len)
 
 int s40_hal_usb_hid_send(const uint8_t *data, size_t len)
 {
-    if (!g_usb_enumerated || data == NULL || len == 0u || len > 64u) {
+    if (!g_usb_sie_started || data == NULL || len == 0u || len > 64u) {
         return S40_ERR_STATE;
     }
     const u32 sent = custom_hid_tx_data(0, data, (u32)len);

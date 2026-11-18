@@ -23,6 +23,7 @@ extern int  s40_app_init(void);
 extern void s40_app_tick(void);
 
 extern void board_power_init(void);
+extern void s40_br50_usb_early_attach(void);
 extern void cfg_file_parse(u8 idx) __attribute__((weak));
 
 /* Core system.a / cpu.a / vm.a / OTA-deblobbed runtime flags */
@@ -62,19 +63,28 @@ const int config_tws_auto_role_switch_by_rssi         = 0;
 const int CONFIG_UPDATE_ENABLE                        = 0;
 const int CONFIG_UPDATE_BT_LMP_EN                     = 0;
 
-/* Pruned RTOS task table: zero RCSP, zero TWS, includes usb_stack */
+/* Pruned RTOS task table: zero RCSP, zero TWS, full jlstream worker pool + usb_stack */
 const struct task_info task_info_table[] = {
     {"app_core",    1, 0, 1024, 512},
-    {"btctrler",    4, 0,  512, 512},
+    {"btctrler",    4, 0,  768, 512},
     {"btencry",     1, 0,  512, 128},
     {"btstack",     3, 0, 1024, 512},
     {"jlstream",    3, 0,  768, 128},
     {"jlstream_0",  5, 0,  768,   0},
     {"jlstream_1",  5, 0,  768,   0},
+    {"jlstream_2",  5, 0,  768,   0},
+    {"jlstream_3",  5, 0,  768,   0},
+    {"jlstream_4",  5, 0,  768,   0},
+    {"jlstream_5",  5, 0,  768,   0},
+    {"jlstream_6",  5, 0,  768,   0},
+    {"jlstream_7",  5, 0,  768,   0},
     {"a2dp_dec",    4, 1,  512,   0},
+    {"file_dec",    4, 0,  640,   0},
     {"aec",         2, 1,  768, 128},
+    {"CVP_RefTask", 4, 0,  256, 128},
     {"dac",         2, 0,  256, 128},
     {"anc",         3, 0,  512, 128},
+    {"afq_common",  2, 1,  512, 128},
     {"usb_stack",   1, 0,  512, 128},
     {"pmu_task",    6, 0,  256, 128},
     {NULL,          0, 0,    0,   0}
@@ -105,7 +115,10 @@ static void s40_app_core_task(void *priv)
     do_module_initcall();
     do_late_initcall();
 
-    /* Run ADKEY rescue chord & tentative boot guard AFTER gpadc_init() is live */
+    /* Attach Full-Speed USB SIE first so SOF/RESET host detection & CDC/HID rescue are live */
+    s40_br50_usb_early_attach();
+
+    /* Run ADKEY rescue chord & tentative boot guard AFTER gpadc_init() & USB SOF check */
     s40_early_boot();
     (void)s40_app_init();
 

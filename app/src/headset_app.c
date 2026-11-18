@@ -29,6 +29,7 @@
 static uint32_t g_boot_origin_ms   = 0u;
 static uint32_t g_last_imu_tick_ms = 0u;
 static uint32_t g_last_bat_tick_ms = 0u;
+static bool     g_boot_pwr_held    = false;
 
 static void on_head_gesture(s40_gesture_t gesture)
 {
@@ -96,12 +97,7 @@ int s40_app_init(void)
 
     /* Bring up USB-C CDC + Custom HID FIRST so host rescue console is live immediately */
     (void)s40_usb_console_init();
-    const bool boot_vbus = s40_hal_pm_is_vbus_present();
-    s40_usb_console_poll(boot_vbus);
-    if (boot_vbus) {
-        s40_hal_wdt_kick();
-        s40_hal_delay_ms(250u);
-    }
+    s40_usb_console_poll(s40_hal_pm_is_vbus_present());
 
     /* Fault-isolate upper Audio/ANC, IMU, and BT bring-up so USB-C stays alive on any error */
     int aud_rc = s40_audio_router_init();
@@ -125,6 +121,7 @@ int s40_app_init(void)
                                       s40_hal_pm_is_vbus_present(),
                                       false);
     s40_adkey_reset();
+    g_boot_pwr_held = ((s40_adkey_read_mask() & S40_KEY_POWER_PLAY) != 0u);
 
     uint32_t now = s40_hal_uptime_ms();
     g_boot_origin_ms   = now;
@@ -146,6 +143,12 @@ void s40_app_tick_at(uint32_t now_ms)
 
     s40_adkey_event_t key_evt;
     s40_adkey_scan(now_ms, &key_evt);
+    if (g_boot_pwr_held) {
+        if ((key_evt.held_mask & S40_KEY_POWER_PLAY) == 0u) {
+            g_boot_pwr_held = false;
+        }
+        key_evt.power_long_3s = false;
+    }
 
     if (key_evt.power_long_3s) {
         s40_log("[APP] Power 3s hold -> POWER_OFF cue + hard poweroff\n");
@@ -171,7 +174,7 @@ void s40_app_tick_at(uint32_t now_ms)
         if (alert != S40_BAT_ALERT_NONE) {
             (void)s40_cues_play(S40_CUE_LOW_BATTERY, false);
         }
-        s40_smart_sleep_notify_activity(now_ms, streaming, in_call);
+        s40_smart_sleep_notify_activity(now_ms, streaming || vbus, in_call);
     }
 }
 

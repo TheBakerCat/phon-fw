@@ -195,6 +195,29 @@ int main(void)
           s40_sim_did_enter_hard_poweroff(),
           "3s Power hold played blocking POWER_OFF cue and entered hard poweroff");
 
+    /* 11. Booting with [Power] still held must NOT false-trigger 3s auto-poweroff */
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(10u);
+    s40_sim_adc_set_adkey_raw(0u); /* Thumb holding [Power] across power-on */
+    s40_sim_adc_set_vbat_vbg(240u, 200u);
+    s40_sim_icm_configure_chip(S40_IMU_WHOAMI_ICM42607P, 37, -1);
+    s40_early_boot();
+    CHECK(s40_app_init() == 0, "s40_app_init with Power held succeeded");
+    s40_sim_advance_ms(20u);
+    s40_app_tick();
+    s40_sim_advance_ms(4000u);
+    s40_app_tick();
+    CHECK(!s40_sim_did_enter_hard_poweroff(), "Power held from boot ignored until released");
+    s40_sim_adc_set_adkey_raw(S40_ADKEY_MAX_ADC);
+    s40_sim_advance_ms(20u);
+    s40_app_tick();
+    s40_sim_adc_set_adkey_raw(0u);
+    s40_sim_advance_ms(20u);
+    s40_app_tick();
+    s40_sim_advance_ms(3100u);
+    s40_app_tick();
+    CHECK(s40_sim_did_enter_hard_poweroff(), "Subsequent 3s Power hold powers off cleanly");
+
     printf("PASS: test_headset_app_flow\n");
     return 0;
 }

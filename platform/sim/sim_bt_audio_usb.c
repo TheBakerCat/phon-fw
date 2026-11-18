@@ -130,7 +130,7 @@ void s40_hal_usb_poll_vbus(bool vbus_present)
 
 size_t s40_hal_usb_cdc_read(uint8_t *out, size_t max_len)
 {
-    if (out == NULL || max_len == 0u) {
+    if (!g_io.usb_enumerated || out == NULL || max_len == 0u) {
         return 0u;
     }
     size_t n = 0u;

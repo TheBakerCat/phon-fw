@@ -34,6 +34,7 @@ extern void s40_br50_ble_bind_callbacks(s40_hal_gatt_cmd_cb_t cmd_cb,
 extern void s40_br50_ble_start_stack(void);
 
 extern void bt_pll_para(u32 osc, u32 sys, u8 low_power, u8 xosc);
+extern int bt_fre_offset_storage_init(void) __attribute__((weak));
 extern void bt_set_support_msbc_flag(bool en) __attribute__((weak));
 extern void bt_set_support_aac_flag(bool en) __attribute__((weak));
 extern void bt_set_aac_bitrate(u32 bitrate) __attribute__((weak));
@@ -180,10 +181,12 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
     s40_br50_ble_bind_callbacks(cmd_cb, ota_cb, bat_cb);
 
     s40_load_factory_mac_readonly();
+    if (bt_fre_offset_storage_init != NULL) { (void)bt_fre_offset_storage_init(); }
     lp_winsize_init(&k_s40_lp_winsize);
     bt_max_pwr_set(10u, 0u, 0u, 9u);
     bt_pll_para(24000000u, (u32)clk_get("sys"), 0u, 0u);
-    bt_set_rxtx_status_io(0xFFFFu, 39u); /* JL7083F6 RF current-balance node (PC07) */
+    /* CRITICAL: No external discrete PA/LNA on S40; NEVER pass PC07 (39) to bt_set_rxtx_status_io! */
+    bt_set_rxtx_status_io(0xFFFFu, 0xFFFFu);
     if (bt_set_user_ctrl_conn_num != NULL)      { bt_set_user_ctrl_conn_num(2u); }
     if (set_lmp_support_dual_con != NULL)       { set_lmp_support_dual_con(2u); }
     if (bt_set_auto_conn_device_num != NULL)    { bt_set_auto_conn_device_num(2u); }

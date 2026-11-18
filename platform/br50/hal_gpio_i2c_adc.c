@@ -213,6 +213,13 @@ static bool g_adc_pb01_ready = false;
 
 void s40_hal_adc_enable_pin(uint8_t pin)
 {
+    if (pin != S40_BR50_PIN_UNTOUCHABLE_PC07) {
+        JL_PORT_TypeDef *port = s40_port_reg(pin / 16u);
+        if (port != NULL) {
+            /* PORT_FUNC_GPADC: disable digital Schmitt input buffer while keeping 10k pull-up */
+            port->DIE &= ~(1u << (pin % 16u));
+        }
+    }
     const u32 ch = adc_io2ch((int)pin);
     if (ch != 0xFFFFFFFFu) {
         (void)adc_add_sample_ch((enum AD_CH)ch);
@@ -228,22 +235,22 @@ uint16_t s40_hal_adc_read_adkey_raw(void)
 {
     if (!g_adc_pb01_ready) { return 1023u; }
     u32 raw = adc_get_value(AD_CH_IO_PB1);
-    if (raw == 1u) { raw = adc_get_value_blocking(AD_CH_IO_PB1); }
-    if (raw == 1u || raw >= 0x3FFu) { return 1023u; }
-    if (raw == 0u) { return s40_hal_gpio_read(S40_BR50_PIN_ADKEY_PB01) ? 1023u : 0u; }
+    /* adc_add_sample_ch initializes unsampled slots to 0xFFFF; unregistered returns 1 */
+    if (raw == 1u || raw >= 0xFFFFu) { raw = adc_get_value_blocking(AD_CH_IO_PB1); }
+    if (raw == 1u || raw >= 0x3FFu)  { return 1023u; }
     return (uint16_t)raw;
 }
 
 uint16_t s40_hal_adc_read_vbat_raw(void)
 {
     u32 raw = adc_get_value(AD_CH_PMU_VBAT_4);
-    return (uint16_t)((raw <= 1u) ? adc_get_value_blocking(AD_CH_PMU_VBAT_4) : raw);
+    return (uint16_t)((raw <= 1u || raw >= 0xFFFFu) ? adc_get_value_blocking(AD_CH_PMU_VBAT_4) : raw);
 }
 
 uint16_t s40_hal_adc_read_vbg_raw(void)
 {
     u32 raw = adc_get_value(AD_CH_PMU_MBG08);
-    return (uint16_t)((raw <= 1u) ? adc_get_value_blocking(AD_CH_PMU_MBG08) : raw);
+    return (uint16_t)((raw <= 1u || raw >= 0xFFFFu) ? adc_get_value_blocking(AD_CH_PMU_MBG08) : raw);
 }
 
 uint16_t s40_hal_adc_read_hpvdd_mv(void)

@@ -72,7 +72,7 @@ set(S40_BR50_DEFINES
     -DEVENT_TOUCH_ENABLE_CONFIG=0
     -DEVENT_POOL_SIZE_CONFIG=256
     -DTIMER_POOL_NUM_CONFIG=15
-    -DVM_MAX_SIZE_CONFIG=16384
+    -DVM_MAX_SIZE_CONFIG=32768
     -DVM_ITEM_MAX_NUM=256
     -DTCFG_THIRD_PARTY_PROTOCOLS_ENABLE=0
     -DTCFG_BT_SUPPORT_SPP=0
@@ -154,6 +154,7 @@ set(S40_SDK_GLUE_SOURCES
     "${JIELI_SDK_ROOT}/cpu/br50/charge/charge_config.c"
     "${JIELI_SDK_ROOT}/cpu/config/lib_power_config.c"
     "${JIELI_SDK_ROOT}/audio/cpu/br50/audio_accelerator/hw_fft.c"
+    "${JIELI_SDK_ROOT}/apps/common/bt_common/bt_fre_offset_storage.c"
     "${JIELI_SDK_ROOT}/apps/common/clock_manager/clock_manager.c"
     "${JIELI_SDK_ROOT}/apps/common/debug/debug.c"
     "${JIELI_SDK_ROOT}/apps/common/debug/debug_lite.c"

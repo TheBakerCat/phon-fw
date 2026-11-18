@@ -21,12 +21,15 @@
 #define S40_CHARGER_MAX_SAFE_MA       20u
 #define S40_CHARGER_MAX_FULL_V_ENUM   8u /* CHARGE_FULL_V_4199 (<= 4.20 V) */
 #define S40_BR50_PIN_POWER_HOLD_PC03  35u
+#define S40_BR50_PIN_EXT_WAKEUP_PC04  36u
 #define S40_BR50_PIN_ADC0_PA05        5u
 #define S40_BR50_PIN_ADC0_PA06        6u
 
 extern void s40_br50_sys_cfg_anchor(void);
 extern void s40_br50_p11_set_sf_keep(bool keep_p11_alive);
 extern int  s40_br50_p11_stage_wom(uint8_t wom_thr_mg, int detected_int_pin);
+extern bool s40_br50_usb_is_host_online(void);
+extern void s40_br50_usb_shutdown(void);
 extern void gpio_config_soft_poweroff(void);
 
 extern unsigned long jiffies_msec(void);
@@ -90,10 +93,10 @@ void s40_hal_wdt_kick(void)
 
 bool s40_hal_pm_is_vbus_present(void)
 {
-    if (LVCMP_DET_GET() != 0 || LDO5V_DET_GET() != 0) {
+    if (s40_br50_usb_is_host_online() || s40_hal_gpio_read(S40_BR50_PIN_EXT_WAKEUP_PC04)) {
         return true;
     }
-    return get_charge_online_flag() != 0u;
+    return (LVCMP_DET_GET() != 0) || (LDO5V_DET_GET() != 0);
 }
 
 int s40_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_t full_v_enum)
@@ -103,9 +106,8 @@ int s40_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_
         return S40_ERR_ARG;
     }
 
-    /* Static charge_data (<=20 mA / 4.20 V) was initialized by board_charge_init() */
+    /* External charger IC handles LiPo charging; set dual-buck DCDC18+DCDC12 mode 6 */
     power_set_dcdc_type((enum POWER_DCDC_TYPE)dcdc_mode);
-    set_charge_event_flag(1u);
     return S40_OK;
 }
 
@@ -131,6 +133,7 @@ int s40_hal_p11_stage_wom_watch(uint8_t wom_thr_mg, int detected_int_pin)
 
 void s40_hal_pm_enter_smart_soff(void)
 {
+    s40_br50_usb_shutdown();
     s40_br50_p11_set_sf_keep(true);
     (void)power_control(PCONTROL_SF_VDDIO_KEEP, VDDIO_KEEP_TYPE_PG);
     (void)power_control(PCONTROL_SF_KEEP_LRC, 1u);
@@ -142,6 +145,7 @@ void s40_hal_pm_enter_smart_soff(void)
 
 void s40_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
 {
+    s40_br50_usb_shutdown();
     s40_br50_p11_set_sf_keep(false);
     s40_hal_gpio_configure(imu_pwr_pin, S40_GPIO_OUT_LOW);
     s40_hal_gpio_configure(hold_pin, S40_GPIO_OUT_LOW);

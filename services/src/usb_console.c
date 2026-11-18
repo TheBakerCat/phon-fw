@@ -157,7 +157,6 @@ int s40_usb_console_init(void)
 void s40_usb_console_poll(bool vbus_present)
 {
     s40_hal_usb_poll_vbus(vbus_present);
-    if (!vbus_present) { return; }
     uint8_t rx[64];
     size_t got = s40_hal_usb_cdc_read(rx, sizeof(rx));
     if (got > 0u) { s40_usb_console_rx_bytes(rx, got); }

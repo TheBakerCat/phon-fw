@@ -11,6 +11,9 @@ s40_early_boot
 s40_app_init
 s40_app_tick
 board_power_init
+board_charge_init
+power_later_flowing
+bt_fre_offset_storage_init
 gpio_config_init
 gpio_config_uninit
 gpadc_init

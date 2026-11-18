@@ -21,10 +21,10 @@
 #define TCFG_TEST_BOX_ENABLE                    0
 #define TCFG_ANC_BOX_ENABLE                     0
 
-/* CRITICAL SAFETY INVARIANT: internal VPWR sense charger <= 20 mA / 4.20V */
-#define TCFG_CHARGE_ENABLE                      1
+/* Haylou S40 uses an external battery charger IC (PC04 status); internal VPWR/LDOIN is NC */
+#define TCFG_CHARGE_ENABLE                      0
 #define TCFG_CHARGE_POWERON_ENABLE              0
-#define TCFG_CHARGE_OFF_POWERON_EN              1
+#define TCFG_CHARGE_OFF_POWERON_EN              0
 #define TCFG_CHARGE_NVDC_EN                     0
 #define TCFG_CHARGE_CALIBRATION_ENABLE          0
 #define TCFG_CHARGE_FULL_V                      8   /* 4.20 V */

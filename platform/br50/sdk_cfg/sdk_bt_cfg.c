@@ -119,7 +119,7 @@ const int config_bt_function                            = 0;
 const int config_btctler_bredr_master                   = 0;
 const int config_btctler_dual_a2dp                      = 0;
 const int config_bredr_afh_user                         = 0;
-const int config_bt_temperature_pll_trim                = 1;
+const int config_bt_temperature_pll_trim                = 0;
 const int config_bt_security_vulnerability              = 0;
 const int config_delete_link_key                        = 1;
 
