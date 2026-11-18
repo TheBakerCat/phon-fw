@@ -278,6 +278,7 @@ uint32_t s40_imu_sim_get_soff_protected_mask(uint8_t port_group_idx);
 uint32_t s40_imu_sim_get_p11_pb_sel(void);
 uint32_t s40_imu_sim_get_p11_lptmr1_prd(void);
 uint32_t s40_imu_sim_get_p2m_int_set(void);
+const volatile uint8_t *s40_imu_sim_get_p11_nvram_code(size_t *out_len);
 bool s40_imu_sim_is_p33_edge_armed(int gpio_pin);
 int s40_p11_wom_sim_step_lptmr1(uint32_t now_ms);
 int s40_imu_sim_fire_p33_int_edge(uint32_t now_ms);

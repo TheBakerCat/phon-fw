@@ -277,7 +277,7 @@ void s40_imu_apply_soff_port_protect(uint32_t gpio_config[7])
     }
 }
 
-void __attribute__((weak)) gpio_config_soft_poweroff(void)
+void gpio_config_soft_poweroff(void)
 {
     uint32_t gpio_config[7] = {
         S40_IO_PORT_PA_MASK,

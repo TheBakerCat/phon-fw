@@ -329,8 +329,19 @@ static void test_smart_sleep_p11_wom_and_hard_poweroff(void)
                 "PORT_PROTECT(IO_PORTB_02) & PORT_PROTECT(IO_PORTB_03) must be registered");
     TEST_ASSERT((s40_imu_sim_get_p11_pb_sel() & S40_P11_PB_I2C_MASK) == S40_P11_PB_I2C_MASK,
                 "P11_PORT->PB_SEL must own PB02/PB03 in Sub-mode 3B");
-    TEST_ASSERT(s40_imu_sim_get_p11_lptmr1_prd() == 100000u,
-                "P11_LPTMR1 must be programmed for 2 Hz (500 ms = 100,000 LRC ticks)");
+    TEST_ASSERT(s40_imu_sim_get_p11_lptmr1_prd() == 25000u,
+                "P11_LPTMR1 must be programmed for 2 Hz (500 ms = 25,000 LRC/4 ticks)");
+
+    size_t q32s_code_len = 0u;
+    const volatile uint8_t *q32s_code = s40_imu_sim_get_p11_nvram_code(&q32s_code_len);
+    TEST_ASSERT(q32s_code_len == 572u,
+                "Staged P11_NVRAM @ 0x1680 must contain 572-byte compiled ELF32-q32s ISR");
+    TEST_ASSERT(q32s_code[0] == 0xE1u && q32s_code[1] == 0x01u &&
+                q32s_code[2] == 0x78u && q32s_code[3] == 0xF3u,
+                "q32s ISR @ 0x1680 must begin with [--sp]={psr,reti}; [--sp]={r8-r0}");
+    TEST_ASSERT(q32s_code[566] == 0xA1u && q32s_code[567] == 0x01u &&
+                q32s_code[568] == 0x22u && q32s_code[569] == 0x00u,
+                "q32s ISR @ 0x18B6 must conclude with {psr,reti}=[sp++]; rti");
 
     const volatile s40_p11_wom_mailbox_t *mb = s40_p11_wom_get_mailbox();
     TEST_ASSERT(mb->magic == S40_P11_WOM_MAGIC && mb->armed == 1u,
