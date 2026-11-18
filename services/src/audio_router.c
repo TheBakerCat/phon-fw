@@ -1,0 +1,225 @@
+/*
+ * Haylou S40 Clean-Slate Open Firmware — 24-Bit Audio Router & Cue Player
+ *
+ * Coordinates 24-bit stream scenes (A2DP, LE_CIS, AURACAST_BIS, USB_UAC, HFP),
+ * syncs 64-band peq_engine SOS slots -> s40_hal_eq_push_slots(), and renders
+ * zero-DC polyphonic audio cues via s40_cue_synth_render -> s40_hal_audio_write_cue_pcm.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "s40/services/audio_router.h"
+#include "s40/services/anc_mgr.h"
+#include "s40/hal/audio_hw.h"
+#include "s40/hal/types.h"
+
+#include <string.h>
+
+#define S40_PIPELINE_UUID_TONE      0x7674u
+#define S40_PIPELINE_UUID_A2DP      0xD96Fu
+#define S40_PIPELINE_UUID_LE_AUDIO  0x99AAu
+#define S40_PIPELINE_UUID_ESCO      0xBA11u
+#define S40_PIPELINE_UUID_PC_AUDIO  0xDC8Du
+
+typedef struct {
+    bool               initialized;
+    s40_audio_stream_t active_stream;
+    uint32_t           sample_rate_hz;
+    uint8_t            bit_depth;
+    uint16_t           pipeline_uuid;
+    bool               cues_enabled;
+    uint8_t            cues_vol_pct;
+    uint32_t           cues_mask;
+    uint32_t           cues_played_count;
+    s40_cue_id_t       last_cue_id;
+} s40_audio_router_state_t;
+
+static s40_audio_router_state_t g_audio = {
+    .initialized    = false,
+    .active_stream  = S40_STREAM_IDLE,
+    .sample_rate_hz = 48000u,
+    .bit_depth      = 24u,
+    .pipeline_uuid  = 0u,
+    .cues_enabled   = true,
+    .cues_vol_pct   = S40_CUE_DEFAULT_VOL_PCT,
+    .cues_mask      = S40_CUE_ALL_ENABLED_MASK,
+    .last_cue_id    = S40_CUE_NONE
+};
+
+static int16_t g_cue_pcm_buf[S40_CUE_MAX_FRAMES_48K * 2u];
+
+uint16_t s40_audio_router_resolve_uuid(const char *scene_name)
+{
+    if (scene_name == NULL) {
+        return 0u;
+    }
+    if (strcmp(scene_name, "tone") == 0 || strcmp(scene_name, "ring") == 0 ||
+        strcmp(scene_name, "key_tone") == 0) {
+        return S40_PIPELINE_UUID_TONE;
+    }
+    if (strcmp(scene_name, "a2dp") == 0 || strcmp(scene_name, "linein") == 0) {
+        return S40_PIPELINE_UUID_A2DP;
+    }
+    if (strcmp(scene_name, "le_audio") == 0 || strcmp(scene_name, "auracast") == 0) {
+        return S40_PIPELINE_UUID_LE_AUDIO;
+    }
+    if (strcmp(scene_name, "esco") == 0 || strcmp(scene_name, "le_audio_call") == 0 ||
+        strcmp(scene_name, "mic_le_audio_call") == 0) {
+        return S40_PIPELINE_UUID_ESCO;
+    }
+    if (strcmp(scene_name, "pc_spk") == 0 || strcmp(scene_name, "pc_mic") == 0) {
+        return S40_PIPELINE_UUID_PC_AUDIO;
+    }
+    return 0u;
+}
+
+int s40_audio_router_sync_peq(uint32_t sample_rate_hz)
+{
+    int rc = s40_peq_commit(sample_rate_hz);
+    if (rc != 0) {
+        return rc;
+    }
+    float pre_l = 0.0f;
+    float pre_r = 0.0f;
+    (void)s40_peq_get_preamp(&pre_l, &pre_r);
+    return s40_hal_eq_push_slots(s40_peq_get_slots_l(),
+                                 s40_peq_get_slots_r(),
+                                 S40_PEQ_MAX_BANDS,
+                                 pre_l,
+                                 pre_r);
+}
+
+int s40_audio_router_init(void)
+{
+    int rc = s40_hal_audio_init_diff_dac();
+    if (rc != 0) {
+        return rc;
+    }
+    s40_peq_init();
+    rc = s40_anc_mgr_init();
+    if (rc != 0) {
+        return rc;
+    }
+
+    g_audio.active_stream     = S40_STREAM_IDLE;
+    g_audio.sample_rate_hz    = 48000u;
+    g_audio.bit_depth         = 24u;
+    g_audio.pipeline_uuid     = 0u;
+    g_audio.cues_enabled      = true;
+    g_audio.cues_vol_pct      = S40_CUE_DEFAULT_VOL_PCT;
+    g_audio.cues_mask         = S40_CUE_ALL_ENABLED_MASK;
+    g_audio.cues_played_count = 0u;
+    g_audio.last_cue_id       = S40_CUE_NONE;
+
+    rc = s40_audio_router_sync_peq(g_audio.sample_rate_hz);
+    if (rc != 0) {
+        return rc;
+    }
+    g_audio.initialized = true;
+    return S40_OK;
+}
+
+int s40_audio_router_open_stream(s40_audio_stream_t stream,
+                                 uint32_t sample_rate_hz,
+                                 uint8_t bit_depth)
+{
+    if (!g_audio.initialized) {
+        int irc = s40_audio_router_init();
+        if (irc != 0) {
+            return irc;
+        }
+    }
+    if ((int)stream < (int)S40_STREAM_A2DP || (int)stream > (int)S40_STREAM_TONE ||
+        sample_rate_hz < 8000u || sample_rate_hz > 192000u ||
+        (bit_depth != 16u && bit_depth != 24u && bit_depth != 32u)) {
+        return S40_ERR_ARG;
+    }
+
+    uint16_t uuid = S40_PIPELINE_UUID_TONE;
+    bool media_peq = false;
+    if (stream == S40_STREAM_A2DP) {
+        uuid = S40_PIPELINE_UUID_A2DP;
+        media_peq = true;
+    } else if (stream == S40_STREAM_LE_CIS || stream == S40_STREAM_AURACAST_BIS) {
+        uuid = S40_PIPELINE_UUID_LE_AUDIO;
+        media_peq = true;
+    } else if (stream == S40_STREAM_USB_UAC) {
+        uuid = S40_PIPELINE_UUID_PC_AUDIO;
+        media_peq = true;
+    } else if (stream == S40_STREAM_HFP_CALL) {
+        uuid = S40_PIPELINE_UUID_ESCO;
+    }
+
+    if (media_peq) {
+        int rc = s40_audio_router_sync_peq(sample_rate_hz);
+        if (rc != 0) {
+            return rc;
+        }
+    }
+
+    g_audio.active_stream  = stream;
+    g_audio.sample_rate_hz = sample_rate_hz;
+    g_audio.bit_depth      = media_peq ? 24u : bit_depth;
+    g_audio.pipeline_uuid  = uuid;
+    return S40_OK;
+}
+
+int s40_audio_router_close_stream(s40_audio_stream_t stream)
+{
+    if (g_audio.active_stream == stream || stream == S40_STREAM_IDLE) {
+        g_audio.active_stream = S40_STREAM_IDLE;
+        g_audio.pipeline_uuid = 0u;
+    }
+    return S40_OK;
+}
+
+s40_audio_stream_t s40_audio_router_get_active_stream(void) { return g_audio.active_stream; }
+uint32_t s40_audio_router_get_sample_rate_hz(void) { return g_audio.sample_rate_hz; }
+uint8_t s40_audio_router_get_bit_depth(void) { return g_audio.bit_depth; }
+
+int s40_cues_set_config(bool enabled, uint8_t vol_pct, uint32_t mask)
+{
+    if (vol_pct > 100u) {
+        return S40_ERR_ARG;
+    }
+    g_audio.cues_enabled = enabled;
+    g_audio.cues_vol_pct = vol_pct;
+    g_audio.cues_mask    = mask & S40_CUE_ALL_ENABLED_MASK;
+    return S40_OK;
+}
+
+void s40_cues_get_config(bool *out_enabled, uint8_t *out_vol_pct, uint32_t *out_mask)
+{
+    if (out_enabled != NULL) { *out_enabled = g_audio.cues_enabled; }
+    if (out_vol_pct != NULL) { *out_vol_pct = g_audio.cues_vol_pct; }
+    if (out_mask != NULL)    { *out_mask    = g_audio.cues_mask; }
+}
+
+int s40_cues_play(s40_cue_id_t id, bool blocking)
+{
+    if ((int)id < (int)S40_CUE_POWER_ON || (int)id > (int)S40_CUE_DFU_OR_OTA) {
+        return S40_ERR_ARG;
+    }
+    uint32_t bit = 1u << ((uint32_t)id - 1u);
+    if (!g_audio.cues_enabled || g_audio.cues_vol_pct == 0u ||
+        (g_audio.cues_mask & bit) == 0u) {
+        return S40_OK;
+    }
+
+    size_t frames = 0u;
+    int rc = s40_cue_synth_render(id, S40_CUE_DEFAULT_SR_HZ, g_audio.cues_vol_pct,
+                                  g_cue_pcm_buf, S40_CUE_MAX_FRAMES_48K, &frames);
+    if (rc != 0 || frames == 0u) {
+        return (rc != 0) ? rc : S40_ERR_STATE;
+    }
+    rc = s40_hal_audio_write_cue_pcm(g_cue_pcm_buf, frames, S40_CUE_DEFAULT_SR_HZ, blocking);
+    if (rc != 0) {
+        return rc;
+    }
+    g_audio.cues_played_count++;
+    g_audio.last_cue_id = id;
+    return S40_OK;
+}
+
+uint32_t s40_cues_get_played_count(void) { return g_audio.cues_played_count; }
+s40_cue_id_t s40_cues_get_last_played(void) { return g_audio.last_cue_id; }

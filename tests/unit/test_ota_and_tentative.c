@@ -1,0 +1,167 @@
+/*
+ * Unit Tests: Dual-Bank NOR OTA, NIST P-256 ECDSA, Tentative Boot & Crash Store
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "s40/bsp/board_pins.h"
+#include "s40/services/crash_store.h"
+#include "s40/services/ota_dualbank.h"
+#include "s40/services/usb_console.h"
+#include "s40/sim/sim_harness.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(cond, msg)                                                      \
+    do {                                                                      \
+        if (!(cond)) {                                                        \
+            fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg)); \
+            exit(1);                                                          \
+        }                                                                     \
+    } while (0)
+
+#define TEST_FW_SIZE 9000u
+
+static const uint8_t k_test_fw_sha256[32] = {
+    0x34u, 0x65u, 0xFDu, 0x5Bu, 0x7Fu, 0xFAu, 0x07u, 0x63u,
+    0x2Fu, 0x2Du, 0x8Fu, 0xCCu, 0x52u, 0x84u, 0x12u, 0xF9u,
+    0xEFu, 0xDBu, 0xFCu, 0xDDu, 0xA0u, 0x3Cu, 0xD7u, 0xC1u,
+    0xEBu, 0x4Bu, 0x58u, 0x46u, 0x38u, 0x61u, 0x90u, 0x90u
+};
+
+static const uint8_t k_test_fw_ecdsa_sig[64] = {
+    0xEFu, 0xD4u, 0x8Bu, 0x2Au, 0xACu, 0xB6u, 0xA8u, 0xFDu,
+    0x11u, 0x40u, 0xDDu, 0x9Cu, 0xD4u, 0x5Eu, 0x81u, 0xD6u,
+    0x9Du, 0x2Cu, 0x87u, 0x7Bu, 0x56u, 0xAAu, 0xF9u, 0x91u,
+    0xC3u, 0x4Du, 0x0Eu, 0xA8u, 0x4Eu, 0xAFu, 0x37u, 0x16u,
+    0x5Bu, 0x3Cu, 0x97u, 0x9Bu, 0x0Bu, 0x3Fu, 0xDBu, 0x66u,
+    0x56u, 0xEFu, 0xA0u, 0xCFu, 0x09u, 0xB5u, 0xFCu, 0x15u,
+    0x2Cu, 0x5Bu, 0x37u, 0x20u, 0x51u, 0x6Bu, 0xB6u, 0x25u,
+    0x11u, 0x1Bu, 0x0Du, 0x81u, 0xC0u, 0x4Du, 0x61u, 0xB4u
+};
+
+static void fill_fw(uint8_t *buf, size_t len)
+{
+    for (size_t i = 0u; i < len; i++) {
+        buf[i] = (uint8_t)((i * 131u + 0x5Au) & 0xFFu);
+    }
+}
+
+static void test_signed_dualbank_ota_and_readback_guard(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(7u);
+    CHECK(s40_ota_get_active_bank_base() == S40_FLASH_BANK1_BASE, "Bank 1 active");
+    CHECK(s40_ota_get_passive_bank_base() == S40_FLASH_BANK2_BASE, "Bank 2 passive");
+
+    static uint8_t fw[TEST_FW_SIZE];
+    fill_fw(fw, sizeof(fw));
+    uint8_t sha[32];
+    s40_sha256_compute(fw, sizeof(fw), sha);
+    CHECK(memcmp(sha, k_test_fw_sha256, 32u) == 0, "SHA-256 matches vector");
+    uint16_t crc = s40_crc16_xmodem(fw, sizeof(fw));
+
+    /* Forged 1-bit-flipped ECDSA P-256 signature rejected BEFORE erase */
+    uint8_t bad_sig[64];
+    memcpy(bad_sig, k_test_fw_ecdsa_sig, 64u);
+    bad_sig[12] ^= 0x01u;
+    CHECK(s40_ota_begin(TEST_FW_SIZE, crc, sha, bad_sig) == S40_ERR_SIG,
+          "Forged signature rejected");
+    CHECK(s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == 0u,
+          "Passive bank untouched on bad signature");
+
+    /* TOCTOU physical NOR readback bit-flip caught before h1000 commit */
+    CHECK(s40_ota_begin(TEST_FW_SIZE, crc, sha, k_test_fw_ecdsa_sig) == S40_OK, "OTA begin");
+    for (uint32_t off = 0u; off < TEST_FW_SIZE; off += 500u) {
+        uint32_t take = (TEST_FW_SIZE - off > 500u) ? 500u : (TEST_FW_SIZE - off);
+        CHECK(s40_ota_write_chunk(off, &fw[off], take) == S40_OK, "OTA chunk write");
+    }
+    uint8_t *nor = s40_sim_flash_raw_ptr();
+    nor[S40_FLASH_BANK2_PAYLOAD_ADDR + 123u] &= 0xFEu;
+    if (nor[S40_FLASH_BANK2_PAYLOAD_ADDR + 123u] == fw[123u]) {
+        nor[S40_FLASH_BANK2_PAYLOAD_ADDR + 124u] = 0x00u;
+    }
+    CHECK(s40_ota_finalize_and_arm_tentative() == S40_ERR_CRC,
+          "Readback corruption rejected before h1000 commit");
+    CHECK(!s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, NULL),
+          "Bank 2 h1000 remained uncommitted after readback error");
+
+    /* Clean signed OTA -> Bank 2 commit (seq = 8) */
+    CHECK(s40_ota_begin(TEST_FW_SIZE, crc, sha, k_test_fw_ecdsa_sig) == S40_OK, "Clean OTA begin");
+    for (uint32_t off = 0u; off < TEST_FW_SIZE; off += 400u) {
+        uint32_t take = (TEST_FW_SIZE - off > 400u) ? 400u : (TEST_FW_SIZE - off);
+        CHECK(s40_ota_write_chunk(off, &fw[off], take) == S40_OK, "Clean OTA write");
+    }
+    CHECK(s40_ota_finalize_and_arm_tentative() == S40_OK, "OTA finalize");
+
+    s40_h1000_hdr_t b2;
+    CHECK(s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, &b2), "Bank 2 h1000 valid");
+    CHECK(b2.seq == 8u && b2.el == TEST_FW_SIZE, "Bank 2 seq=8");
+    CHECK(s40_sim_flash_get_erase_count(S40_FLASH_BANK1_BASE) == 0u, "Active Bank 1 never erased");
+}
+
+static void test_tentative_boot_and_xip_safe_rollback(void)
+{
+    /* Verify 0x00*32 jl_crypt(0xFFFF) algebraic proof: eh=0xDFFF != 0xAC87 */
+    uint8_t zeros[32] = {0}, dec[32];
+    s40_jl_crypt(dec, zeros, 32u, S40_H1000_JL_CRYPT_KEY);
+    uint16_t eh = (uint16_t)((uint16_t)dec[0] | ((uint16_t)dec[1] << 8));
+    CHECK(eh == S40_H1000_ZEROED_DEC_EH, "0x00*32 decrypts to eh=0xDFFF");
+    CHECK(s40_crc16_xmodem(&dec[2], 30u) == S40_H1000_ZEROED_EXPECTED_CRC,
+          "Expected CRC over dec[2..31] == 0xAC87");
+
+    /* Simulate UBoot selecting newly flashed Bank 2 (from previous test) */
+    s40_sim_flash_select_bank_like_uboot();
+    CHECK(s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE, "UBoot chose Bank 2");
+    CHECK(s40_tentative_is_pending(), "Tentative guard pending on Bank 2");
+
+    /* First boot transitions 0xFF -> 0xFE; timeout at 15000 ms triggers XIP-safe rollback! */
+    uint32_t b2_erases_before = s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE);
+    CHECK(s40_tentative_early_boot_guard() == S40_OK, "First tentative boot 0xFF -> 0xFE");
+    CHECK(s40_tentative_check_timeout(14999u) == S40_OK, "14.999s still within window");
+    CHECK(s40_tentative_check_timeout(15000u) == S40_OK, "15.000s triggers XIP-safe rollback");
+    CHECK(s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == b2_erases_before,
+          "XIP-safe rollback performed ZERO 4K sector erases on active Bank 2");
+
+    s40_sim_flash_select_bank_like_uboot();
+    CHECK(s40_ota_get_active_bank_base() == S40_FLASH_BANK1_BASE,
+          "UBoot fell back cleanly to Bank 1 after 0x00*32 rollback");
+    CHECK(s40_ota_force_rollback() == S40_ERR_STATE,
+          "Refuses rollback when opposite bank has no valid fallback");
+}
+
+static void test_crash_store_ring(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    (void)s40_usb_console_init();
+    s40_log("boot ok -> fault_test");
+
+    uint32_t regs[16] = {0};
+    for (uint32_t i = 0u; i < 34u; i++) {
+        regs[0] = 0x1000u + i;
+        s40_sim_advance_ms(10u);
+        CHECK(s40_crash_record_save(regs, 0x04001234u + i, 0x04005678u, 0x70u) == S40_OK,
+              "Crash slot write");
+    }
+
+    s40_crash_record_t last;
+    CHECK(s40_crash_read_last((uint8_t *)&last, sizeof(last)) == 128, "Read 128B crash record");
+    CHECK(last.magic == S40_CRASH_MAGIC && last.regs[0] == 0x1000u + 33u,
+          "Wrap-around preserved latest slot 33");
+    CHECK(strstr(last.last_log, "fault_test") != NULL, "Crash captured log tail");
+
+    s40_crash_clear();
+    CHECK(s40_crash_read_last((uint8_t *)&last, sizeof(last)) == 0, "Crash sector cleared");
+}
+
+int main(void)
+{
+    test_signed_dualbank_ota_and_readback_guard();
+    test_tentative_boot_and_xip_safe_rollback();
+    test_crash_store_ring();
+    printf("PASS: test_ota_and_tentative\n");
+    return 0;
+}

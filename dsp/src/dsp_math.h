@@ -1,0 +1,124 @@
+#ifndef S40_DSP_MATH_H
+#define S40_DSP_MATH_H
+
+/*
+ * Freestanding Pure C11 IEEE-754 Math Primitives (Zero <math.h> / Zero libm)
+ */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#define S40_DSP_PI_D            3.14159265358979323846
+#define S40_DSP_PI_F            3.14159265358979323846f
+#define S40_DSP_TWO_OVER_PI_D   0.63661977236758134308
+#define S40_DSP_HALF_PI_HI_D    1.57079632679489655800
+#define S40_DSP_HALF_PI_LO_D    6.12323399573676603587e-17
+#define S40_DSP_LN2_D           0.69314718055994530942
+#define S40_DSP_INV_LN2_D       1.44269504088896340736
+#define S40_DSP_LN10_D          2.30258509299404568402
+
+static inline float s40_dsp_fabsf(float x)
+{
+    return (x < 0.0f) ? -x : x;
+}
+
+static inline float s40_dsp_fmaxf(float a, float b)
+{
+    return (a > b) ? a : b;
+}
+
+static inline bool s40_dsp_isfinite_f32(float x)
+{
+    uint32_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    return (bits & 0x7F800000u) != 0x7F800000u;
+}
+
+static inline bool s40_dsp_isfinite_f64(double x)
+{
+    uint64_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    return (bits & 0x7FF0000000000000ULL) != 0x7FF0000000000000ULL;
+}
+
+static inline double s40_dsp_sqrt(double x)
+{
+    if (x <= 0.0) {
+        return 0.0;
+    }
+    uint64_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    bits = (bits >> 1) + (0x3FFULL << 51);
+    double y = 0.0;
+    memcpy(&y, &bits, sizeof(y));
+    for (int i = 0; i < 6; i++) {
+        y = 0.5 * (y + (x / y));
+    }
+    return y;
+}
+
+static inline void s40_dsp_sin_cos(double x, double *out_sin, double *out_cos)
+{
+    const double qf = x * S40_DSP_TWO_OVER_PI_D;
+    const int64_t k = (qf >= 0.0) ? (int64_t)(qf + 0.5) : (int64_t)(qf - 0.5);
+    const double r  = (x - ((double)k * S40_DSP_HALF_PI_HI_D)) -
+                      ((double)k * S40_DSP_HALF_PI_LO_D);
+    const double r2 = r * r;
+
+    const double s = r * (1.0 - r2 * ((1.0 / 6.0) - r2 * ((1.0 / 120.0) -
+                     r2 * ((1.0 / 5040.0) - r2 * ((1.0 / 362880.0) -
+                     r2 * (1.0 / 39916800.0))))));
+    const double c = 1.0 - r2 * (0.5 - r2 * ((1.0 / 24.0) - r2 * ((1.0 / 720.0) -
+                     r2 * ((1.0 / 40320.0) - r2 * (1.0 / 3628800.0)))));
+
+    const int quad = (int)((uint64_t)k & 3u);
+    double rs = s;
+    double rc = c;
+    if (quad == 1) {
+        rs = c;
+        rc = -s;
+    } else if (quad == 2) {
+        rs = -s;
+        rc = -c;
+    } else if (quad == 3) {
+        rs = -c;
+        rc = s;
+    }
+    if (out_sin != NULL) {
+        *out_sin = rs;
+    }
+    if (out_cos != NULL) {
+        *out_cos = rc;
+    }
+}
+
+static inline double s40_dsp_exp(double x)
+{
+    if (x < -700.0) {
+        return 0.0;
+    }
+    if (x > 700.0) {
+        x = 700.0;
+    }
+    const double kf = x * S40_DSP_INV_LN2_D;
+    const int k     = (kf >= 0.0) ? (int)(kf + 0.5) : (int)(kf - 0.5);
+    const double r  = x - ((double)k * S40_DSP_LN2_D);
+
+    const double poly = 1.0 + r * (1.0 + r * (0.5 + r * ((1.0 / 6.0) +
+                        r * ((1.0 / 24.0) + r * ((1.0 / 120.0) +
+                        r * ((1.0 / 720.0) + r * ((1.0 / 5040.0) +
+                        r * (1.0 / 40320.0))))))));
+
+    const uint64_t scale_bits = (uint64_t)(k + 1023) << 52;
+    double scale = 1.0;
+    memcpy(&scale, &scale_bits, sizeof(scale));
+    return poly * scale;
+}
+
+static inline double s40_dsp_pow10(double x)
+{
+    return s40_dsp_exp(x * S40_DSP_LN10_D);
+}
+
+#endif /* S40_DSP_MATH_H */

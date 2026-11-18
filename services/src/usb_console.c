@@ -1,0 +1,164 @@
+/*
+ * Haylou S40 Clean-Slate Open Firmware — USB-C Ring Logger & Custom HID Rescue
+ *
+ * Implements lockless 2 KB ring logger (s40_log), Custom HID 0x53 0x34 0x30 0xDF
+ * MaskROM DFU escape + 0xC0/0xC1 crash dump readout, and non-blocking CDC RX poll.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "s40/services/usb_console.h"
+#include "s40/services/audio_router.h"
+#include "s40/services/crash_store.h"
+#include "s40/bsp/led_probe.h"
+#include "s40/hal/pm.h"
+#include "s40/hal/types.h"
+#include "s40/hal/usb.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#define S40_LOG_RING_CAPACITY   2048u
+#define S40_CMD_LINE_MAX        128u
+
+static char     g_log_ring[S40_LOG_RING_CAPACITY];
+static uint32_t g_log_write_pos     = 0u;
+static uint32_t g_log_read_pos      = 0u;
+static uint32_t g_log_total_written = 0u;
+static char     g_rx_line[S40_CMD_LINE_MAX];
+static size_t   g_rx_line_len       = 0u;
+static bool     g_usb_inited        = false;
+
+void s40_log(const char *fmt, ...)
+{
+    static char s_fmt_line[256];
+    if (fmt == NULL) { return; }
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(s_fmt_line, sizeof(s_fmt_line), fmt, ap);
+    va_end(ap);
+    if (n <= 0) { return; }
+
+    size_t len = ((size_t)n >= sizeof(s_fmt_line)) ? (sizeof(s_fmt_line) - 1u) : (size_t)n;
+    for (size_t i = 0u; i < len; i++) {
+        g_log_ring[g_log_write_pos] = s_fmt_line[i];
+        g_log_write_pos = (g_log_write_pos + 1u) % S40_LOG_RING_CAPACITY;
+        if (g_log_write_pos == g_log_read_pos) {
+            g_log_read_pos = (g_log_read_pos + 1u) % S40_LOG_RING_CAPACITY;
+        }
+        g_log_total_written++;
+    }
+    if (g_usb_inited) {
+        (void)s40_hal_usb_cdc_write((const uint8_t *)s_fmt_line, len);
+    }
+}
+
+size_t s40_usb_console_read_log_ring(char *out_buf, size_t max_len)
+{
+    if (out_buf == NULL || max_len == 0u) { return 0u; }
+    size_t count = 0u;
+    while (count + 1u < max_len && g_log_read_pos != g_log_write_pos) {
+        out_buf[count++] = g_log_ring[g_log_read_pos];
+        g_log_read_pos = (g_log_read_pos + 1u) % S40_LOG_RING_CAPACITY;
+    }
+    out_buf[count] = '\0';
+    return count;
+}
+
+size_t s40_log_peek_tail(char *out_buf, size_t max_len)
+{
+    if (out_buf == NULL || max_len == 0u) { return 0u; }
+    if (max_len == 1u) { out_buf[0] = '\0'; return 0u; }
+    size_t avail = (g_log_total_written < (S40_LOG_RING_CAPACITY - 1u))
+                       ? (size_t)g_log_total_written
+                       : (size_t)(S40_LOG_RING_CAPACITY - 1u);
+    size_t take = (avail < (max_len - 1u)) ? avail : (max_len - 1u);
+    uint32_t start = (g_log_write_pos + S40_LOG_RING_CAPACITY - (uint32_t)take) %
+                     S40_LOG_RING_CAPACITY;
+    for (size_t i = 0u; i < take; i++) {
+        out_buf[i] = g_log_ring[(start + (uint32_t)i) % S40_LOG_RING_CAPACITY];
+    }
+    out_buf[take] = '\0';
+    return take;
+}
+
+void s40_usb_console_rx_bytes(const uint8_t *data, size_t len)
+{
+    static char s_cli_resp[384];
+    for (size_t i = 0u; data != NULL && i < len; i++) {
+        char ch = (char)data[i];
+        if (ch == '\r' || ch == '\n') {
+            if (g_rx_line_len > 0u) {
+                g_rx_line[g_rx_line_len] = '\0';
+                (void)s40_usb_console_handle_command(g_rx_line, s_cli_resp, sizeof(s_cli_resp));
+                if (s_cli_resp[0] != '\0') { s40_log("%s", s_cli_resp); }
+                g_rx_line_len = 0u;
+            }
+        } else if (g_rx_line_len + 1u < sizeof(g_rx_line)) {
+            g_rx_line[g_rx_line_len++] = ch;
+        }
+    }
+}
+
+int s40_usb_custom_hid_rx(const uint8_t *report, size_t len, uint8_t *tx_resp, size_t tx_max)
+{
+    static s40_crash_record_t s_hid_rec;
+    if (tx_resp != NULL && tx_max > 0u) { memset(tx_resp, 0, tx_max); }
+    if (report == NULL || len < 4u) { return S40_ERR_ARG; }
+
+    size_t base = (report[0] != S40_USB_HID_DFU_ESCAPE_B0 && len >= 5u &&
+                   report[1] == S40_USB_HID_DFU_ESCAPE_B0) ? 1u : 0u;
+    if (report[base] != S40_USB_HID_DFU_ESCAPE_B0 ||
+        report[base + 1u] != S40_USB_HID_DFU_ESCAPE_B1 ||
+        report[base + 2u] != S40_USB_HID_DFU_ESCAPE_B2) {
+        return S40_ERR_ARG;
+    }
+
+    uint8_t sub = report[base + 3u];
+    if (sub == S40_USB_HID_DFU_ESCAPE_B3) {
+        s40_log("[USB-HID] DFU escape 53 34 30 DF\n");
+        (void)s40_cues_play(S40_CUE_DFU_OR_OTA, true);
+        s40_hal_pm_reboot_maskrom_dfu();
+        return S40_OK;
+    }
+    if (sub == 0xC0u && tx_resp != NULL && tx_max >= 64u) {
+        uint8_t slice = (len >= base + 5u) ? (report[base + 4u] & 1u) : 0u;
+        int got = s40_crash_read_last((uint8_t *)&s_hid_rec, (uint32_t)sizeof(s_hid_rec));
+        tx_resp[0] = 'S'; tx_resp[1] = '4'; tx_resp[2] = (got > 0) ? 1u : 0u; tx_resp[3] = slice;
+        if (got > 0) {
+            size_t off = (size_t)slice * 60u;
+            size_t n = (off + 60u <= sizeof(s_hid_rec)) ? 60u : (sizeof(s_hid_rec) - off);
+            memcpy(&tx_resp[4], ((const uint8_t *)&s_hid_rec) + off, n);
+        }
+        return S40_OK;
+    }
+    if (sub == 0xC1u) { s40_crash_clear(); return S40_OK; }
+    return S40_ERR_ARG;
+}
+
+static void on_hal_hid_rx(const uint8_t *data, size_t len)
+{
+    uint8_t resp[64];
+    if (s40_usb_custom_hid_rx(data, len, resp, sizeof(resp)) == S40_OK && resp[0] != 0u) {
+        (void)s40_hal_usb_hid_send(resp, sizeof(resp));
+    }
+}
+
+int s40_usb_console_init(void)
+{
+    g_log_write_pos = 0u; g_log_read_pos = 0u; g_log_total_written = 0u; g_rx_line_len = 0u;
+    s40_led_probe_reset();
+    int rc = s40_hal_usb_init(on_hal_hid_rx);
+    g_usb_inited = (rc == 0);
+    return rc;
+}
+
+void s40_usb_console_poll(bool vbus_present)
+{
+    s40_hal_usb_poll_vbus(vbus_present);
+    if (!vbus_present) { return; }
+    uint8_t rx[64];
+    size_t got = s40_hal_usb_cdc_read(rx, sizeof(rx));
+    if (got > 0u) { s40_usb_console_rx_bytes(rx, got); }
+}

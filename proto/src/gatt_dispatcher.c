@@ -1,0 +1,196 @@
+/*
+ * Haylou S40 Clean-Slate Open Firmware — Table-Driven GATT Command Dispatcher
+ *
+ * Dispatches S40 GATT v1 opcodes (0x01..0x35 + 0x42/0x43 Audio Cue Config)
+ * across Services (ANC, Audio/PEQ/Cues, BT/Auracast, Sleep/Gestures, OTA, Crash).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "gatt_ops_priv.h"
+#include "s40/services/anc_mgr.h"
+#include "s40/services/audio_router.h"
+#include "s40/services/battery.h"
+#include "s40/services/bt_audio_mgr.h"
+#include "s40/services/ota_dualbank.h"
+#include "s40/services/smart_sleep.h"
+#include "s40/bsp/board_pins.h"
+#include "s40/hal/types.h"
+
+#include <string.h>
+
+static s40_gatt_status_t op_get_state(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    (void)p;
+    if (plen != 0u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    uint16_t bat_mv = 0u;
+    uint8_t bat_pct = s40_battery_get_percent_1pct(&bat_mv, NULL);
+    uint32_t bid = 0u;
+    uint8_t aura_st = s40_bt_auracast_get_state(&bid);
+    uint32_t sr = s40_bt_audio_get_sample_rate_hz();
+
+    r[(*rl)++] = S40_FW_VER_MAJOR;
+    r[(*rl)++] = S40_FW_VER_MINOR;
+    r[(*rl)++] = S40_FW_VER_PATCH;
+    r[(*rl)++] = (s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE) ? 2u : 1u;
+    r[(*rl)++] = bat_pct;
+    s40_wire_wr_le16(&r[*rl], bat_mv); *rl += 2u;
+    r[(*rl)++] = s40_battery_get_charging_flags();
+    r[(*rl)++] = s40_bt_audio_get_mode();
+    r[(*rl)++] = s40_bt_audio_get_active_codec();
+    s40_wire_wr_le32(&r[*rl], sr); *rl += 4u;
+    r[(*rl)++] = (uint8_t)s40_anc_get_mode();
+    r[(*rl)++] = (uint8_t)s40_anc_get_depth();
+    r[(*rl)++] = s40_anc_get_wind_noise_cancel() ? 1u : 0u;
+    r[(*rl)++] = (uint8_t)s40_smart_sleep_get_tier();
+    r[(*rl)++] = s40_smart_sleep_get_imu_status_byte();
+    r[(*rl)++] = aura_st;
+    s40_wire_wr_le32(&r[*rl], bid); *rl += 4u;
+    return S40_GATT_STATUS_OK;
+}
+
+static s40_gatt_status_t op_set_anc(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    if (plen != 3u || p[0] > 3u || p[1] < 1u || p[1] > 3u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    bool wind = (p[2] != 0u);
+    if (s40_anc_set_mode((s40_anc_mode_t)p[0], (s40_anc_depth_t)p[1], wind) != 0) {
+        return S40_GATT_STATUS_ERR_HW_FAIL;
+    }
+    r[(*rl)++] = p[0]; r[(*rl)++] = p[1]; r[(*rl)++] = wind ? 1u : 0u;
+    return S40_GATT_STATUS_OK;
+}
+
+static s40_gatt_status_t op_set_audio(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    if (plen != 1u || p[0] > (uint8_t)S40_AUDIO_MODE_AURACAST_BIS) {
+        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    }
+    if (s40_bt_audio_set_mode(p[0]) != 0) { return S40_GATT_STATUS_ERR_STATE; }
+    r[(*rl)++] = s40_bt_audio_get_mode();
+    s40_wire_wr_le32(&r[*rl], s40_bt_audio_get_sample_rate_hz()); *rl += 4u;
+    return S40_GATT_STATUS_OK;
+}
+
+static s40_gatt_status_t op_auracast(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    static s40_auracast_item_t s_list[8];
+    if (plen < 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    uint8_t act = p[0];
+    if (act == (uint8_t)S40_AURACAST_ACT_STOP) {
+        (void)s40_bt_auracast_stop(false);
+    } else if (act == (uint8_t)S40_AURACAST_ACT_SCAN_START) {
+        if (s40_bt_auracast_scan_control(true) != 0) { return S40_GATT_STATUS_ERR_STATE; }
+    } else if (act == (uint8_t)S40_AURACAST_ACT_SCAN_STOP) {
+        (void)s40_bt_auracast_scan_control(false);
+    } else if (act == (uint8_t)S40_AURACAST_ACT_JOIN) {
+        if (plen != 6u && plen != 22u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+        bool enc = (p[5] != 0u);
+        if ((enc && plen < 22u) ||
+            s40_bt_auracast_join(s40_wire_rd_le32(&p[1]), enc ? &p[6] : NULL, enc) != 0) {
+            return S40_GATT_STATUS_ERR_INVALID_ARG;
+        }
+    } else if (act == (uint8_t)S40_AURACAST_ACT_GET_SOURCES) {
+        uint8_t cnt = s40_bt_auracast_get_sources(s_list, 8u);
+        r[(*rl)++] = cnt;
+        for (uint8_t i = 0u; i < cnt; i++) {
+            s40_wire_wr_le32(&r[*rl], s_list[i].broadcast_id); *rl += 4u;
+            r[(*rl)++] = (uint8_t)s_list[i].rssi_dbm;
+            r[(*rl)++] = s_list[i].encrypted;
+            memcpy(&r[*rl], s_list[i].broadcast_name, 26u); *rl += 26u;
+        }
+        return S40_GATT_STATUS_OK;
+    } else {
+        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    }
+    uint32_t cur_bid = 0u;
+    r[(*rl)++] = s40_bt_auracast_get_state(&cur_bid);
+    s40_wire_wr_le32(&r[*rl], cur_bid); *rl += 4u;
+    return S40_GATT_STATUS_OK;
+}
+
+static s40_gatt_status_t op_sleep_cfg(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    (void)r; (void)rl;
+    if (plen != 6u || s40_smart_sleep_set_config(s40_wire_rd_le16(&p[0]),
+                                                 s40_wire_rd_le16(&p[2]), p[4], p[5]) != 0) {
+        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    }
+    return S40_GATT_STATUS_OK;
+}
+
+static s40_gatt_status_t op_set_cues(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    if (plen != S40_CUE_CONFIG_WIRE_BYTES ||
+        s40_cues_set_config(p[0] != 0u, p[1], s40_wire_rd_le32(&p[2])) != 0) {
+        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    }
+    bool en = false; uint8_t vol = 0u; uint32_t mask = 0u;
+    s40_cues_get_config(&en, &vol, &mask);
+    r[(*rl)++] = en ? 1u : 0u; r[(*rl)++] = vol;
+    s40_wire_wr_le32(&r[*rl], mask); *rl += 4u;
+    return S40_GATT_STATUS_OK;
+}
+
+static s40_gatt_status_t op_get_cues(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    (void)p;
+    if (plen != 0u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    bool en = false; uint8_t vol = 0u; uint32_t mask = 0u;
+    s40_cues_get_config(&en, &vol, &mask);
+    r[(*rl)++] = en ? 1u : 0u; r[(*rl)++] = vol;
+    s40_wire_wr_le32(&r[*rl], mask); *rl += 4u;
+    return S40_GATT_STATUS_OK;
+}
+
+static const struct { uint8_t op; s40_op_fn_t fn; } k_ops[] = {
+    { S40_OP_GET_DEVICE_STATE,       op_get_state       },
+    { S40_OP_SET_ANC_MODE,           op_set_anc         },
+    { S40_OP_SET_AUDIO_MODE,         op_set_audio       },
+    { S40_OP_AURACAST_CONTROL,       op_auracast        },
+    { S40_OP_PEQ_SET_PREAMP,         s40_op_peq_preamp  },
+    { S40_OP_PEQ_SET_BANDS_BATCH,    s40_op_peq_batch   },
+    { S40_OP_PEQ_COMMIT,             s40_op_peq_commit  },
+    { S40_OP_PEQ_DRIVER_COMP_TOGGLE, s40_op_peq_comp    },
+    { S40_OP_SLEEP_AND_GESTURE_CFG,  op_sleep_cfg       },
+    { S40_OP_OTA_BEGIN,              s40_op_ota_begin   },
+    { S40_OP_OTA_DATA,               s40_op_ota_data    },
+    { S40_OP_OTA_FINALIZE,           s40_op_ota_finalize},
+    { S40_OP_OTA_ROLLBACK,           s40_op_rollback    },
+    { S40_OP_REBOOT_MASKROM_DFU,     s40_op_dfu         },
+    { S40_OP_READ_CRASH_DUMP,        s40_op_crash_dump  },
+    { S40_OP_SET_CUE_CONFIG,         op_set_cues        },
+    { S40_OP_GET_CUE_CONFIG,         op_get_cues        }
+};
+
+int s40_gatt_handle_packet(const uint8_t *rx, uint16_t rx_len,
+                           uint8_t *tx_out, uint16_t *tx_inout_len)
+{
+    static uint8_t s_rsp_payload[S40_GATT_MAX_PAYLOAD];
+    if (rx == NULL || tx_out == NULL || tx_inout_len == NULL ||
+        *tx_inout_len < (S40_GATT_OVERHEAD_SIZE + 1u)) {
+        return S40_ERR_ARG;
+    }
+
+    s40_gatt_parsed_frame_t req;
+    s40_gatt_status_t st = s40_gatt_parse_frame(rx, rx_len, &req);
+    uint8_t seq = (rx_len >= 4u) ? rx[3] : 0u;
+    uint8_t op  = (rx_len >= 5u) ? rx[4] : 0u;
+
+    uint16_t rsp_len = 1u;
+    if (st == S40_GATT_STATUS_OK) {
+        st = S40_GATT_STATUS_ERR_UNKNOWN_OP;
+        for (size_t i = 0u; i < (sizeof(k_ops) / sizeof(k_ops[0])); i++) {
+            if (k_ops[i].op == req.opcode) {
+                st = k_ops[i].fn(req.payload, req.payload_len, s_rsp_payload, &rsp_len);
+                break;
+            }
+        }
+        if (st != S40_GATT_STATUS_OK) { rsp_len = 1u; }
+    }
+    s_rsp_payload[0] = (uint8_t)st;
+
+    int flen = s40_gatt_build_frame(seq, (uint8_t)(op | S40_GATT_OP_RSP_FLAG),
+                                    s_rsp_payload, rsp_len, tx_out, *tx_inout_len);
+    *tx_inout_len = (flen > 0) ? (uint16_t)flen : 0u;
+    return (st == S40_GATT_STATUS_OK && flen > 0) ? S40_OK : S40_ERR_ARG;
+}

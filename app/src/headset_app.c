@@ -1,0 +1,176 @@
+/*
+ * Haylou S40 Clean-Slate Open Firmware — Top-Level Headset Application
+ *
+ * Orchestrates early rescue checks, subsystem bring-up (BSP, USB-C CLI,
+ * 24-bit Audio/DAC/ANC/PEQ/Cues, ICM-42607-P/Gestures/P11 Sleep, BT/GATT),
+ * PB01 button actions, audio cues, 20 ms IMU ticks, and 1 s battery ticks.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "s40/app/headset_app.h"
+#include "s40/bsp/board.h"
+#include "s40/proto/gatt_router.h"
+#include "s40/services/anc_mgr.h"
+#include "s40/services/audio_router.h"
+#include "s40/services/battery.h"
+#include "s40/services/bt_audio_mgr.h"
+#include "s40/services/ota_dualbank.h"
+#include "s40/services/smart_sleep.h"
+#include "s40/services/usb_console.h"
+#include "s40/hal/adc.h"
+#include "s40/hal/pm.h"
+#include "s40/hal/types.h"
+
+#define S40_IMU_TICK_INTERVAL_MS        20u
+#define S40_BATTERY_TICK_INTERVAL_MS    1000u
+#define S40_CODEC_ID_HFP_MSBC           6u
+
+static uint32_t g_boot_origin_ms   = 0u;
+static uint32_t g_last_imu_tick_ms = 0u;
+static uint32_t g_last_bat_tick_ms = 0u;
+
+static void on_head_gesture(s40_gesture_t gesture)
+{
+    if (gesture == S40_GESTURE_NONE) {
+        return;
+    }
+    (void)s40_cues_play(S40_CUE_GESTURE_TICK, false);
+    uint8_t payload[1] = {(uint8_t)gesture};
+    s40_gatt_notify_event((uint8_t)S40_EVT_GESTURE_DETECTED, payload, 1u);
+    s40_log("[APP] Head gesture=%u\n", (unsigned)gesture);
+}
+
+static void cycle_anc_with_cue(void)
+{
+    s40_anc_mode_t cur = s40_anc_get_mode();
+    s40_anc_mode_t next = S40_ANC_ON;
+    s40_cue_id_t cue = S40_CUE_ANC_ON;
+
+    if (cur == S40_ANC_OFF) {
+        next = S40_ANC_ON;
+        cue  = S40_CUE_ANC_ON;
+    } else if (cur == S40_ANC_ON) {
+        next = S40_ANC_TRANSPARENCY;
+        cue  = S40_CUE_ANC_TRANSPARENCY;
+    } else if (cur == S40_ANC_TRANSPARENCY) {
+        next = S40_ANC_ADAPTIVE;
+        cue  = S40_CUE_ANC_ADAPTIVE;
+    } else {
+        next = S40_ANC_OFF;
+        cue  = S40_CUE_ANC_OFF;
+    }
+
+    s40_anc_depth_t depth = s40_anc_get_depth();
+    bool wind = s40_anc_get_wind_noise_cancel();
+    if (s40_anc_set_mode(next, depth, wind) == 0) {
+        (void)s40_cues_play(cue, false);
+        uint8_t evt[3] = {(uint8_t)next, (uint8_t)depth, wind ? 1u : 0u};
+        s40_gatt_notify_event((uint8_t)S40_EVT_ANC_MODE_CHANGED, evt, sizeof(evt));
+        s40_log("[APP] ANC mode=%u\n", (unsigned)next);
+    }
+}
+
+void s40_app_enter_maskrom_dfu(void)
+{
+    s40_log("[APP] Jumping to MaskROM USB DFU\n");
+    (void)s40_cues_play(S40_CUE_DFU_OR_OTA, true);
+    s40_hal_pm_reboot_maskrom_dfu();
+}
+
+void s40_early_boot(void)
+{
+    uint32_t keys = s40_bsp_early_rescue_check();
+    if (keys == S40_CHORD_ANC_PLUS_VOLDOWN) {
+        (void)s40_ota_force_rollback();
+    }
+    (void)s40_tentative_early_boot_guard();
+}
+
+int s40_app_init(void)
+{
+    int rc = s40_bsp_init();
+    if (rc != 0) {
+        return rc;
+    }
+
+    (void)s40_usb_console_init();
+    s40_usb_console_poll(s40_hal_pm_is_vbus_present());
+
+    rc = s40_audio_router_init();
+    if (rc != 0) {
+        s40_log("[APP] audio_router_init err=%d\n", rc);
+        return rc;
+    }
+
+    int imu_rc = s40_smart_sleep_init(on_head_gesture);
+    if (imu_rc != 0) {
+        s40_log("[APP] smart_sleep_init warn=%d\n", imu_rc);
+    }
+
+    s40_gatt_router_reset();
+    rc = s40_bt_audio_mgr_init(s40_gatt_handle_packet, s40_gatt_handle_ota_stream);
+    if (rc != 0) {
+        s40_log("[APP] bt_audio_mgr_init err=%d\n", rc);
+        return rc;
+    }
+
+    (void)s40_battery_feed_adc_sample(s40_hal_adc_read_vbat_raw(),
+                                      s40_hal_adc_read_vbg_raw(),
+                                      s40_hal_pm_is_vbus_present(),
+                                      false);
+    s40_adkey_reset();
+
+    uint32_t now = s40_hal_uptime_ms();
+    g_boot_origin_ms   = now;
+    g_last_imu_tick_ms = now;
+    g_last_bat_tick_ms = now;
+
+    (void)s40_cues_play(S40_CUE_POWER_ON, false);
+    s40_log("[APP] Haylou S40 OpenFW ready\n");
+    return S40_OK;
+}
+
+void s40_app_tick_at(uint32_t now_ms)
+{
+    s40_hal_wdt_kick();
+    (void)s40_tentative_check_timeout(now_ms - g_boot_origin_ms);
+
+    bool vbus = s40_hal_pm_is_vbus_present();
+    s40_usb_console_poll(vbus);
+
+    s40_adkey_event_t key_evt;
+    s40_adkey_scan(now_ms, &key_evt);
+
+    if (key_evt.power_long_3s) {
+        s40_log("[APP] Power 3s hold -> POWER_OFF cue + hard poweroff\n");
+        (void)s40_cues_play(S40_CUE_POWER_OFF, true);
+        s40_smart_sleep_hard_poweroff();
+        return;
+    }
+    if ((key_evt.pressed_edges & S40_KEY_ANC) != 0u && !key_evt.rescue_chord) {
+        cycle_anc_with_cue();
+    }
+
+    if ((now_ms - g_last_imu_tick_ms) >= S40_IMU_TICK_INTERVAL_MS) {
+        g_last_imu_tick_ms = now_ms;
+        s40_smart_sleep_tick(now_ms);
+    }
+
+    if ((now_ms - g_last_bat_tick_ms) >= S40_BATTERY_TICK_INTERVAL_MS) {
+        g_last_bat_tick_ms = now_ms;
+        bool streaming = s40_bt_audio_is_streaming();
+        bool in_call   = (s40_bt_audio_get_active_codec() == S40_CODEC_ID_HFP_MSBC);
+        s40_battery_alert_t alert = s40_battery_feed_adc_sample(
+            s40_hal_adc_read_vbat_raw(), s40_hal_adc_read_vbg_raw(), vbus, streaming);
+        if (alert != S40_BAT_ALERT_NONE) {
+            (void)s40_cues_play(S40_CUE_LOW_BATTERY, false);
+        }
+        s40_smart_sleep_notify_activity(now_ms, streaming, in_call);
+    }
+}
+
+void s40_app_tick(void)
+{
+    s40_app_tick_at(s40_hal_uptime_ms());
+}

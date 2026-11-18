@@ -42,8 +42,11 @@ set(CMAKE_ASM_COMPILER "${PI32V2_TOOLCHAIN_DIR}/bin/clang")
 set(CMAKE_AR           "${PI32V2_TOOLCHAIN_DIR}/bin/lto-ar")
 set(CMAKE_RANLIB       ":")
 
+set(CMAKE_C_COMPILER_TARGET   pi32v2)
+set(CMAKE_ASM_COMPILER_TARGET pi32v2)
+
 set(_PI32V2_COMMON_FLAGS
-    "-target pi32v2 -mcpu=r3 -integrated-as -flto -Oz -g -fno-common -fallow-pointer-null -fprefer-gnu-section -Wno-shift-negative-value -Wno-invalid-noreturn -Wframe-larger-than=512 -mllvm -pi32v2-large-program=true -fms-extensions -fdiscrete-bitfield-abi -isystem ${PI32V2_SYS_INC_DIR}"
+    "-target pi32v2 -mcpu=r3 -integrated-as -Oz -g -fno-common -fallow-pointer-null -fprefer-gnu-section -Wno-shift-negative-value -Wno-invalid-noreturn -Wframe-larger-than=512 -mllvm -pi32v2-large-program=true -fms-extensions -fdiscrete-bitfield-abi -isystem ${PI32V2_SYS_INC_DIR}"
 )
 
 set(CMAKE_C_FLAGS_INIT   "${_PI32V2_COMMON_FLAGS}")
