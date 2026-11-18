@@ -63,7 +63,7 @@ flowchart TB
 | **1** | `s40_bsp` | [`../bsp/`](../bsp/CMakeLists.txt) | `s40_hal` | S40 schematic pinout (`board_pins.h`), `<= 20 mA` charger clamp, `PB01` 4-button + rescue chord ADKEY scanner (`adkey.c`), safe `2.4 mA` interactive LED pin probe (`led_probe.c`), and pre-OS / board init (`board_init.c`). |
 | **2** | `s40_drivers` | [`../drivers/`](../drivers/) | `s40_bsp`, `s40_hal` |Deblobbed `ICM-42607-P` (`0x60`/`0x67`) 6-axis IMU driver, `MREG1` indirect access, earcup coordinate transform (`-X=Up, -Y=Fwd, -Z=Right`), `12.5 Hz` LP `WOM`, and `< 2 ms` non-destructive `INT1`/`INT2` GPIO auto-probe. |
 | **3** | `s40_dsp` | [`../dsp/`](../dsp/) | `s40_hal` *(pure math)* | 8-topology RBJ → `JL_EQ` factored SOS designer (`biquad_sos.c`), 64-band L/R float PEQ + 12-band S40 driver voicing + 64-frame crossfade (`peq_engine.c`), **16-event zero-DC polyphonic audio cue synthesizer** (`cue_synth.c`), and 3D `Nod`/`Shake`/`Double-Tap` classifier (`head_gestures.c`). |
-| **4** | `s40_services` | [`../services/`](../services/) | `s40_dsp`, `s40_drivers`, `s40_bsp`, `s40_hal` | Dual-Bank NOR OTA (`ota_dualbank.c`, `ota_crypto.c`, `tentative_boot.c`), `0x1F4000` `s40_crash_record_t` store (`crash_store.c`), 1% IR-compensated battery filter (`battery.c`), factory `ANCIF` manager (`anc_mgr.c`), 24-bit stream & cue router (`audio_router.c`), zero-reboot BT mode switcher (`bt_audio_mgr.c`), 4-tier `P11` Smart Sleep (`smart_sleep.c`), and USB-C CDC/HID console (`usb_console.c`). |
+| **4** | `s40_services` | [`../services/`](../services/) | `s40_dsp`, `s40_drivers`, `s40_bsp`, `s40_hal` | Dual-Bank NOR OTA (`ota_dualbank.c`, `ota_crypto.c`), `0x1F3000` tentative boot guard (`tentative_boot.c`), `0x1F4000` `s40_crash_record_t` store (`crash_store.c`), 1% IR-compensated battery filter (`battery.c`), factory `ANCIF` manager (`anc_mgr.c`), 24-bit stream & cue router (`audio_router.c`), zero-reboot BT mode switcher (`bt_audio_mgr.c`), 4-tier `P11` Smart Sleep (`smart_sleep.c`), and USB-C CDC/HID console (`usb_console.c`). |
 | **5** | `s40_proto` | [`../proto/`](../proto/) | `s40_services`, `s40_hal` | Self-contained C11/C++20 wire header ([`gatt_wire.h`](../proto/include/s40/proto/gatt_wire.h)), `CRC-16/CCITT-FALSE` `"S4"` v1 frame codec (`gatt_codec.c`), and table-driven opcode `0x01..0x43` + `0004` OTA window dispatcher (`gatt_dispatcher.c`). |
 | **6** | `s40_app` | [`../app/`](../app/) | `s40_proto`, `s40_services`, `s40_dsp`, `s40_drivers`, `s40_bsp`, `s40_hal` | Pre-RTOS `s40_early_boot()`, full subsystem bring-up + `S40_CUE_POWER_ON` (`s40_app_init()`), and deterministic non-blocking superloop/RTOS tick (`s40_app_tick()`). |
 
@@ -81,7 +81,7 @@ flowchart TB
 4. **Hardware Safety Guards Enforced in Both `bsp/` and `platform/br50/`**:
    - **`PC07` (`GPIO 39`) Untouchable RF Co-Package Guard**: `s40_hal_gpio_configure()` and `s40_hal_gpio_write()` unconditionally reject pin `39`.
    - **Internal Charger Clamp (`<= 20 mA`)**: `s40_hal_pm_init_rails_and_charger()` clamps `max_ma <= 20` so `JL7083F6`'s internal `VPWR` linear charger never fights S40's external USB-C LiPo charger IC.
-   - **`VM ID 8` / Factory `ANCIF` Preservation**: `ANC_DUT_MIC_CMP_GAIN_ENABLE = 0` and `mic_cmp_en = 0` in RAM prevent firmware from ever overwriting per-unit acoustic calibration at `0x1FE000` / `0x1FE100`.
+   - **`VM` (`0x1F5000..0x1FCFFF`) / Factory `ANCIF` Preservation**: Flash HAL write/erase gates block all operations `>= 0x1F5000` (`VM`, `BTIF`, `ANCIF`, `key_mac`), tentative boot metadata lives at `0x1F3000`, crash records live at `0x1F4000`, and `ANC_DUT_MIC_CMP_GAIN_ENABLE = 0` (`mic_cmp_en = 0` in RAM) prevents firmware from overwriting per-unit acoustic calibration at `0x1FE000` / `0x1FE100`.
 
 ---
 
@@ -112,7 +112,7 @@ Because Layers 1–6 depend solely on `s40/hal/*.h`, replacing a remaining `.a` 
 Follow this sequence in order on physical Haylou S40 hardware so every escape hatch and analog rail is verified safely before wireless soak testing:
 
 ### Step 1 — Mandatory 2 MB Factory Flash Backup & Safe Image Merge
-1. Dump the full `2,097,152 B` (`0x200000`) SPI NOR image (`s40_factory_2mb.bin`) and store an immutable offline copy (preserving per-headset `ANCIF` `0x1FE000`, `ANCIF1` `0x1FE100`, `BTIF` `0x1FD000`, and `key_mac` `0x1FF000`).
+1. Dump the full `2,097,152 B` (`0x200000`) SPI NOR image (`s40_factory_2mb.bin`) and store an immutable offline copy (preserving per-headset `VM` `0x1F5000..0x1FCFFF`, `BTIF` `0x1FD000`, `ANCIF` `0x1FE000`, `ANCIF1` `0x1FE100`, and `key_mac` `0x1FF000`).
 2. Build Mode A & Mode B and merge into Bank 1 while keeping Bank 2 (`v1.0.3.0`) intact as an instant dual-bank fallback:
    ```bash
    make test && make fw

@@ -1,7 +1,7 @@
 /*
  * Haylou S40 Clean-Slate Open Firmware — Tentative Boot Guard & XIP-Safe Rollback
  *
- * Manages 4 KB NOR sector 0x1F5000 1->0 state transitions (0xFF -> 0xFE -> 0x00)
+ * Manages 4 KB NOR sector 0x1F3000 1->0 state transitions (0xFF -> 0xFE -> 0x00)
  * with a 15-second confirmation window, and performs XIP-safe rollback via
  * s40_hal_flash_zero_xip_safe_32b (0x00*32 -> jl_crypt(0xFFFF) eh=0xDFFF != 0xAC87).
  *

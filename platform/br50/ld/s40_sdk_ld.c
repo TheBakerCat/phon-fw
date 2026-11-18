@@ -4,7 +4,7 @@
  * Preprocessed out-of-tree into `build-br50/s40_sdk.ld`.
  *
  * Memory Budget Invariants:
- *   - XIP Flash (`code0`): 0x04000100, Dual-Bank slot limit <= 0x0F9000 (996 KB)
+ *   - XIP Flash (`code0`): 0x04000100, Dual-Bank slot limit <= 0x0F7000 (988 KB)
  *   - Usable SRAM (`ram0`): 0x00100300..0x0015FEFF = 383 KB (0x05FC00 B), zero PSRAM
  *   - Zero dependency on closed `update.a`, `rcsp_stack.a`, `SpatialAudio.a`,
  *     `SomatosensoryControl.a`, or `lib_eq_design_coeff.a`.
@@ -34,7 +34,7 @@ RAM0_END              = RAM_LIMIT_H;
 RAM0_SIZE             = RAM0_END - RAM0_BEG;
 
 CODE_BEG              = 0x04000100;
-S40_MAX_BANK_CODE     = 0x000F9000;
+S40_MAX_BANK_CODE     = 0x000F7000;
 
 MEMORY
 {
@@ -443,6 +443,6 @@ _MALLOC_SIZE       = _HEAP_END - _HEAP_BEGIN;
 PROVIDE(MALLOC_SIZE = _MALLOC_SIZE);
 
 S40_STATIC_SRAM_USED = _HEAP_BEGIN - RAM0_BEG;
-ASSERT(text_size < S40_MAX_BANK_CODE, "XIP text_size exceeds passive Dual-Bank slot limit (996 KB)!");
+ASSERT(text_size < S40_MAX_BANK_CODE, "XIP text_size exceeds passive Dual-Bank slot limit (988 KB)!");
 ASSERT(S40_STATIC_SRAM_USED < 0x05FC00, "Static SRAM exceeds 383 KB usable budget!");
 ASSERT(MALLOC_SIZE >= 0x8000, "Remaining dynamic heap space < 32 KB!");

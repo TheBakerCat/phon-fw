@@ -5,6 +5,7 @@
  */
 
 #include "s40/bsp/board_pins.h"
+#include "s40/hal/flash.h"
 #include "s40/services/crash_store.h"
 #include "s40/services/ota_dualbank.h"
 #include "s40/services/usb_console.h"
@@ -55,6 +56,18 @@ static void test_signed_dualbank_ota_and_readback_guard(void)
     s40_sim_flash_reset_with_bank1(7u);
     CHECK(s40_ota_get_active_bank_base() == S40_FLASH_BANK1_BASE, "Bank 1 active");
     CHECK(s40_ota_get_passive_bank_base() == S40_FLASH_BANK2_BASE, "Bank 2 passive");
+    CHECK(S40_FLASH_BANK_MAX_PAYLOAD == 0x000F7000u, "Bank max payload == 0x0F7000 (988 KB)");
+    CHECK(S40_FLASH_TENTATIVE_META_ADDR == 0x001F3000u, "Tentative boot guard @ 0x1F3000");
+    CHECK(S40_FLASH_CRASH_SECTOR_ADDR == 0x001F4000u, "Crash sector @ 0x1F4000");
+    CHECK(S40_FLASH_VM_ADDR == 0x001F5000u, "Protected VM partition @ 0x1F5000");
+
+    /* Seed synthetic VM syscfg data at 0x1F5000 and verify HAL blocks erase/write >= 0x1F5000 */
+    uint8_t *raw_vm = s40_sim_flash_raw_ptr();
+    memset(&raw_vm[S40_FLASH_VM_ADDR], 0x5Au, 64u);
+    CHECK(s40_hal_flash_erase_4k(S40_FLASH_VM_ADDR) != S40_OK, "VM sector 0x1F5000 erase blocked");
+    uint8_t zero_byte = 0x00u;
+    CHECK(s40_hal_flash_write(S40_FLASH_VM_ADDR, &zero_byte, 1u) != S40_OK,
+          "VM sector 0x1F5000 write blocked");
 
     static uint8_t fw[TEST_FW_SIZE];
     fill_fw(fw, sizeof(fw));
@@ -62,6 +75,10 @@ static void test_signed_dualbank_ota_and_readback_guard(void)
     s40_sha256_compute(fw, sizeof(fw), sha);
     CHECK(memcmp(sha, k_test_fw_sha256, 32u) == 0, "SHA-256 matches vector");
     uint16_t crc = s40_crc16_xmodem(fw, sizeof(fw));
+
+    /* Oversized payload (> 0x0F7000) rejected before touching passive bank */
+    CHECK(s40_ota_begin(S40_FLASH_BANK_MAX_PAYLOAD + 1u, crc, sha, k_test_fw_ecdsa_sig) == S40_ERR_ARG,
+          "Oversized OTA payload (> 0x0F7000) rejected");
 
     /* Forged 1-bit-flipped ECDSA P-256 signature rejected BEFORE erase */
     uint8_t bad_sig[64];
@@ -100,6 +117,11 @@ static void test_signed_dualbank_ota_and_readback_guard(void)
     CHECK(s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, &b2), "Bank 2 h1000 valid");
     CHECK(b2.seq == 8u && b2.el == TEST_FW_SIZE, "Bank 2 seq=8");
     CHECK(s40_sim_flash_get_erase_count(S40_FLASH_BANK1_BASE) == 0u, "Active Bank 1 never erased");
+    CHECK(s40_sim_flash_get_erase_count(S40_FLASH_TENTATIVE_META_ADDR) == 1u,
+          "Tentative boot guard erased/armed at 0x1F3000");
+    CHECK(s40_sim_flash_get_erase_count(S40_FLASH_VM_ADDR) == 0u &&
+          raw_vm[S40_FLASH_VM_ADDR] == 0x5Au && raw_vm[S40_FLASH_VM_ADDR + 63u] == 0x5Au,
+          "VM partition at 0x1F5000 untouched by OTA & tentative boot");
 }
 
 static void test_tentative_boot_and_xip_safe_rollback(void)

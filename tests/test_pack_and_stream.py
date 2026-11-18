@@ -201,10 +201,14 @@ class TestPackAndStream(unittest.TestCase):
             self.assertEqual(merged[pack.S40_VM_OFF :], bytes(dump[pack.S40_VM_OFF :]))
             # Passive Bank 2 must also be untouched when merging into Bank 1
             self.assertEqual(
-                merged[pack.S40_BANK2_BASE : pack.S40_CRASH_SECTOR_OFF],
-                bytes(dump[pack.S40_BANK2_BASE : pack.S40_CRASH_SECTOR_OFF]),
+                merged[pack.S40_BANK2_BASE : pack.S40_TENTATIVE_META_OFF],
+                bytes(dump[pack.S40_BANK2_BASE : pack.S40_TENTATIVE_META_OFF]),
             )
-            # Crash sector 0x1F4000 must be clean 0xFF
+            # Tentative boot sector 0x1F3000 & crash sector 0x1F4000 must be clean 0xFF
+            self.assertEqual(
+                merged[pack.S40_TENTATIVE_META_OFF : pack.S40_TENTATIVE_META_OFF + 0x1000],
+                b"\xff" * 0x1000,
+            )
             self.assertEqual(
                 merged[pack.S40_CRASH_SECTOR_OFF : pack.S40_CRASH_SECTOR_OFF + 0x1000],
                 b"\xff" * 0x1000,

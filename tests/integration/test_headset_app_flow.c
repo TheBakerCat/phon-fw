@@ -156,7 +156,7 @@ int main(void)
     s40_app_tick();
     CHECK(s40_smart_sleep_get_tier() == S40_PWR_ACTIVE, "Woke from P11 WOM sleep on pickup");
 
-    /* 9. Dual-Bank GATT OTA -> Bank 2 UBoot switch -> reboot -> tentative confirm */
+    /* 9. Dual-Bank GATT OTA -> Bank 2 UBoot switch -> reboot -> 0x1F3000 tentative confirm */
     static uint8_t ota_img[4200];
     for (size_t i = 0u; i < sizeof(ota_img); i++) { ota_img[i] = (uint8_t)((i * 73u + 0x29u) & 0xFFu); }
     uint8_t begin_pl[39];
@@ -170,6 +170,9 @@ int main(void)
         CHECK(s40_sim_gatt_send_ota_chunk(&ota_img[off], 420u) == 0, "Fast 0004 OTA chunk");
     }
     CHECK(send_gatt(11u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0, "OTA_FINALIZE");
+    CHECK(s40_sim_flash_get_erase_count(S40_FLASH_TENTATIVE_META_ADDR) == 1u &&
+          s40_sim_flash_get_erase_count(S40_FLASH_VM_ADDR) == 0u,
+          "Tentative boot metadata armed at 0x1F3000 while 0x1F5000 VM stays untouched");
 
     s40_sim_flash_select_bank_like_uboot();
     CHECK(s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE && s40_tentative_is_pending(),

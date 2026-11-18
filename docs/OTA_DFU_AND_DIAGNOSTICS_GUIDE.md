@@ -31,7 +31,7 @@ Before transmitting a single byte over BLE, `huylo::core` MUST parse and validat
 | `+0x00..0x07` | `8 B` | Raw bytes | `magic` | Exact bytes: `53 34 30 4F 54 41 01 00` (`"S40OTA\x01\x00"`) |
 | `+0x08..0x0F` | `8 B` | `uint64_le` | `hw_id` | `0x00004A4C3730384E` (`"JL708N"`, wire bytes `4E 38 30 37 4C 4A 00 00`) |
 | `+0x10..0x13` | `4 B` | `uint32_le` | `fw_version` | `(major << 16) \| (minor << 8) \| patch` (e.g. `0x00010000` = `1.0.0`) |
-| `+0x14..0x17` | `4 B` | `uint32_le` | `el` (`image_size`) | `1 .. 1,019,904` (`0x0F9000` max, leaving `0x1F4000` crash sector untouched). Must equal `file_bytes.size() - 128`! |
+| `+0x14..0x17` | `4 B` | `uint32_le` | `el` (`image_size`) | `1 .. 1,011,712` (`0x0F7000` max = `988 KB`, leaving `0x1F3000` tentative boot guard, `0x1F4000` crash sector, and `0x1F5000..0x1FCFFF` `VM` untouched). Must equal `file_bytes.size() - 128`! |
 | `+0x18..0x19` | `2 B` | `uint16_le` | `ecrc` | **`CRC-16/XMODEM` (`init = 0x0000`)** over `payload = file_bytes[128 .. 128 + el]`. Passed as `expected_crc16` in `OTA_BEGIN (0x30)`! |
 | `+0x1A..0x1B` | `2 B` | `uint16_le` | `ed` | `CRC-16/XMODEM` over decrypted `jl_sector_crypt(payload, chip_key, 0)` plaintext bank |
 | `+0x1C..0x1D` | `2 B` | `uint16_le` | `chip_key` | `0x3496` (`S40_CHIP_KEY`) |
@@ -67,7 +67,7 @@ sequenceDiagram
     end
 
     Host->>Cmd: 0x32 OTA_FINALIZE []
-    Note over Cmd: Full NOR Readback CRC16 + SHA-256 + ECDSA -> Write 0x1F5000 S4TB -> Write h1000
+    Note over Cmd: Full NOR Readback CRC16 + SHA-256 + ECDSA -> Write 0x1F3000 S4TB -> Write h1000
     Cmd-->>Host: 0xB2 Rsp [STATUS_OK, finalized_bytes = el]
 
     Note over Host,Tel: Reboot into New Bank -> Reconnect BLE (< 15s tentative window!)
@@ -102,7 +102,7 @@ sequenceDiagram
        - **Packet-Drop Recovery**: Because BLE Link-Layer (`LL`) CRC24 + NESN/SN retransmits every packet until link supervision timeout, `WriteWithoutResponse` only drops if the local OS TX ring overflows (returning false on write). If `S40_EVT_OTA_WINDOW_ACK` times out (`2.5 s`) because an OS buffer dropped a chunk mid-window (`ota_window_accum < 4096`), either probe current offset via a 1-byte `OTA_DATA (0x31)` or restart cleanly with `OTA_BEGIN (0x30)` using `16 × 256 B` conservative pacing.
 4. **Finalize & Arm Tentative Boot (`S40_OP_OTA_FINALIZE = 0x32`)**:
    - Once `rx_offset == el`, send `0x32` (empty payload) with a **`5,000 ms` timeout**.
-   - Firmware verifies streaming + **physical SPI NOR readback** `CRC16-XMODEM`, `SHA-256`, and `ECDSA P-256`, writes `S4TB` tentative metadata (`0x1F5000`, `state_bits = 0xFF`, `timeout_ms = 15000`), and finally writes `jl_crypt(0xFFFF)`-encrypted `h1000` (`seq = active_seq + 1`) at `passive_bank + 0x00`.
+   - Firmware verifies streaming + **physical SPI NOR readback** `CRC16-XMODEM`, `SHA-256`, and `ECDSA P-256`, writes `S4TB` tentative metadata (`0x1F3000`, `state_bits = 0xFF`, `timeout_ms = 15000`; leaving `0x1F5000..0x1FCFFF` `VM` untouched), and finally writes `jl_crypt(0xFFFF)`-encrypted `h1000` (`seq = active_seq + 1`) at `passive_bank + 0x00`.
 
 ---
 
@@ -110,7 +110,7 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Armed_0xFF : OTA_FINALIZE writes 0x1F5000 (S4TB, state=0xFF) + h1000
+    [*] --> Armed_0xFF : OTA_FINALIZE writes 0x1F3000 (S4TB, state=0xFF) + h1000
     Armed_0xFF --> Booting_0xFE : Next Boot -> s40_tentative_early_boot_guard() clears bit 0 (0xFE)\nP11_WDT hardware reset armed!
     Booting_0xFE --> Confirmed_0x00 : s40_bt_audio_init() succeeds (< 15s)\nWrites state = 0x00 (Permanent!)
     Booting_0xFE --> Auto_Rollback_0xF0 : Crash / P11_WDT Reset / 15,000 ms Timeout\ns40_ota_rollback_active_bank() writes 0x00*32 to h1000 (eh=0xDFFF != 0xAC87)

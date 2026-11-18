@@ -16,8 +16,9 @@
 
 #define S40_BANK_A_BASE_ADDR       0x00001000u
 #define S40_BANK_B_BASE_ADDR       0x000FB000u
-#define S40_BANK_MAX_SIZE          0x000FA000u
-#define S40_FACTORY_PROTECTED_BASE 0x001FD000u /* Protects 0x1FD000 BTIF + 0x1FE000 ANCIF */
+#define S40_BANK_MAX_SIZE          0x000F8000u /* 0x0FB000 + 0x0F8000 = 0x1F3000 (leaves tentative + crash free) */
+#define S40_WRITABLE_LAST_SECTOR   0x001F4000u /* Highest erasable 4 KB sector; >= 0x1F5000 VM/BTIF/ANCIF/MAC protected */
+#define S40_WRITABLE_LAST_BYTE     0x001F4FFFu /* Highest writable byte; >= 0x1F5000 VM/BTIF/ANCIF/MAC protected */
 #define S40_NOR_SECTOR_SIZE        4096u
 #define S40_NOR_IOCTL_ERASE_4K     200u
 #define S40_MASKROM_BASE_ADDR      0x000F0000u
@@ -58,7 +59,7 @@ int s40_hal_flash_read(uint32_t addr, uint8_t *out, size_t len)
 int s40_hal_flash_erase_4k(uint32_t sector_addr)
 {
     if ((sector_addr & (S40_NOR_SECTOR_SIZE - 1u)) != 0u ||
-        sector_addr >= S40_FACTORY_PROTECTED_BASE) {
+        sector_addr > S40_WRITABLE_LAST_SECTOR) {
         return S40_ERR_ARG;
     }
     /* Refuse erasing inside the currently executing XIP bank */
@@ -78,7 +79,7 @@ int s40_hal_flash_write(uint32_t addr, const uint8_t *data, size_t len)
     if (len == 0u) {
         return S40_OK;
     }
-    if (addr >= S40_FACTORY_PROTECTED_BASE || len > (S40_FACTORY_PROTECTED_BASE - addr)) {
+    if (addr > S40_WRITABLE_LAST_BYTE || (len - 1u) > (S40_WRITABLE_LAST_BYTE - addr)) {
         return S40_ERR_ARG;
     }
     int rc = norflash_write(NULL, (void *)(uintptr_t)data, (u32)len, addr);
@@ -88,7 +89,7 @@ int s40_hal_flash_write(uint32_t addr, const uint8_t *data, size_t len)
 __attribute__((section(".volatile_ram_code"), noinline))
 int s40_hal_flash_zero_xip_safe_32b(uint32_t addr)
 {
-    if (addr >= S40_FACTORY_PROTECTED_BASE || (S40_FACTORY_PROTECTED_BASE - addr) < 32u) {
+    if (addr > (S40_WRITABLE_LAST_BYTE - 31u)) {
         return S40_ERR_ARG;
     }
     uint8_t zeros[32];

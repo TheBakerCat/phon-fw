@@ -3,7 +3,7 @@
  *
  * Streams ciphertext into passive bank (+32B past h1000), performs incremental
  * and full TOCTOU-free NOR readback CRC16-XMODEM + SHA-256 + ECDSA P-256
- * verification, arms 0x1F5000 tentative guard, and commits jl_crypt(0xFFFF) h1000.
+ * verification, arms 0x1F3000 tentative guard, and commits jl_crypt(0xFFFF) h1000.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -49,7 +49,7 @@ static int s40_erase_passive_sector_checked(uint32_t sector_addr)
 {
     uint32_t active_base = s40_ota_get_active_bank_base();
     if ((sector_addr & (S40_FLASH_SECTOR_SIZE - 1u)) != 0u ||
-        sector_addr >= S40_FLASH_BTIF_ADDR) {
+        sector_addr >= S40_FLASH_TENTATIVE_META_ADDR) {
         return S40_ERR_IO;
     }
     if (sector_addr >= active_base &&
@@ -164,7 +164,8 @@ int s40_ota_write_chunk(uint32_t offset, const uint8_t *data, uint32_t len)
         g_ota.erased_end_addr += S40_FLASH_SECTOR_SIZE;
     }
 
-    if (dst_addr >= S40_FLASH_BTIF_ADDR || len > S40_FLASH_BTIF_ADDR - dst_addr ||
+    if (dst_addr >= S40_FLASH_TENTATIVE_META_ADDR ||
+        len > S40_FLASH_TENTATIVE_META_ADDR - dst_addr ||
         s40_hal_flash_write(dst_addr, data, len) != 0) {
         g_ota.active = false;
         return S40_ERR_IO;

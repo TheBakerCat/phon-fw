@@ -20,7 +20,7 @@ extern "C" {
 #define S40_H1000_ZEROED_DEC_EH         0xDFFFu
 #define S40_H1000_ZEROED_EXPECTED_CRC   0xAC87u
 
-/* Tentative boot guard metadata constants (@ 0x1F5000) */
+/* Tentative boot guard metadata constants (@ 0x1F3000) */
 #define S40_TENTATIVE_MAGIC             0x53345442u /* "S4TB" */
 #define S40_TENTATIVE_TIMEOUT_MS        15000u
 #define S40_TENTATIVE_STATE_ARMED       0xFFu
@@ -34,14 +34,14 @@ typedef struct __attribute__((packed)) {
     uint16_t ed;      /* +0x02: crc16_xmodem(bytes[0x04..0x1F]) */
     uint16_t ecrc;    /* +0x04: crc16_xmodem of bank payload [bank+0x20..+el] */
     uint16_t seq;     /* +0x06: monotonic bank sequence (active_seq + 1) */
-    uint32_t el;      /* +0x08: payload byte length (<= 0x0F9000) */
+    uint32_t el;      /* +0x08: payload byte length (<= 0x0F7000) */
     uint8_t  pad[20]; /* +0x0C..0x1F: 0xFF padding */
 } s40_h1000_hdr_t;
 
 _Static_assert(sizeof(s40_h1000_hdr_t) == 32u,
                "s40_h1000_hdr_t must be 32 bytes");
 
-/* 32-byte Tentative Boot Guard record in 4 KB sector 0x1F5000 */
+/* 32-byte Tentative Boot Guard record in 4 KB sector 0x1F3000 */
 typedef struct __attribute__((packed)) {
     uint32_t magic;            /* +0x00: S40_TENTATIVE_MAGIC ("S4TB") */
     uint32_t target_bank_base; /* +0x04: 0x00001000 or 0x000FB000 */

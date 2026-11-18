@@ -109,7 +109,8 @@ S40_BANK1_BASE = 0x001000
 S40_BANK1_DATA = 0x001020
 S40_BANK2_BASE = 0x0FB000
 S40_BANK2_DATA = 0x0FB020
-S40_BANK_MAX_EL = 0x0F9000  # 1,019,904 B (leaves 0x1F4000 4 KB crash sector free)
+S40_BANK_MAX_EL = 0x0F7000  # 1,011,712 B (988 KB; leaves 0x1F3000 tentative & 0x1F4000 crash free)
+S40_TENTATIVE_META_OFF = 0x1F3000
 S40_CRASH_SECTOR_OFF = 0x1F4000
 S40_VM_OFF = 0x1F5000
 S40_VM_LEN = 0x008000
@@ -947,7 +948,7 @@ def merge_custom_bank_into_dump(
     if target_bank == 1:
         slot_start, slot_end = S40_BANK1_BASE, S40_BANK2_BASE
     elif target_bank == 2:
-        slot_start, slot_end = S40_BANK2_BASE, S40_CRASH_SECTOR_OFF
+        slot_start, slot_end = S40_BANK2_BASE, S40_TENTATIVE_META_OFF
     else:
         raise ValueError(f"Invalid target_bank {target_bank}; must be 1 or 2")
 
@@ -955,7 +956,8 @@ def merge_custom_bank_into_dump(
     merged[slot_start : slot_start + 0x20] = enc_h1000
     merged[slot_start + 0x20 : slot_start + 0x20 + len(enc_bank)] = enc_bank
 
-    # Ensure 0x1F4000..0x1F4FFF (4 KB crash & diagnostics slot) starts clean
+    # Ensure 0x1F3000..0x1F3FFF (tentative boot) and 0x1F4000..0x1F4FFF (crash slot) start clean
+    merged[S40_TENTATIVE_META_OFF : S40_TENTATIVE_META_OFF + 0x1000] = b"\xff" * 0x1000
     merged[S40_CRASH_SECTOR_OFF : S40_CRASH_SECTOR_OFF + 0x1000] = b"\xff" * 0x1000
 
     # Explicitly assert 100% preservation of all factory calibration & identity sectors

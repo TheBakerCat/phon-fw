@@ -170,7 +170,7 @@ Parameters: `width = 16`, `poly = 0x1021`, **`init = 0xFFFF`**, `refin = false`,
 3. **Recommended Client Timeouts & Retries**:
    - Standard commands (`0x01..0x20`, `0x35`, `0x42..0x43`): **`1,500 ms`** timeout; retry at most **once** with a newly incremented `seq` on timeout (commands `0x01..0x20`, `0x35`, `0x42..0x43` are idempotent!).
    - `OTA_BEGIN` (`0x30`, verifies ECDSA P-256 + erases first 4 KB passive sector): **`3,000 ms`** timeout, **0 automatic retries** without resetting OTA session.
-   - `OTA_FINALIZE` (`0x32`, streams full passive NOR readback through `CRC16` + `SHA-256` + `ECDSA P-256` + erases/writes `0x1F5000` + commits `h1000`): **`5,000 ms`** timeout, **0 retries**.
+   - `OTA_FINALIZE` (`0x32`, streams full passive NOR readback through `CRC16` + `SHA-256` + `ECDSA P-256` + erases/writes `0x1F3000` tentative guard + commits `h1000` without touching `0x1F5000` `VM`): **`5,000 ms`** timeout, **0 retries**.
    - `OTA_ROLLBACK` (`0x33`) & `REBOOT_MASKROM_DFU` (`0x34`): Firmware resets the SoC **inside** the command handler (`cpu_reset()`), so the BLE ACL link may drop *before* the `0xB3`/`0xB4` notification reaches the radio! Treat either `0xB3`/`0xB4` `STATUS_OK` **or** an immediate BLE disconnect within `500 ms` of the write as success.
 4. **`Read` Fallback on `0002`**:
    - If a host platform misses a `0002` notification due to OS CCCD race right after bonding, issuing an ATT `Read` on `0002` (`handle 0x000E`) returns `g_last_rsp` (`seq` and `opcode | 0x80` intact).
@@ -327,7 +327,7 @@ Verifies optional NIST P-256 ECDSA signature upfront and erases the first 4 KB s
 
 | Offset | Size | Type | Field | Notes |
 | :---: | :---: | :---: | :--- | :--- |
-| `+0..+3` | `4 B` | `u32_le` | `image_size` | `.s40ota` `el` (`1 .. 1,019,904` = `0x0F9000` max). |
+| `+0..+3` | `4 B` | `u32_le` | `image_size` | `.s40ota` `el` (`1 .. 1,011,712` = `0x0F7000` max, leaving `0x1F3000` tentative guard, `0x1F4000` crash sector, and `0x1F5000..0x1FCFFF` `VM` untouched). |
 | `+4..+5` | `2 B` | `u16_le` | `expected_crc16` | **CRC-16/XMODEM (`init = 0x0000`)** of passive-bank ciphertext (`hdr.ecrc` at `.s40ota+0x18`). |
 | `+6` | `1 B` | `u8` | `flags` | `0x01` if `ecdsa_sig[64]` is appended (`len_le16 == 103`); `0x00` if unsigned (`len_le16 == 39`). |
 | `+7..+38` | `32 B` | `u8[32]` | `sha256` | Expected `SHA-256` digest of passive-bank ciphertext (`.s40ota+0x20`). |
@@ -345,7 +345,7 @@ Verifies optional NIST P-256 ECDSA signature upfront and erases the first 4 KB s
 ---
 
 ### `0x32` — `S40_OP_OTA_FINALIZE` (Rsp `0xB2`)
-Verifies streaming + physical NOR readback `CRC16-XMODEM`, `SHA-256`, and `ECDSA P-256`, writes tentative boot guard metadata (`0x1F5000`, `15,000 ms` window), and commits `jl_crypt(0xFFFF)`-encrypted `h1000` (`seq = active_seq + 1`) to `passive_bank + 0x00`.
+Verifies streaming + physical NOR readback `CRC16-XMODEM`, `SHA-256`, and `ECDSA P-256`, writes tentative boot guard metadata (`0x1F3000`, `15,000 ms` window; `0x1F5000..0x1FCFFF` `VM` stays untouched), and commits `jl_crypt(0xFFFF)`-encrypted `h1000` (`seq = active_seq + 1`) to `passive_bank + 0x00`.
 - **Request Payload (`0 B`)**: Empty.
 - **Response Payload (`5 B`)**: `[status:u8 (0x00), finalized_bytes:u32_le]`. *(Client then triggers reboot or informs user; on next boot into the new bank, `s40_bt_audio_init()` confirms the bank once `s40_hal_bt_init()` brings BT+GATT up cleanly within 15 s).*
 

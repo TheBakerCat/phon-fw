@@ -12,8 +12,8 @@
 #define SIM_BANK1_BASE         0x00001000u
 #define SIM_BANK2_BASE         0x000FB000u
 #define SIM_BANK_HDR_BYTES     0x00000020u
-#define SIM_BANK_MAX_PAYLOAD   0x000F9000u
-#define SIM_PROTECTED_ADDR     0x001FD000u
+#define SIM_BANK_MAX_PAYLOAD   0x000F7000u
+#define SIM_PROTECTED_ADDR     0x001F5000u /* Protects 0x1F5000..0x1FFFFF VM + BTIF + ANCIF + key_mac */
 
 static uint8_t  g_nor[SIM_FLASH_BYTES];
 static uint32_t g_erase_cnt[SIM_FLASH_BYTES / SIM_SECTOR_BYTES];
