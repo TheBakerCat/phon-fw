@@ -94,13 +94,14 @@ int s40_app_init(void)
         return rc;
     }
 
+    /* Bring up USB-C CDC + Custom HID FIRST so host rescue console is live immediately */
     (void)s40_usb_console_init();
     s40_usb_console_poll(s40_hal_pm_is_vbus_present());
 
-    rc = s40_audio_router_init();
-    if (rc != 0) {
-        s40_log("[APP] audio_router_init err=%d\n", rc);
-        return rc;
+    /* Fault-isolate upper Audio/ANC, IMU, and BT bring-up so USB-C stays alive on any error */
+    int aud_rc = s40_audio_router_init();
+    if (aud_rc != 0) {
+        s40_log("[APP] audio_router_init warn=%d\n", aud_rc);
     }
 
     int imu_rc = s40_smart_sleep_init(on_head_gesture);
@@ -109,10 +110,9 @@ int s40_app_init(void)
     }
 
     s40_gatt_router_reset();
-    rc = s40_bt_audio_mgr_init(s40_gatt_handle_packet, s40_gatt_handle_ota_stream);
-    if (rc != 0) {
-        s40_log("[APP] bt_audio_mgr_init err=%d\n", rc);
-        return rc;
+    int bt_rc = s40_bt_audio_mgr_init(s40_gatt_handle_packet, s40_gatt_handle_ota_stream);
+    if (bt_rc != 0) {
+        s40_log("[APP] bt_audio_mgr_init warn=%d\n", bt_rc);
     }
 
     (void)s40_battery_feed_adc_sample(s40_hal_adc_read_vbat_raw(),

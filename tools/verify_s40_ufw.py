@@ -47,8 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     stats = pack.verify_ufw_container(ufw_bytes)
     print(
         f"UFW OK: file={ufw_path.name} bytes={stats['ufw_bytes']} "
-        f"bank_el=0x{stats['bank_el']:06x} chip_key=0x{stats['chip_key']:04x} "
-        f"sha256={sha256_hex}"
+        f"bank_el=0x{stats['bank_el']:06x} p11_bytes={stats['p11_bytes']} "
+        f"chip_key=0x{stats['chip_key']:04x} sha256={sha256_hex}"
     )
 
     ota_path = Path(args.ota) if args.ota else ufw_path.with_suffix(".s40ota")

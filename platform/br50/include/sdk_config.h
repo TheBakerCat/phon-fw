@@ -14,7 +14,7 @@
 #define TCFG_LOWPOWER_VDDIOM_LEVEL              7   /* 2.8 V */
 #define TCFG_LOWPOWER_VDDIOW_LEVEL              6   /* 2.7 V */
 #define TCFG_LOWPOWER_VDDIO_KEEP                1
-#define TCFG_LOWPOWER_LOWPOWER_SEL              1
+#define TCFG_LOWPOWER_LOWPOWER_SEL              0   /* Keep PORTUSB alive; P11 & soft_poweroff stay active */
 #define TCFG_AUTO_POWERON_ENABLE                1
 
 #define TCFG_CHARGESTORE_ENABLE                 0
@@ -97,7 +97,7 @@
 #define CUSTOM_HID_EP_IN                        4
 #define CUSTOM_HID_EP_OUT                       4
 
-#define TCFG_ADKEY_ENABLE                       1
+#define TCFG_ADKEY_ENABLE                       0   /* Handled by bsp/src/adkey.c; PB01 wake stays on port0 */
 #define TCFG_IOKEY_ENABLE                       0
 #define TCFG_IRKEY_ENABLE                       0
 #define TCFG_TOUCH_KEY_ENABLE                   0

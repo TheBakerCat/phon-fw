@@ -8,13 +8,21 @@
 
 #include "app_config.h"
 #include "system/includes.h"
+#include "asm/power_interface.h"
+#include "clock.h"
+#include "gpadc.h"
+#include "s40/hal/gpio.h"
+#include "s40/hal/pm.h"
 #include "s40/hal/usb.h"
+
+#define S40_BR50_PIN_POWER_HOLD_PC03 35u
 
 /* Forward declarations into Layer 6 (s40_app) without upward header coupling */
 extern void s40_early_boot(void);
 extern int  s40_app_init(void);
 extern void s40_app_tick(void);
 
+extern void board_power_init(void);
 extern void cfg_file_parse(u8 idx) __attribute__((weak));
 
 /* Core system.a / cpu.a / vm.a / OTA-deblobbed runtime flags */
@@ -86,11 +94,19 @@ static void s40_app_core_task(void *priv)
         cfg_file_parse(0u);
     }
     do_early_initcall();
+
+    /* Boot P11 (3.5.2), DCDC triple-buck, adaptive DVDD, and GPADC BEFORE platform_initcall */
+    clk_voltage_init(CLOCK_MODE_ADAPTIVE, DVDD_VOL_1100V);
+    board_power_init();
+    gpadc_init();
+
     do_platform_initcall();
     do_initcall();
     do_module_initcall();
     do_late_initcall();
 
+    /* Run ADKEY rescue chord & tentative boot guard AFTER gpadc_init() is live */
+    s40_early_boot();
     (void)s40_app_init();
 
     while (1) {
@@ -99,10 +115,12 @@ static void s40_app_core_task(void *priv)
     }
 }
 
-/* Strong override of SDK/cpu/br50/setup.c:216 weak app_main() */
+/* Strong override of SDK/cpu/br50/setup.c weak app_main() */
 void app_main(void)
 {
-    s40_early_boot();
+    /* Immediately latch PC03 HIGH & arm 8s P11 HW WDT after power_early_flowing() (zero GPADC) */
+    s40_hal_gpio_configure(S40_BR50_PIN_POWER_HOLD_PC03, S40_GPIO_OUT_HIGH);
+    s40_hal_wdt_arm_hw_reset_8s();
     (void)task_create(s40_app_core_task, NULL, "app_core");
     os_start();
     while (1) {

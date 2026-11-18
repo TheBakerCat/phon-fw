@@ -104,6 +104,23 @@ class TestPackAndStream(unittest.TestCase):
         stats = pack.verify_ufw_container(ufw_bytes, expected_preserve_ancif=True)
         self.assertEqual(stats["bank_el"], len(plain_bank))
 
+        sdk_p11 = pack.find_default_sdk_p11_bin()
+        if sdk_p11 is not None:
+            p11_blob = sdk_p11.read_bytes()
+            self.assertEqual(len(p11_blob), 10244)
+            plain_352 = pack.build_plain_bank(
+                self.tmpl, app_bin=synthetic_app, stream_bin=custom_stream, p11_code_bin=p11_blob
+            )
+            f1_352, _, _ = pack.build_raw_flash_partition(
+                self.tmpl.flash1_root_4k, plain_352, self.tmpl.chip_key, align_unit=0x1000, seq=0
+            )
+            f2_352, _, _ = pack.build_raw_flash_partition(
+                self.tmpl.flash2_root_4k, plain_352, self.tmpl.chip_key, align_unit=0x0100, seq=0
+            )
+            ufw_352 = pack.build_ufw_container(self.tmpl, f1_352, f2_352, preserve_ancif=True)
+            stats_352 = pack.verify_ufw_container(ufw_352, expected_preserve_ancif=True)
+            self.assertEqual(stats_352["p11_bytes"], 10244)
+
         ota_bytes = pack.build_s40ota_image(
             plain_bank=plain_bank,
             enc_bank=enc_bank,

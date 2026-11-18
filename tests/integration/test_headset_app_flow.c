@@ -59,6 +59,7 @@ int main(void)
     s40_sim_icm_configure_chip(S40_IMU_WHOAMI_ICM42607P, 37 /* PC05 */, -1);
 
     s40_early_boot();
+    CHECK(s40_hal_gpio_read(S40_PIN_POWER_HOLD), "PC03 power-hold latched HIGH in early boot");
     CHECK(s40_sim_is_wdt_hw_reset_armed(), "P11 hardware WDT armed in early boot");
     CHECK(s40_app_init() == 0, "s40_app_init succeeded");
     CHECK(s40_sim_gpio_get_pc07_touch_count() == 0u, "PC07 never touched");

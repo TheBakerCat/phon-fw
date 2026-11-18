@@ -17,6 +17,8 @@
 
 #include "app_config.h"
 #include "system/includes.h"
+#include "asm/power_interface.h"
+#include "power/power_manage.h"
 #include "usb/device/usb_stack.h"
 #include "usb/device/descriptor.h"
 #include "usb/device/cdc.h"
@@ -148,6 +150,23 @@ static void s40_custom_hid_rx_trampoline(void *priv, u8 *buf, u32 len)
     }
 }
 
+/* Keep cdc_bulk_rx() from draining & discarding EP1 OUT bytes before cdc_read_data() */
+static void s40_cdc_rx_wakeup(struct usb_device_t *dev, u32 num)
+{
+    (void)dev;
+    (void)num;
+}
+
+static u8 s40_usb_lp_idle_query(void)
+{
+    return (g_usb_enumerated || s40_hal_pm_is_vbus_present()) ? 0u : 1u;
+}
+
+REGISTER_LP_TARGET(s40_usb_lp_target) = {
+    .name    = "s40_usb",
+    .is_idle = s40_usb_lp_idle_query,
+};
+
 int s40_hal_usb_init(s40_hal_usb_hid_rx_cb_t hid_cb)
 {
     g_usb_hid_rx_cb  = hid_cb;
@@ -159,6 +178,7 @@ void s40_hal_usb_poll_vbus(bool vbus_present)
 {
     if (vbus_present && !g_usb_enumerated) {
         if (usb_device_mode(0, CDC_CLASS | CUSTOM_HID_CLASS) == 0) {
+            cdc_set_wakeup_handler(0u, s40_cdc_rx_wakeup);
             custom_hid_set_rx_hook(NULL, s40_custom_hid_rx_trampoline);
             g_usb_enumerated = true;
         }

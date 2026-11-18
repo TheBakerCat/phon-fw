@@ -75,28 +75,17 @@ void s40_hal_gpio_configure(uint8_t pin, s40_gpio_mode_t mode)
 
 void s40_hal_gpio_write(uint8_t pin, bool high)
 {
-    if (pin == S40_BR50_PIN_UNTOUCHABLE_PC07) {
-        return;
-    }
+    if (pin == S40_BR50_PIN_UNTOUCHABLE_PC07) { return; }
     JL_PORT_TypeDef *port = s40_port_reg(pin / 16u);
-    if (port == NULL) {
-        return;
-    }
+    if (port == NULL) { return; }
     const uint32_t mask = 1u << (pin % 16u);
-    if (high) {
-        port->OUT |= mask;
-    } else {
-        port->OUT &= ~mask;
-    }
+    if (high) { port->OUT |= mask; } else { port->OUT &= ~mask; }
 }
 
 bool s40_hal_gpio_read(uint8_t pin)
 {
     JL_PORT_TypeDef *port = s40_port_reg(pin / 16u);
-    if (port == NULL) {
-        return false;
-    }
-    return (port->IN & (1u << (pin % 16u))) != 0u;
+    return (port != NULL) && ((port->IN & (1u << (pin % 16u))) != 0u);
 }
 
 uint32_t s40_hal_gpio_read_port(uint8_t port_idx)
@@ -220,11 +209,16 @@ int s40_hal_i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *out, size_t len)
 }
 
 /* Real br50 10-Bit SARADC Channels (AD_CH_IO_PB1, VBAT_4, MBG08, AUDIO_HPVDD) */
+static bool g_adc_pb01_ready = false;
+
 void s40_hal_adc_enable_pin(uint8_t pin)
 {
     const u32 ch = adc_io2ch((int)pin);
     if (ch != 0xFFFFFFFFu) {
         (void)adc_add_sample_ch((enum AD_CH)ch);
+        if (pin == S40_BR50_PIN_ADKEY_PB01) {
+            g_adc_pb01_ready = true;
+        }
     }
     (void)adc_add_sample_ch(AD_CH_PMU_VBAT_4);
     (void)adc_add_sample_ch(AD_CH_PMU_MBG08);
@@ -232,21 +226,24 @@ void s40_hal_adc_enable_pin(uint8_t pin)
 
 uint16_t s40_hal_adc_read_adkey_raw(void)
 {
-    const u32 raw = adc_get_value(AD_CH_IO_PB1);
-    if (raw == 0u || raw >= 0x3FFu) {
-        return s40_hal_gpio_read(S40_BR50_PIN_ADKEY_PB01) ? 1023u : 0u;
-    }
+    if (!g_adc_pb01_ready) { return 1023u; }
+    u32 raw = adc_get_value(AD_CH_IO_PB1);
+    if (raw == 1u) { raw = adc_get_value_blocking(AD_CH_IO_PB1); }
+    if (raw == 1u || raw >= 0x3FFu) { return 1023u; }
+    if (raw == 0u) { return s40_hal_gpio_read(S40_BR50_PIN_ADKEY_PB01) ? 1023u : 0u; }
     return (uint16_t)raw;
 }
 
 uint16_t s40_hal_adc_read_vbat_raw(void)
 {
-    return (uint16_t)adc_get_value(AD_CH_PMU_VBAT_4);
+    u32 raw = adc_get_value(AD_CH_PMU_VBAT_4);
+    return (uint16_t)((raw <= 1u) ? adc_get_value_blocking(AD_CH_PMU_VBAT_4) : raw);
 }
 
 uint16_t s40_hal_adc_read_vbg_raw(void)
 {
-    return (uint16_t)adc_get_value(AD_CH_PMU_MBG08);
+    u32 raw = adc_get_value(AD_CH_PMU_MBG08);
+    return (uint16_t)((raw <= 1u) ? adc_get_value_blocking(AD_CH_PMU_MBG08) : raw);
 }
 
 uint16_t s40_hal_adc_read_hpvdd_mv(void)

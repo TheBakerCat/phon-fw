@@ -45,11 +45,18 @@ extern void bt_set_auto_conn_device_num(u8 num) __attribute__((weak));
 extern void bt_set_simple_pair_param(u8 io_cap, u8 oob_data, u8 mitm) __attribute__((weak));
 extern void bt_set_sbc_cap_bitpool(u8 pool) __attribute__((weak));
 extern void set_bt_enhanced_power_control(u8 en) __attribute__((weak));
-extern void bt_send_pair(u8 en) __attribute__((weak));
-extern const u8 *bt_get_mac_addr(void) __attribute__((weak));
+extern void get_random_number(u8 *ptr, u8 len);
 
 extern void le_audio_bass_event_callback_register(int (*cb)(u8 event, u8 *packet, u16 size)) __attribute__((weak));
 extern void app_le_audio_bass_notify_pa_sync_state(u8 src_id, u8 pa_sync_state, u32 big_encrypt) __attribute__((weak));
+
+static u8 g_s40_edr_mac[6] = {0x02u, 'S', '4', '0', 0x00u, 0x01u};
+static const struct lp_ws_t k_s40_lp_winsize = {400u, 400u, 400u, 400u, 1u};
+
+const u8 *bt_get_mac_addr(void)            { return g_s40_edr_mac; }
+void bt_update_mac_addr(u8 *addr)          { if (addr != NULL) { memcpy(g_s40_edr_mac, addr, 6u); } }
+const char *bt_get_local_name(void)        { return "S40-OpenFW"; }
+const char *bt_get_pin_code(void)          { return "0000"; }
 
 static s40_hal_bt_event_cb_t g_bt_evt_cb      = NULL;
 static s40_hal_bat_pct_cb_t  g_bt_bat_cb      = NULL;
@@ -143,9 +150,24 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
             break;
         }
     } else if (type == S40_SYS_BT_EVT_HCI_STATUS) {
-        if (event == S40_HCI_USER_CONFIRM_REQ && bt_send_pair != NULL) {
-            bt_send_pair(1u); /* SSP Just-Works auto-confirm for headless headphone */
+        if (event == S40_HCI_USER_CONFIRM_REQ) {
+            u8 pair_en = 1u;
+            (void)bt_cmd_prepare(USER_CTRL_PAIR, 1, &pair_en); /* SSP Just-Works auto-confirm */
         }
+    }
+}
+
+static void s40_load_factory_mac_readonly(void)
+{
+    u8 tmp[6] = {0};
+    const u8 ff6[6] = {0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
+    const u8 zz6[6] = {0u, 0u, 0u, 0u, 0u, 0u};
+    if (syscfg_read(CFG_BT_MAC_ADDR, tmp, 6) == 6 &&
+        memcmp(tmp, ff6, 6u) != 0 && memcmp(tmp, zz6, 6u) != 0) {
+        memcpy(g_s40_edr_mac, tmp, 6u);
+    } else {
+        get_random_number(g_s40_edr_mac, 6u);
+        g_s40_edr_mac[0] = (u8)((g_s40_edr_mac[0] & 0xFEu) | 0x02u);
     }
 }
 
@@ -157,6 +179,9 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
     g_bt_bat_cb = bat_cb;
     s40_br50_ble_bind_callbacks(cmd_cb, ota_cb, bat_cb);
 
+    s40_load_factory_mac_readonly();
+    lp_winsize_init(&k_s40_lp_winsize);
+    bt_max_pwr_set(10u, 0u, 0u, 9u);
     bt_pll_para(24000000u, (u32)clk_get("sys"), 0u, 0u);
     bt_set_rxtx_status_io(0xFFFFu, 39u); /* JL7083F6 RF current-balance node (PC07) */
     if (bt_set_user_ctrl_conn_num != NULL)      { bt_set_user_ctrl_conn_num(2u); }
@@ -175,15 +200,10 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
     bt_get_battery_value_handle_register(s40_hfp_get_battery_val);
     bt_get_battery_percent_handle_register(s40_hfp_get_battery_pct);
 
-    if (bt_get_mac_addr != NULL) {
-        const u8 *edr_mac = bt_get_mac_addr();
-        if (edr_mac != NULL) {
-            u8 ble_mac[6];
-            memcpy(ble_mac, edr_mac, 6u);
-            ble_mac[0] ^= 0x55u;
-            (void)le_controller_set_mac(ble_mac);
-        }
-    }
+    u8 ble_mac[6];
+    memcpy(ble_mac, g_s40_edr_mac, 6u);
+    ble_mac[0] ^= 0x55u;
+    (void)le_controller_set_mac(ble_mac);
 
     (void)btstack_init();
     return S40_OK;
@@ -191,27 +211,17 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
 
 int s40_hal_bt_set_ldac_enabled(bool en)
 {
-    if (bt_set_support_ldac_flag != NULL) {
-        bt_set_support_ldac_flag(en);
-    }
+    if (bt_set_support_ldac_flag != NULL) { bt_set_support_ldac_flag(en); }
     return S40_OK;
 }
 
-void s40_hal_bt_pause_a2dp(void)
-{
-    (void)bt_cmd_prepare(USER_CTRL_AVCTP_OPID_PAUSE, 0, NULL);
-}
+void s40_hal_bt_pause_a2dp(void) { (void)bt_cmd_prepare(USER_CTRL_AVCTP_OPID_PAUSE, 0, NULL); }
 
-int s40_hal_bt_set_lea_cis_enabled(bool en)
-{
-    g_lea_cis_en = en;
-    return S40_OK;
-}
+int s40_hal_bt_set_lea_cis_enabled(bool en) { g_lea_cis_en = en; return S40_OK; }
 
 int s40_hal_bt_auracast_scan(bool en)
 {
-    const int rc = en ? auracast_sink_scan_start() : auracast_sink_scan_stop();
-    return (rc == 0) ? S40_OK : S40_ERR_IO;
+    return ((en ? auracast_sink_scan_start() : auracast_sink_scan_stop()) == 0) ? S40_OK : S40_ERR_IO;
 }
 
 int s40_hal_bt_auracast_join(uint32_t broadcast_id, const uint8_t code16[16], bool encrypted)

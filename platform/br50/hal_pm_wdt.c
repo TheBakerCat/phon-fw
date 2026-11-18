@@ -20,6 +20,9 @@
 #define S40_UPGRADE_USB_MASKROM_KEY   2u
 #define S40_CHARGER_MAX_SAFE_MA       20u
 #define S40_CHARGER_MAX_FULL_V_ENUM   8u /* CHARGE_FULL_V_4199 (<= 4.20 V) */
+#define S40_BR50_PIN_POWER_HOLD_PC03  35u
+#define S40_BR50_PIN_ADC0_PA05        5u
+#define S40_BR50_PIN_ADC0_PA06        6u
 
 extern void s40_br50_sys_cfg_anchor(void);
 extern void s40_br50_p11_set_sf_keep(bool keep_p11_alive);
@@ -31,6 +34,26 @@ extern void udelay(u32 us);
 extern void mdelay(u32 ms);
 extern void ram_protect_close(void) __attribute__((weak));
 extern void nvram_set_boot_state(u32 state);
+
+/* Earliest board_power_init() GPIO hook: latch PC03 HIGH before power_init() */
+int gpio_config_init(void)
+{
+    s40_hal_gpio_configure(S40_BR50_PIN_POWER_HOLD_PC03, S40_GPIO_OUT_HIGH);
+    s40_hal_gpio_configure(S40_BR50_PIN_ADC0_PA05, S40_GPIO_HIGHZ);
+    s40_hal_gpio_configure(S40_BR50_PIN_ADC0_PA06, S40_GPIO_HIGHZ);
+    return 0;
+}
+
+int gpio_config_uninit(void)
+{
+    return 0;
+}
+
+/* Satisfy SDK cpu/br50/power/key_wakeup.c callback without linking key_driver.c */
+void key_active_set(u8 port)
+{
+    (void)port;
+}
 
 uint32_t s40_hal_uptime_ms(void)
 {
@@ -69,7 +92,7 @@ void s40_hal_wdt_kick(void)
 
 bool s40_hal_pm_is_vbus_present(void)
 {
-    if (LVCMP_DET_GET() != 0) {
+    if (LVCMP_DET_GET() != 0 || LDO5V_DET_GET() != 0) {
         return true;
     }
     return get_charge_online_flag() != 0u;
@@ -82,24 +105,9 @@ int s40_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_
         return S40_ERR_ARG;
     }
 
+    /* Static charge_data (<=20 mA / 4.20 V) was initialized by board_charge_init() */
     power_set_dcdc_type((enum POWER_DCDC_TYPE)dcdc_mode);
-
-    const struct charge_platform_data chg_cfg = {
-        .charge_en          = (max_ma > 0u) ? 1u : 0u,
-        .charge_poweron_en  = 1u,
-        .charge_full_V      = full_v_enum,
-        .charge_full_mA     = CHARGE_FC_IS_CC_DIV_10,
-        .charge_mA          = max_ma,
-        .charge_trickle_mA  = (uint16_t)((max_ma >= 10u) ? (max_ma / 2u) : max_ma),
-        .ldo5v_pulldown_en  = 1u,
-        .ldo5v_pulldown_lvl = CHARGE_PULLDOWN_100K,
-        .ldo5v_pulldown_keep = 0u,
-        .ldo5v_off_filter   = 50u,
-        .ldo5v_on_filter    = 50u,
-        .ldo5v_keep_filter  = 100u,
-        .charge_full_filter = 100u,
-    };
-    (void)charge_init(&chg_cfg);
+    set_charge_event_flag(1u);
     return S40_OK;
 }
 

@@ -14,9 +14,9 @@
 #define S40_P11_CLK_WKUP_EN_ADDR   0x00F2A408u
 #define S40_P11_LPTMR1_MSYS_BASE   0x00F2AA00u
 #define S40_P11_PORT_MSYS_BASE     0x00F2B200u
-#define S40_P11_WOM_NVRAM_OFF      0x165Cu
-#define S40_P11_WOM_CODE_OFF       0x1680u
-#define S40_P11_WOM_NVRAM_MAX      2148u
+#define S40_P11_WOM_NVRAM_OFF      0x3300u
+#define S40_P11_WOM_CODE_OFF       0x3340u
+#define S40_P11_WOM_NVRAM_MAX      3328u
 #define S40_P11_WOM_MAGIC          0x50313157u
 #define S40_P11_IRQ_LPTMR1_IDX     10u
 #define S40_P11_PB_I2C_MASK        0x0Cu /* PB02 SDA | PB03 SCL */
@@ -40,7 +40,7 @@ typedef struct {
 } s40_p11_wom_mailbox_t;
 
 _Static_assert(sizeof(s40_p11_wom_mailbox_t) <= (S40_P11_WOM_CODE_OFF - S40_P11_WOM_NVRAM_OFF),
-               "P11 WOM mailbox must fit in 0x165C..0x167F");
+               "P11 WOM mailbox must fit in 0x3300..0x333F");
 
 typedef struct {
     volatile uint32_t CON0, CON1, CON2, PRD, RSC;
@@ -112,7 +112,7 @@ int s40_br50_p11_stage_wom(uint8_t wom_thr_mg, int detected_int_pin)
     mb->lrc_hz            = 200000u;
     mb->int_pin           = (detected_int_pin >= 0) ? (uint8_t)detected_int_pin : 0xFFu;
     mb->entry_vector_addr = S40_P11_WOM_CODE_OFF;
-    mb->soff_stack_top    = 0x1EBCu;
+    mb->soff_stack_top    = 0x3FF0u;
 
     s40_p11_lptmr_t *tmr1 = (s40_p11_lptmr_t *)(uintptr_t)S40_P11_LPTMR1_MSYS_BASE;
     s40_p11_port_t  *prt  = (s40_p11_port_t *)(uintptr_t)S40_P11_PORT_MSYS_BASE;
@@ -176,6 +176,7 @@ void gpio_config_soft_poweroff(void)
     uint32_t gpio_config[7] = {0x007Fu, 0x001Fu, 0x00FFu, 0x03FFu, 0x003Fu, 0x0001u, 0x0003u};
     s40_protect_pad(gpio_config, 17u); /* PB01 ADKEY wakeup */
     if (g_s40_sf_keep_en) {
+        s40_protect_pad(gpio_config, 35u); /* PC03 board power hold while P11 watches IMU */
         s40_protect_pad(gpio_config, 33u); /* PC01 IMU VDD */
         s40_protect_pad(gpio_config, 18u); /* PB02 I2C SDA */
         s40_protect_pad(gpio_config, 19u); /* PB03 I2C SCL */

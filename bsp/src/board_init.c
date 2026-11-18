@@ -29,7 +29,8 @@ const uint16_t *s40_bsp_get_battery_curve_mv(size_t *out_points)
 
 uint32_t s40_bsp_early_rescue_check(void)
 {
-    /* 1. Arm non-maskable 8s P11 hardware watchdog reset before anything else */
+    /* 1. Latch PC03 board power hold active-HIGH & arm non-maskable 8s P11 HW WDT */
+    s40_hal_gpio_configure(S40_PIN_POWER_HOLD, S40_GPIO_OUT_HIGH);
     s40_hal_wdt_arm_hw_reset_8s();
 
     /* 2. Enable PB01 ADKEY 10k pull-up + SARADC channel for pre-OS chord check */

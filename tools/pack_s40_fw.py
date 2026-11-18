@@ -38,7 +38,18 @@ FW_ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_ROOT = FW_ROOT.parent
 DEFAULT_BASE_UFW = WORKSPACE_ROOT / "firmware/S40/v1.0.3.0/update_s40_1030.ufw"
 DEFAULT_STREAM_BIN = FW_ROOT / "assets/stream.bin"
+DEFAULT_SDK_P11_CANDIDATES = (
+    Path("/sdk/cpu/br50/tools/p11_code.bin"),
+    WORKSPACE_ROOT.parent.parent / "git-repos/jieli-gitlab/ai_test/jl708n/SDK/cpu/br50/tools/p11_code.bin",
+)
 EXTERNAL_VERIFY_SCRIPT = WORKSPACE_ROOT / "tools/verify_s40_ufw.py"
+
+
+def find_default_sdk_p11_bin() -> Path | None:
+    for cand in DEFAULT_SDK_P11_CANDIDATES:
+        if cand.is_file():
+            return cand
+    return None
 
 # Import reference primitives from huylo-lib/tools/verify_s40_ufw.py if present
 if EXTERNAL_VERIFY_SCRIPT.is_file():
@@ -736,12 +747,14 @@ def verify_ufw_container(ufw: bytes, expected_preserve_ancif: bool | None = None
         re_ufw[d_off : d_off + d_len] = re_raw
         banks_plain[fname] = bank_full[:h_el]
         bank_el = h_el
+        p11_bytes = len(inline_map["p11_code.bin"])
 
     assert banks_plain["flash.bin"] == banks_plain["flash2.bin"], "Dual-bank plaintext mismatch"
     assert hashlib.sha256(re_ufw).hexdigest() == orig_sha, "UFW SHA-256 round-trip mismatch"
     return {
         "ufw_bytes": len(ufw),
         "bank_el": bank_el,
+        "p11_bytes": p11_bytes,
         "chip_key": chip_key,
     }
 
@@ -1039,7 +1052,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         stream_bin = tmpl.stock_stream_bin
 
-    p11_bin = args.p11_bin.read_bytes() if args.p11_bin is not None else None
+    if args.p11_bin is not None:
+        p11_bin: bytes | None = args.p11_bin.read_bytes()
+    elif args.app_bin is not None and (sdk_p11 := find_default_sdk_p11_bin()) is not None:
+        p11_bin = sdk_p11.read_bytes()
+    else:
+        p11_bin = None
 
     ancif_override: bytes | None = None
     ancif1_override: bytes | None = None
