@@ -122,14 +122,15 @@ static void s40_app_core_task(void *priv)
     do_module_initcall();
     do_late_initcall();
 
-    /* Cleanly hand USB D+/D- from 115200 UART beacon over to Full-Speed USB SIE */
-    s40_boot_diag_usb_handover();
-    s40_br50_usb_early_attach();
-
-    /* Run ADKEY rescue chord & tentative boot guard AFTER gpadc_init() & USB SOF check */
+    /* Keep USB D+ on 115200 UART0 across early_boot + app_init so stages 9..14 print live */
+    s40_boot_diag_stage(9u, "s40_early_boot");
     s40_early_boot();
     (void)s40_app_init();
     s40_boot_diag_led_blink(2u);
+
+    /* Cleanly hand USB D+/D- from 115200 UART0 over to Full-Speed USB SIE (CDC + Custom HID) */
+    s40_boot_diag_usb_handover();
+    s40_br50_usb_early_attach();
 
     while (1) {
         s40_app_tick();

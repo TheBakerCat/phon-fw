@@ -172,9 +172,12 @@ static void s40_load_factory_mac_readonly(void)
     }
 }
 
+extern void s40_boot_diag_stage(uint8_t stage, const char *label);
+
 int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
                     s40_hal_gatt_ota_cb_t ota_cb, s40_hal_bat_pct_cb_t bat_cb)
 {
+    s40_boot_diag_stage(12u, "bt_init_enter");
     s40_br50_bt_cfg_anchor();
     g_bt_evt_cb = evt_cb;
     g_bt_bat_cb = bat_cb;
@@ -209,6 +212,7 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
     (void)le_controller_set_mac(ble_mac);
 
     (void)btstack_init();
+    s40_boot_diag_stage(13u, "bt_init_ok");
     return S40_OK;
 }
 

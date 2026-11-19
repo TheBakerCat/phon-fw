@@ -164,8 +164,13 @@ bool s40_br50_usb_is_host_online(void)
     return (g_usb_last_bus_ms != 0u) && ((now_ms - g_usb_last_bus_ms) < 1500u);
 }
 
+extern bool s40_boot_diag_owns_usb_pins(void);
+
 void s40_br50_usb_early_attach(void)
 {
+    if (s40_boot_diag_owns_usb_pins()) {
+        return;
+    }
     if (!g_usb_sie_started && usb_device_mode(0, CDC_CLASS | CUSTOM_HID_CLASS) == 0) {
         usb_add_desc_config(0u, 1u, s40_cdc_acm_desc_config);
         (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);

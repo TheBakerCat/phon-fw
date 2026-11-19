@@ -86,9 +86,12 @@ void audio_dac_ch_mute_notify(u8 mute_state, u8 step)
     if (audio_anc_dac_mute_notify != NULL) { audio_anc_dac_mute_notify(mute_state, step); }
 }
 
+extern void s40_boot_diag_stage(uint8_t stage, const char *label);
+
 int s40_hal_audio_init_diff_dac(void)
 {
     if (g_dac_ready) { return S40_OK; }
+    s40_boot_diag_stage(10u, "audio_dac_init");
     s40_br50_media_cfg_anchor();
     JL_WL_AUD->CON0 = 1u;
     audio_general_init();
@@ -141,6 +144,7 @@ int s40_hal_audio_init_diff_dac(void)
     (void)audio_dac_set_analog_vol(&dac_hdl, 3u);
     (void)audio_dac_set_digital_vol(&dac_hdl, 16384u);
     g_dac_ready = true;
+    s40_boot_diag_stage(11u, "audio_dac_ok");
     return S40_OK;
 }
 
@@ -150,6 +154,7 @@ int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames,
     if ((stereo_lr == NULL && frames > 0u) || sr_hz < 8000u || sr_hz > 96000u) {
         return S40_ERR_ARG;
     }
+    s40_boot_diag_stage(14u, "cue_pcm_write");
     if (!g_dac_ready) {
         int rc = s40_hal_audio_init_diff_dac();
         if (rc != S40_OK) { return rc; }

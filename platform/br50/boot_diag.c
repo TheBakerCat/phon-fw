@@ -1,13 +1,10 @@
 /*
- * JL7083F6 (br50) Zero-Disassembly Early-Boot Telemetry & Crash/Assert Broadcaster
+ * JL7083F6 (br50) Bare-Metal 24 MHz XOSC UART0 Boot Telemetry & Panic Broadcaster
  *
- * 1. Latches PC03 (power_io = PC03_1) HIGH at the very first instruction of setup_arch().
- * 2. Pulses physical LED candidate PC02 (S40_PIN_LED_CANDIDATE) at key boot milestones.
- * 3. Emits deterministic 115200-8N1 stage beacons [S40:0..9] on USB D+ (IO_PORT_DP)
- *    before clean 25 ms SE0 handover to Full-Speed USB SIE (CDC ACM + Custom HID).
- * 4. Traps any CPU exception or SDK ASSERT, shuts down USB SIE, switches USB D+ to
- *    115200-8N1 UART, and broadcasts [S40:PANIC ...] once per second for 60 s while
- *    flashing PC02 at 5 Hz before resetting cleanly.
+ * Uses JL_UART0 clocked directly from the fixed 24.000 MHz crystal (PRP_CON1[2:0]=1,
+ * BAUD=51 -> 115,384.6 bps, 0.16% error) routed onto USB D+ (JL_OMAP->USBDP_OUT).
+ * Zero heap, zero RTOS mutex/semaphore, and 100% independent of HSB CPU clock
+ * scaling (24..192 MHz) across cold boot, IRQ context, CPU0/CPU1 exceptions & ASSERTs.
  */
 
 #include <stdbool.h>
@@ -19,21 +16,22 @@
 #include "asm/power_interface.h"
 #include "asm/usb_hw.h"
 #include "gpio.h"
-#include "uart.h"
 
-#define S40_DIAG_BITBANG_TICKS_24M  208u /* 24,000,000 Hz / 115,200 bps = 208.33 ticks */
-#define S40_DIAG_TTMR_CNT_ADDR      0x00FFE0F0u
-#define S40_DIAG_TTMR_CON_ADDR      0x00FFE0F4u
+#define S40_UART0_BAUD_115200_AT_24M  51u /* 24,000,000 / (4 * (51 + 1)) = 115,384.6 bps */
+#define S40_UART0_CON0_RESET          0x3400u
+#define S40_UART0_CON0_ENABLE         0x3403u
+#define S40_UART0_CON0_CLR_TX_PND     0x2000u
+#define S40_UART0_CON0_TX_PND         0x8000u
 
 extern void sdk_orig_setup_arch(void);
 extern void power_early_flowing(void);
 
-static volatile uint8_t g_boot_stage     = 0u;
-static volatile uint8_t g_hw_uart_active = 0u;
+static volatile uint8_t g_boot_stage      = 0u;
+static volatile uint8_t g_diag_uart_owned = 1u;
 
-static inline uint32_t s40_ttmr_now(void)
+bool s40_boot_diag_owns_usb_pins(void)
 {
-    return *(volatile uint32_t *)(uintptr_t)S40_DIAG_TTMR_CNT_ADDR;
+    return g_diag_uart_owned != 0u;
 }
 
 static void s40_latch_pc03_power_hold(void)
@@ -45,19 +43,69 @@ static void s40_latch_pc03_power_hold(void)
     JL_PORTC->DIR &= ~BIT(3);
 }
 
-static void s40_delay_24m_ticks(uint32_t ticks)
+static void s40_uart0_wait_tx_pnd(void)
 {
-    *(volatile uint32_t *)(uintptr_t)S40_DIAG_TTMR_CON_ADDR = 1u;
-    const uint32_t start = s40_ttmr_now();
-    while ((uint32_t)(s40_ttmr_now() - start) < ticks) { __asm__ volatile("nop"); }
+    uint32_t guard = 500000u;
+    while (((JL_UART0->CON0 & S40_UART0_CON0_TX_PND) == 0u) && (--guard > 0u)) {
+        __asm__ volatile("nop");
+    }
 }
 
-static void s40_diag_wait_ms(uint32_t ms)
+static void s40_dp_raw_uart0_open(void)
 {
-    if (g_hw_uart_active != 0u) { udelay(ms * 1000u); } else { s40_delay_24m_ticks(24000u * ms); }
+    SFR(JL_LSBCLK->PRP_CON1, 0, 3, 1); /* Select fixed 24.000 MHz XOSC for JL_UART0 */
+    JL_USB->CON0 = 0u;
+    JL_OMAP->USBDP_OUT = 0u;
+    JL_PORTUSB->CON |= BIT(IO_MODE);
+    JL_PORTUSB->OUT |= BIT(0);
+    JL_PORTUSB->PU0 |= BIT(0);
+    JL_PORTUSB->PD0 &= ~BIT(0);
+    JL_PORTUSB->DIE |= BIT(0);
+    JL_PORTUSB->DIR &= ~BIT(0);
+
+    JL_UART0->CON0 = S40_UART0_CON0_RESET;
+    JL_UART0->CON1 = 0u;
+    JL_UART0->CON2 = 0x80u;
+    JL_UART0->BAUD = S40_UART0_BAUD_115200_AT_24M;
+    JL_UART0->CON0 = S40_UART0_CON0_ENABLE;
+    JL_UART0->BUF  = 0xFFu; /* Prime TX_PND while DP is still held steady HIGH */
+    __asm__ volatile("csync");
+    s40_uart0_wait_tx_pnd();
+    JL_OMAP->USBDP_OUT = FO_UART0_TX;
+    g_diag_uart_owned = 1u;
 }
 
-/* Push-pull + High-Z pulse on PC02 works for active-high, active-low, or dual-LED wiring */
+static void s40_diag_putc(char ch)
+{
+    s40_uart0_wait_tx_pnd();
+    JL_UART0->CON0 |= S40_UART0_CON0_CLR_TX_PND;
+    JL_UART0->BUF   = (uint8_t)ch;
+    __asm__ volatile("csync");
+}
+
+/* Exact 24 MHz crystal-paced delay (12 x 86.7 us = 1.04 ms) with DP held quiet HIGH */
+static void s40_crystal_delay_ms(uint32_t ms)
+{
+    s40_uart0_wait_tx_pnd();
+    JL_UART0->CON0 |= S40_UART0_CON0_CLR_TX_PND;
+    JL_UART0->BUF   = 0xFFu;
+    __asm__ volatile("csync");
+    s40_uart0_wait_tx_pnd();
+
+    const uint32_t prev_omap = JL_OMAP->USBDP_OUT;
+    JL_PORTUSB->OUT |= BIT(0);
+    JL_OMAP->USBDP_OUT = 0u;
+    const uint32_t frames = ms * 12u;
+    for (uint32_t i = 0u; i < frames; i++) {
+        JL_UART0->CON0 |= S40_UART0_CON0_CLR_TX_PND;
+        JL_UART0->BUF   = 0xFFu;
+        __asm__ volatile("csync");
+        s40_uart0_wait_tx_pnd();
+    }
+    JL_OMAP->USBDP_OUT = prev_omap;
+}
+
+/* Visible 80 ms push-pull + High-Z pulse on PC02 (never blurs into 89 Hz solid red) */
 void s40_boot_diag_led_blink(uint8_t count)
 {
     for (uint8_t i = 0u; i < count; i++) {
@@ -66,67 +114,19 @@ void s40_boot_diag_led_blink(uint8_t count)
         JL_PORTC->DIE |= BIT(2);
         JL_PORTC->OUT |= BIT(2);
         JL_PORTC->DIR &= ~BIT(2);
-        s40_diag_wait_ms(45u);
+        s40_crystal_delay_ms(80u);
         JL_PORTC->OUT &= ~BIT(2);
-        s40_diag_wait_ms(45u);
+        s40_crystal_delay_ms(80u);
         JL_PORTC->DIR |= BIT(2);
         JL_PORTC->DIE &= ~BIT(2);
-        if (i + 1u < count) { s40_diag_wait_ms(55u); }
-    }
-}
-
-static void s40_dp_bitbang_init_24m(void)
-{
-    *(volatile uint32_t *)(uintptr_t)S40_DIAG_TTMR_CON_ADDR = 1u;
-    JL_USB->CON0 = 0u;
-    JL_PORTUSB->CON |= BIT(IO_MODE);
-    JL_PORTUSB->OUT |= BIT(0);
-    JL_PORTUSB->PU0 |= BIT(0);
-    JL_PORTUSB->PD0 &= ~BIT(0);
-    JL_PORTUSB->DIE |= BIT(0);
-    JL_PORTUSB->DIR &= ~BIT(0);
-    s40_delay_24m_ticks(S40_DIAG_BITBANG_TICKS_24M * 4u);
-}
-
-static void s40_dp_bitbang_putc_24m(char ch)
-{
-    const uint32_t frame = ((uint32_t)(uint8_t)ch << 1u) | (1u << 9u);
-    uint32_t t0 = s40_ttmr_now();
-    for (uint32_t b = 0u; b < 10u; b++) {
-        if ((frame & (1u << b)) != 0u) { JL_PORTUSB->OUT |= BIT(0); } else { JL_PORTUSB->OUT &= ~BIT(0); }
-        t0 += S40_DIAG_BITBANG_TICKS_24M;
-        while ((int32_t)(s40_ttmr_now() - t0) < 0) { __asm__ volatile("nop"); }
-    }
-}
-
-static void s40_dp_hw_uart_open(void)
-{
-    const struct uart_config cfg = {
-        .baud_rate = 115200u, .tx_pin = IO_PORT_DP, .rx_pin = 0xFFFFu,
-        .parity = UART_PARITY_DISABLE, .tx_wait_mutex = 0u,
-    };
-    JL_USB->CON0 = 0u;
-    usb_iomode(1u);
-    if (uart_init(0, &cfg) >= 0) {
-        g_hw_uart_active = 1u;
-    }
-}
-
-static void s40_diag_putc(char ch)
-{
-    if (g_hw_uart_active != 0u) {
-        (void)uart_log_putbyte(0, (u32)(uint8_t)ch);
-    } else {
-        s40_dp_bitbang_putc_24m(ch);
+        if (i + 1u < count) { s40_crystal_delay_ms(80u); }
     }
 }
 
 static void s40_diag_puts(const char *s)
 {
     if (s != NULL) {
-        while (*s != '\0') {
-            s40_diag_putc(*s++);
-        }
+        while (*s != '\0') { s40_diag_putc(*s++); }
     }
 }
 
@@ -143,23 +143,19 @@ static void s40_diag_dec(uint32_t val)
 {
     char buf[12];
     uint32_t n = 0u;
-    if (val == 0u) {
-        s40_diag_putc('0');
-        return;
-    }
+    if (val == 0u) { s40_diag_putc('0'); return; }
     while (val > 0u && n < sizeof(buf)) {
         buf[n++] = (char)('0' + (val % 10u));
         val /= 10u;
     }
-    while (n > 0u) {
-        s40_diag_putc(buf[--n]);
-    }
+    while (n > 0u) { s40_diag_putc(buf[--n]); }
 }
 
 void s40_boot_diag_stage(uint8_t stage, const char *label)
 {
     g_boot_stage = stage;
     s40_latch_pc03_power_hold();
+    if (g_diag_uart_owned == 0u) { return; }
     s40_diag_puts("[S40:");
     s40_diag_dec(stage);
     s40_diag_putc(' ');
@@ -169,13 +165,11 @@ void s40_boot_diag_stage(uint8_t stage, const char *label)
 
 void s40_boot_diag_usb_handover(void)
 {
-    s40_boot_diag_stage(9u, "usb_sie_handover");
-    if (g_hw_uart_active != 0u) {
-        (void)uart_wait_tx_idle(0, 10u);
-        (void)uart_deinit(0);
-        g_hw_uart_active = 0u;
-    }
-    /* Drive 25 ms SE0 (DP=0, DM=0) so any connected USB host sees a clean bus reset/attach */
+    s40_boot_diag_stage(15u, "usb_sie_handover");
+    s40_crystal_delay_ms(2u);
+    JL_OMAP->USBDP_OUT = 0u;
+    JL_UART0->CON0     = S40_UART0_CON0_RESET;
+    /* Drive 25 ms SE0 (DP=0, DM=0) so any connected USB host sees a clean bus attach */
     usb_iomode(1u);
     JL_PORTUSB->PU0 &= ~(BIT(0) | BIT(1));
     JL_PORTUSB->PD0 &= ~(BIT(0) | BIT(1));
@@ -184,13 +178,14 @@ void s40_boot_diag_usb_handover(void)
     udelay(25000u);
     JL_PORTUSB->DIR |= (BIT(0) | BIT(1));
     usb_iomode(0u);
+    g_diag_uart_owned = 0u;
 }
 
 void setup_arch(void)
 {
     g_boot_stage = 0u;
     s40_latch_pc03_power_hold();
-    s40_dp_bitbang_init_24m();
+    s40_dp_raw_uart0_open();
     s40_diag_puts("\r\n[S40:0 setup_arch]\r\n");
     s40_boot_diag_led_blink(1u);
     sdk_orig_setup_arch();
@@ -198,33 +193,28 @@ void setup_arch(void)
 
 void s40_wrap_power_early_flowing(void)
 {
-    g_boot_stage = 1u;
-    s40_latch_pc03_power_hold();
-    s40_dp_hw_uart_open();
     s40_boot_diag_stage(1u, "pre_pmu_early");
     power_early_flowing();
     /* power_early_flowing() closes unprotected GPIOs; immediately restore PC03 + DP UART0 */
     s40_latch_pc03_power_hold();
-    g_hw_uart_active = 0u;
-    s40_dp_hw_uart_open();
+    s40_dp_raw_uart0_open();
     s40_boot_diag_stage(2u, "pmu_early_ok");
 }
 
 static void s40_panic_loop(const char *kind, uint32_t pc_val, uint32_t rets_val,
-                           uint32_t extra, const char *file, int line, const char *expr)
+                           uint32_t emu_val, const char *file, int line, const char *expr)
 {
     local_irq_disable();
+    const uint32_t cpu_id = (uint32_t)core_num();
     s40_latch_pc03_power_hold();
-    if (g_boot_stage >= 1u) {
-        g_hw_uart_active = 0u;
-        s40_dp_hw_uart_open();
-    } else {
-        s40_dp_bitbang_init_24m();
-    }
+    s40_dp_raw_uart0_open();
+
     for (uint32_t sec = 0u; sec < 60u; sec++) {
         wdt_clear();
         s40_diag_puts("\r\n[S40:PANIC type=");
         s40_diag_puts(kind);
+        s40_diag_puts(" cpu=");
+        s40_diag_dec(cpu_id);
         s40_diag_puts(" stage=");
         s40_diag_dec(g_boot_stage);
         s40_diag_puts(" pc=");
@@ -232,11 +222,13 @@ static void s40_panic_loop(const char *kind, uint32_t pc_val, uint32_t rets_val,
         s40_diag_puts(" rets=");
         s40_diag_hex32(rets_val);
         s40_diag_puts(" emu=");
-        s40_diag_hex32(extra);
+        s40_diag_hex32(emu_val);
         if (file != NULL) { s40_diag_puts(" file="); s40_diag_puts(file); s40_diag_putc(':'); s40_diag_dec((uint32_t)line); }
         if (expr != NULL) { s40_diag_puts(" expr="); s40_diag_puts(expr); }
         s40_diag_puts("]\r\n");
-        for (uint8_t b = 0u; b < 5u; b++) { s40_boot_diag_led_blink(1u); wdt_clear(); }
+        s40_boot_diag_led_blink(2u);
+        wdt_clear();
+        s40_crystal_delay_ms(600u);
     }
     cpu_reset();
 }
@@ -246,13 +238,14 @@ void cpu_assert(char *file, int line, bool condition, char *cond_str)
 {
     if (!condition) {
         const uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
-        s40_panic_loop("ASSERT", caller, caller, 0u, file, line, cond_str);
+        s40_panic_loop("ASSERT", caller, caller, JL_HEMU->MSG0, file, line, cond_str);
     }
 }
 
 void __wrap_exception_analyze(unsigned int *sp)
 {
+    const uint32_t cpu_id   = (uint32_t)core_num();
     const uint32_t reti_val = (sp != NULL) ? sp[16] : 0u;
     const uint32_t rets_val = (sp != NULL) ? sp[19] : 0u;
-    s40_panic_loop("EXCPT", reti_val, rets_val, q32DSP(0)->EMU_MSG, NULL, 0, NULL);
+    s40_panic_loop("EXCPT", reti_val, rets_val, q32DSP(cpu_id)->EMU_MSG, NULL, 0, NULL);
 }
