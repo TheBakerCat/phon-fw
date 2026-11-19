@@ -25,6 +25,8 @@
 
 extern void sdk_orig_setup_arch(void);
 extern void power_early_flowing(void);
+extern void ram_protect_close(void) __attribute__((weak));
+extern void nvram_set_boot_state(u32 state);
 
 static volatile uint8_t g_boot_stage      = 0u;
 static volatile uint8_t g_diag_uart_owned = 1u;
@@ -209,7 +211,7 @@ static void s40_panic_loop(const char *kind, uint32_t pc_val, uint32_t rets_val,
     s40_latch_pc03_power_hold();
     s40_dp_raw_uart0_open();
 
-    for (uint32_t sec = 0u; sec < 60u; sec++) {
+    for (uint32_t sec = 0u; sec < 15u; sec++) {
         wdt_clear();
         s40_diag_puts("\r\n[S40:PANIC type=");
         s40_diag_puts(kind);
@@ -230,6 +232,9 @@ static void s40_panic_loop(const char *kind, uint32_t pc_val, uint32_t rets_val,
         wdt_clear();
         s40_crystal_delay_ms(600u);
     }
+    /* Auto-park into USB MaskROM DFU after 15 s so firmware can never reboot-loop forever */
+    if (ram_protect_close != NULL) { ram_protect_close(); }
+    nvram_set_boot_state(2u);
     cpu_reset();
 }
 

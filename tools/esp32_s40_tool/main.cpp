@@ -4,27 +4,28 @@
 #include "driver/gpio.h"
 #include "soc/gpio_reg.h"
 
-// Пины под плату Wemos LOLIN32 OLED (совместимо 1-в-1 с текущей распайкой):
+// Пины под плату Wemos LOLIN32 OLED (1-в-1 с текущей распайкой):
 constexpr int PIN_DP       = 25; // Пин "25" ──► к жиле DP (USB D+)
 constexpr int PIN_DM       = 26; // Пин "26" ──► к жиле DM (USB D-)
 constexpr int PIN_BTN      = 0;  // Штатная кнопка BOOT ("0") на плате LOLIN32
 constexpr int PIN_OLED_SDA = 5;  // Встроенный OLED SDA
 constexpr int PIN_OLED_SCL = 4;  // Встроенный OLED SCL
 
-constexpr uint16_t JL_USB_KEY   = 0x16EF;
-constexpr uint32_t S40_BAUDRATE = 115200;
+constexpr uint16_t JL_USB_KEY = 0x16EF;
 
 enum class ToolMode : uint8_t {
-  UART_SNIFF = 0, // По умолчанию: слушаем 115200 8N1 на DP=25 (наушники стартуют сами!)
-  MASKROM_ARMED,  // Генерация ключа 0x16EF на DP=25/DM=26 для входа в MaskROM
-  MASKROM_LOCKED, // Наушники в MaskROM (шины в High-Z, можно перетыкать кабель в Mac)
+  UART_SNIFF = 0, // Слушаем UART RX на DP=25 (115200 или 921600 по кнопке '9'/'u')
+  MASKROM_SYNC,   // Умный перехват ребута: ждёт спада DP в LOW >=60 мкс и бьёт 0x16EF в окно MaskROM
+  MASKROM_FORCE,  // Принудительный спам 0x16EF с ограничением тока 5 мА (до нажатия BOOT/'l')
+  MASKROM_LOCKED, // Шины в High-Z, наушники в MaskROM — можно перетыкать в ПК/Mac
 };
 
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 ToolMode g_mode = ToolMode::UART_SNIFF;
-int highConfirmCount = 0;
+uint32_t g_baud = 115200;
 uint32_t rxByteCount = 0;
 bool rxMarkedOnOled = false;
+bool syncSawRunningHigh = false;
 
 static void oledCmd(uint8_t c) {
   Wire.beginTransmission(0x3C);
@@ -33,13 +34,8 @@ static void oledCmd(uint8_t c) {
   Wire.endTransmission();
 }
 
-// Простая визуальная индикация режима без шрифтовых библиотек:
-// - UART_SNIFF     : две ровные горизонтальные линии (ждём лог 115200 на D+)
-// - UART RX ACTIVE : три линии (пришли данные от наушников!)
-// - MASKROM_ARMED  : одна пунктирная линия по центру (активен ключ 0x16EF)
-// - MASKROM_LOCKED : весь экран ярко-белый (0xA5) — перетыкайте в Mac!
 static void oledDrawPattern(ToolMode mode, bool hasRx) {
-  oledCmd(0xA4); // Нормальный режим отображения RAM
+  oledCmd(0xA4);
   for (uint8_t page = 0; page < 8; page++) {
     oledCmd(0xB0 + page);
     oledCmd(0x00);
@@ -49,7 +45,7 @@ static void oledDrawPattern(ToolMode mode, bool hasRx) {
       Wire.write(0x40);
       for (uint8_t x = 0; x < 16; x++) {
         uint8_t px = 0x00;
-        if (mode == ToolMode::MASKROM_ARMED) {
+        if (mode == ToolMode::MASKROM_SYNC || mode == ToolMode::MASKROM_FORCE) {
           px = (page == 3 && (x & 2)) ? 0x18 : 0x00;
         } else if (mode == ToolMode::UART_SNIFF) {
           if (page == 2 || page == 5) px = 0x18;
@@ -61,7 +57,7 @@ static void oledDrawPattern(ToolMode mode, bool hasRx) {
     }
   }
   if (mode == ToolMode::MASKROM_LOCKED) {
-    oledCmd(0xA5); // Весь экран белый
+    oledCmd(0xA5); // Весь экран ярко-белый
   }
 }
 
@@ -83,38 +79,57 @@ static void releaseBusHighZ() {
   pinMode(PIN_DM, INPUT);
 }
 
-static void enterUartSniffMode() {
+static void enterUartSniffMode(uint32_t baud) {
+  g_baud = baud;
   releaseBusHighZ();
-  pinMode(PIN_DM, INPUT); // DM строго в High-Z
+  pinMode(PIN_DM, INPUT);
   Serial1.setRxBufferSize(4096);
-  Serial1.begin(S40_BAUDRATE, SERIAL_8N1, PIN_DP, -1);
+  Serial1.begin(g_baud, SERIAL_8N1, PIN_DP, -1);
   g_mode = ToolMode::UART_SNIFF;
-  highConfirmCount = 0;
   rxByteCount = 0;
   rxMarkedOnOled = false;
   oledDrawPattern(g_mode, false);
-  Serial.println("\n=======================================================");
-  Serial.println("[S40-TOOL] MODE: UART SNIFFER (115200 8N1 RX on DP=25)");
-  Serial.println("  -> Plug headphones in (or press Power on headphones).");
-  Serial.println("  -> Press BOOT button (or send 'm') for MASKROM 0x16EF.");
-  Serial.println("=======================================================");
+  Serial.printf("\n[S40-TOOL] MODE: UART SNIFFER (%lu 8N1 on DP=25)\n", (unsigned long)g_baud);
+  Serial.println("  Commands: '9'=921600 baud (read old stuck fw), 'u'=115200 baud, 'm'=MaskROM sync, 'f'=Force spam");
 }
 
-static void enterMaskromArmedMode() {
+static void enterMaskromSyncMode() {
   releaseBusHighZ();
-  g_mode = ToolMode::MASKROM_ARMED;
-  highConfirmCount = 0;
+  pinMode(PIN_DM, INPUT);
+  pinMode(PIN_DP, INPUT_PULLDOWN);
+  delayMicroseconds(50);
+  syncSawRunningHigh = (digitalRead(PIN_DP) == HIGH);
+  g_mode = ToolMode::MASKROM_SYNC;
   oledDrawPattern(g_mode, false);
-  Serial.println("\n=======================================================");
-  Serial.println("[S40-TOOL] MODE: MASKROM ARMED (0x16EF on DP=25/DM=26)");
-  Serial.println("  -> Waiting for headphones to enter MaskROM...");
-  Serial.println("  -> Press BOOT button (or send 'u') for UART SNIFFER.");
-  Serial.println("=======================================================");
+  Serial.println("\n[S40-TOOL] MODE: MASKROM RESET-SYNC ARMED!");
+  if (syncSawRunningHigh) {
+    Serial.println("  Headphones are currently driving DP=HIGH (reboot loop).");
+    Serial.println("  Waiting passively for next cpu_reset() (~3.4s) to inject 0x16EF...");
+  } else {
+    Serial.println("  DP is LOW — injecting 0x16EF for MaskROM entry...");
+  }
+}
+
+static void enterMaskromForceMode() {
+  releaseBusHighZ();
+  g_mode = ToolMode::MASKROM_FORCE;
+  oledDrawPattern(g_mode, false);
+  Serial.println("\n[S40-TOOL] MODE: FORCE 0x16EF SPAM (5mA safe cap)!");
+  Serial.println("  Keep connected for 5 seconds, then press BOOT or send 'l' to lock High-Z & swap cable!");
+}
+
+static void lockMaskromHighZ() {
+  releaseBusHighZ();
+  g_mode = ToolMode::MASKROM_LOCKED;
+  oledDrawPattern(g_mode, false);
+  Serial.println("\n[S40-TOOL] >>> MASKROM LOCKED (High-Z)! SWAP USB-C CABLE TO PC/MAC NOW! <<<");
 }
 
 void IRAM_ATTR sendKeyFrame() {
   pinMode(PIN_DP, OUTPUT);
   pinMode(PIN_DM, OUTPUT);
+  gpio_set_drive_capability((gpio_num_t)PIN_DP, GPIO_DRIVE_CAP_0);
+  gpio_set_drive_capability((gpio_num_t)PIN_DM, GPIO_DRIVE_CAP_0);
 
   portENTER_CRITICAL(&mux);
   for (int i = 15; i >= 0; i--) {
@@ -125,13 +140,30 @@ void IRAM_ATTR sendKeyFrame() {
       REG_WRITE(GPIO_OUT_W1TC_REG, 1UL << PIN_DM);
     }
     delayMicroseconds(10);
-
     REG_WRITE(GPIO_OUT_W1TS_REG, 1UL << PIN_DP);
     delayMicroseconds(10);
   }
   REG_WRITE(GPIO_OUT_W1TC_REG, (1UL << PIN_DP) | (1UL << PIN_DM));
   delayMicroseconds(2);
   portEXIT_CRITICAL(&mux);
+}
+
+// Проверяет, что DP остаётся в LOW непрерывно >= 60 мкс (момент p33_soft_reset / выключенных наушников)
+static bool waitDpResetLowWindow() {
+  pinMode(PIN_DM, INPUT);
+  pinMode(PIN_DP, INPUT_PULLDOWN);
+  if (digitalRead(PIN_DP) != LOW) {
+    syncSawRunningHigh = true;
+    return false;
+  }
+  const uint32_t t0 = micros();
+  while ((uint32_t)(micros() - t0) < 65) {
+    if (digitalRead(PIN_DP) != LOW) {
+      syncSawRunningHigh = true;
+      return false;
+    }
+  }
+  return true;
 }
 
 static bool pollButtonToggle() {
@@ -148,11 +180,11 @@ static bool pollButtonToggle() {
 static void pollUsbHostCommands() {
   while (Serial.available() > 0) {
     const int ch = Serial.read();
-    if (ch == 'm' || ch == 'M') {
-      enterMaskromArmedMode();
-    } else if (ch == 'u' || ch == 'U') {
-      enterUartSniffMode();
-    }
+    if (ch == 'u' || ch == 'U' || ch == '1') enterUartSniffMode(115200);
+    else if (ch == '9') enterUartSniffMode(921600);
+    else if (ch == 'm' || ch == 'M') enterMaskromSyncMode();
+    else if (ch == 'f' || ch == 'F') enterMaskromForceMode();
+    else if (ch == 'l' || ch == 'L') lockMaskromHighZ();
   }
 }
 
@@ -160,21 +192,18 @@ void setup() {
   Serial.begin(115200);
   WiFi.mode(WIFI_OFF);
   btStop();
-
   pinMode(PIN_BTN, INPUT_PULLUP);
   oledInit();
-  enterUartSniffMode();
+  enterUartSniffMode(115200);
 }
 
 void loop() {
   pollUsbHostCommands();
 
   if (pollButtonToggle()) {
-    if (g_mode == ToolMode::UART_SNIFF) {
-      enterMaskromArmedMode();
-    } else {
-      enterUartSniffMode();
-    }
+    if (g_mode == ToolMode::UART_SNIFF) enterMaskromSyncMode();
+    else if (g_mode == ToolMode::MASKROM_FORCE) lockMaskromHighZ();
+    else enterUartSniffMode(115200);
     return;
   }
 
@@ -185,7 +214,6 @@ void loop() {
       if (b == '\r' || b == '\n' || (b >= 0x20 && b <= 0x7E)) {
         Serial.write(b);
       } else if (b != 0x00) {
-        // Непечатные байты (кроме 0x00 во время 25ms USB SE0 reset) выводим в hex
         Serial.printf("<%02X>", b);
       }
       if (!rxMarkedOnOled && rxByteCount >= 4) {
@@ -193,24 +221,30 @@ void loop() {
         oledDrawPattern(g_mode, true);
       }
     }
-  } else if (g_mode == ToolMode::MASKROM_ARMED) {
-    sendKeyFrame();
-    pinMode(PIN_DM, INPUT);
-    pinMode(PIN_DP, INPUT_PULLDOWN);
-    delayMicroseconds(120);
-
-    if (digitalRead(PIN_DP) == HIGH) {
-      highConfirmCount++;
-      if (highConfirmCount >= 3) {
-        releaseBusHighZ();
-        g_mode = ToolMode::MASKROM_LOCKED;
-        oledDrawPattern(g_mode, false);
-        Serial.println("[S40-TOOL] >>> UBOOT/MASKROM DETECTED! SWAP USB-C CABLE TO MAC NOW! <<<");
-        Serial.println("[S40-TOOL] (After flashing on Mac, press BOOT or send 'u' to sniff boot log)");
+  } else if (g_mode == ToolMode::MASKROM_SYNC) {
+    if (waitDpResetLowWindow()) {
+      // Поймали момент сброса (или холодный старт): бьём серией 0x16EF в окно старта MaskROM!
+      const int burst = syncSawRunningHigh ? 70 : 1;
+      for (int k = 0; k < burst; k++) {
+        sendKeyFrame();
       }
-    } else {
-      highConfirmCount = 0;
+      pinMode(PIN_DM, INPUT);
+      pinMode(PIN_DP, INPUT_PULLDOWN);
+      delayMicroseconds(200);
+      if (digitalRead(PIN_DP) == HIGH) {
+        // Проверяем, что DP держится стабильно HIGH 3 мс (подтяжка USB MaskROM, а не UART)
+        bool steadyHigh = true;
+        const uint32_t tCheck = micros();
+        while ((uint32_t)(micros() - tCheck) < 3000) {
+          if (digitalRead(PIN_DP) == LOW) { steadyHigh = false; break; }
+        }
+        if (steadyHigh) {
+          lockMaskromHighZ();
+        }
+      }
     }
+  } else if (g_mode == ToolMode::MASKROM_FORCE) {
+    sendKeyFrame();
   } else {
     delay(10);
   }
