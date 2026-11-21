@@ -17,6 +17,8 @@ DOCKER_IMAGE ?= s40-pi32v2-builder:latest
 HOST_BUILD_DIR ?= build-host
 BR50_BUILD_DIR ?= build-br50
 Q32S_WORK_DIR ?= $(WS_DIR)/.agent-tmp/p11_q32s_build
+LDAC_BENCH ?= ON
+AUDIO_TRACE ?= OFF
 
 .PHONY: all test check stream toolchain q32s-wom fw pack clean
 
@@ -46,8 +48,10 @@ fw:
 		ulimit -n 65536 2>/dev/null || true; \
 		cmake -S "$(FW_DIR)" -B "$(FW_DIR)/$(BR50_BUILD_DIR)" -GNinja \
 			-DS40_TARGET_BR50=ON \
+			-DS40_LDAC_BENCH="$(LDAC_BENCH)" \
+			-DS40_AUDIO_TRACE="$(AUDIO_TRACE)" \
 			-DCMAKE_TOOLCHAIN_FILE="$(FW_DIR)/cmake/pi32v2-toolchain.cmake" \
-			-DJIELI_SDK_ROOT="$(SDK_DIR)"; \
+			-DJIELI_SDK_ROOT="$(SDK_DIR)" && \
 		cmake --build "$(FW_DIR)/$(BR50_BUILD_DIR)"; \
 	else \
 		docker run --rm --platform linux/amd64 \
@@ -61,6 +65,8 @@ fw:
 			"$(DOCKER_IMAGE)" \
 			bash -c "cmake -S . -B $(BR50_BUILD_DIR) -GNinja \
 				-DS40_TARGET_BR50=ON \
+				-DS40_LDAC_BENCH=$(LDAC_BENCH) \
+				-DS40_AUDIO_TRACE=$(AUDIO_TRACE) \
 				-DCMAKE_TOOLCHAIN_FILE=cmake/pi32v2-toolchain.cmake \
 				-DJIELI_SDK_ROOT=/sdk && \
 				cmake --build $(BR50_BUILD_DIR)"; \

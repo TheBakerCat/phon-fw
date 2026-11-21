@@ -35,8 +35,6 @@ adc_platform_cfg_table
 adc_private_param
 usb_device_mode
 cdc_set_wakeup_handler
-cdc_read_data
-cdc_write_data
 custom_hid_tx_data
 
 /* Classic Bluetooth SDP Service Discovery Records (.sdp_record_item) */
@@ -53,8 +51,14 @@ sdp_hfp_service_data
 
 /* Core 24-bit jlstream Graph Nodes & Codec Plugs (SBC / AAC / LDAC / LC3 / HFP) */
 source_node_adapter
+a2dp_file_plug
+esco_file_plug
+s40_hfp_adc_plug
+esco_tx_adapter
 dac_node_adapter
 decoder_node_adapter
+plc_node_adapter
+volume_node_adapter
 encoder_node_adapter
 mixer_node_adapter
 resample_node_adapter
@@ -64,6 +68,7 @@ tone_file_plug
 key_tone_file_plug
 ring_file_plug
 eq_node_adapter
+s40_peq_node_adapter
 limiter_node_adapter
 gain_node_adapter
 convert_node_adapter

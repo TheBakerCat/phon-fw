@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "app_config.h"
+#include "flash_trace.h"
 #include "system/includes.h"
 #include "asm/power_interface.h"
 #include "asm/usb_hw.h"
@@ -22,6 +23,13 @@
 #define S40_UART0_CON0_ENABLE         0x3403u
 #define S40_UART0_CON0_CLR_TX_PND     0x2000u
 #define S40_UART0_CON0_TX_PND         0x8000u
+#define S40_EMU_SYSTEM_EXCEPTION     BIT(31)
+
+struct s40_system_fault {
+    uint32_t cemu0, cemu1, cemu2, cemu_id;
+    uint32_t hemu0, hemu_id;
+    uint32_t lemu0, lemu_id;
+};
 
 extern void sdk_orig_setup_arch(void);
 extern void power_early_flowing(void);
@@ -141,6 +149,25 @@ static void s40_diag_hex32(uint32_t val)
     }
 }
 
+static void s40_diag_hex_field(const char *label, uint32_t value)
+{
+    s40_diag_puts(label);
+    s40_diag_hex32(value);
+}
+
+static void s40_diag_system_fault(const struct s40_system_fault *fault)
+{
+    s40_diag_hex_field("[S40:SYS cemu0=", fault->cemu0);
+    s40_diag_hex_field(" cemu1=", fault->cemu1);
+    s40_diag_hex_field(" cemu2=", fault->cemu2);
+    s40_diag_hex_field(" cemu_id=", fault->cemu_id);
+    s40_diag_hex_field(" hemu0=", fault->hemu0);
+    s40_diag_hex_field(" hemu_id=", fault->hemu_id);
+    s40_diag_hex_field(" lemu0=", fault->lemu0);
+    s40_diag_hex_field(" lemu_id=", fault->lemu_id);
+    s40_diag_puts("]\r\n");
+}
+
 static void s40_diag_dec(uint32_t val)
 {
     char buf[12];
@@ -204,7 +231,8 @@ void s40_wrap_power_early_flowing(void)
 }
 
 static void s40_panic_loop(const char *kind, uint32_t pc_val, uint32_t rets_val,
-                           uint32_t emu_val, const char *file, int line, const char *expr)
+                           uint32_t emu_val, const char *file, int line, const char *expr,
+                           const struct s40_system_fault *system_fault)
 {
     local_irq_disable();
     const uint32_t cpu_id = (uint32_t)core_num();
@@ -219,15 +247,21 @@ static void s40_panic_loop(const char *kind, uint32_t pc_val, uint32_t rets_val,
         s40_diag_dec(cpu_id);
         s40_diag_puts(" stage=");
         s40_diag_dec(g_boot_stage);
-        s40_diag_puts(" pc=");
-        s40_diag_hex32(pc_val);
-        s40_diag_puts(" rets=");
-        s40_diag_hex32(rets_val);
-        s40_diag_puts(" emu=");
-        s40_diag_hex32(emu_val);
+        s40_diag_hex_field(" pc=", pc_val);
+        s40_diag_hex_field(" rets=", rets_val);
+        s40_diag_hex_field(" emu=", emu_val);
         if (file != NULL) { s40_diag_puts(" file="); s40_diag_puts(file); s40_diag_putc(':'); s40_diag_dec((uint32_t)line); }
         if (expr != NULL) { s40_diag_puts(" expr="); s40_diag_puts(expr); }
         s40_diag_puts("]\r\n");
+        if (system_fault != NULL) { s40_diag_system_fault(system_fault); }
+        for (unsigned core = 0u; core < 2u; ++core) {
+            s40_diag_puts("[S40:NOR cpu=");
+            s40_diag_dec(core);
+            s40_diag_hex_field(" op=", g_s40_flash_trace[core].operation);
+            s40_diag_hex_field(" addr=", g_s40_flash_trace[core].address);
+            s40_diag_hex_field(" len=", g_s40_flash_trace[core].length);
+            s40_diag_puts("]\r\n");
+        }
         s40_boot_diag_led_blink(2u);
         wdt_clear();
         s40_crystal_delay_ms(600u);
@@ -243,14 +277,26 @@ void cpu_assert(char *file, int line, bool condition, char *cond_str)
 {
     if (!condition) {
         const uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
-        s40_panic_loop("ASSERT", caller, caller, JL_HEMU->MSG0, file, line, cond_str);
+        s40_panic_loop("ASSERT", caller, caller, JL_HEMU->MSG0, file, line, cond_str, NULL);
     }
 }
 
 void __wrap_exception_analyze(unsigned int *sp)
 {
-    const uint32_t cpu_id   = (uint32_t)core_num();
+    const uint32_t emu = q32DSP(core_num())->EMU_MSG;
     const uint32_t reti_val = (sp != NULL) ? sp[16] : 0u;
     const uint32_t rets_val = (sp != NULL) ? sp[19] : 0u;
-    s40_panic_loop("EXCPT", reti_val, rets_val, q32DSP(cpu_id)->EMU_MSG, NULL, 0, NULL);
+    struct s40_system_fault fault;
+    const struct s40_system_fault *system_fault = NULL;
+    if ((emu & S40_EMU_SYSTEM_EXCEPTION) != 0u) {
+        /* Snapshot before the panic handler reconfigures USB and UART0. */
+        fault = (struct s40_system_fault){
+            .cemu0 = JL_CEMU->MSG0, .cemu1 = JL_CEMU->MSG1,
+            .cemu2 = JL_CEMU->MSG2, .cemu_id = JL_CEMU->ID,
+            .hemu0 = JL_HEMU->MSG0, .hemu_id = JL_HEMU->ID,
+            .lemu0 = JL_LEMU->MSG0, .lemu_id = JL_LEMU->ID,
+        };
+        system_fault = &fault;
+    }
+    s40_panic_loop("EXCPT", reti_val, rets_val, emu, NULL, 0, NULL, system_fault);
 }

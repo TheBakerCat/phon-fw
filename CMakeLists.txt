@@ -17,6 +17,7 @@ project(s40_firmware VERSION 2.0.0 LANGUAGES C ASM)
 
 option(S40_TARGET_BR50       "Build for JL7083F6 br50 / pi32v2 silicon"    OFF)
 option(S40_ENABLE_SANITIZERS "Enable ASan + UBSan in host verification mode" ON)
+option(S40_AUDIO_TRACE       "Build BR50 audio and RTOS profiling probes" OFF)
 
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "pi32v2")
     set(S40_TARGET_BR50 ON)
@@ -24,6 +25,8 @@ endif()
 
 if(S40_TARGET_BR50)
     add_compile_options(-flto)
+elseif(S40_AUDIO_TRACE)
+    message(FATAL_ERROR "S40_AUDIO_TRACE requires a BR50 build")
 endif()
 
 include(cmake/s40_package.cmake)

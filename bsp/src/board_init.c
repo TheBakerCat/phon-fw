@@ -38,9 +38,9 @@ uint32_t s40_bsp_early_rescue_check(void)
     s40_hal_adc_enable_pin(S40_PIN_ADKEY);
     s40_hal_delay_us(5000u);
 
-    const uint32_t k1   = s40_adkey_read_mask();
+    const uint32_t k1   = s40_adkey_decode_raw(s40_hal_adc_read_adkey_raw(true));
     s40_hal_delay_us(2000u);
-    const uint32_t k2   = s40_adkey_read_mask();
+    const uint32_t k2   = s40_adkey_decode_raw(s40_hal_adc_read_adkey_raw(true));
     const uint32_t keys = (k1 == k2) ? k1 : S40_KEY_NONE;
     const bool vbus     = s40_hal_pm_is_vbus_present();
 

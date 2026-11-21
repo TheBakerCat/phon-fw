@@ -14,10 +14,11 @@
 #include "syscfg_id.h"
 #include "btstack/le/ble_api.h"
 
+/* JieLi emits Connection Complete via the privacy path only after privacy setup. */
 #define S40_CLEAN_LE_FEATURES_MASK ( \
     (UINT64_C(1) << 0)  | (UINT64_C(1) << 1)  | (UINT64_C(1) << 2)  | \
     (UINT64_C(1) << 3)  | (UINT64_C(1) << 4)  | (UINT64_C(1) << 5)  | \
-    (UINT64_C(1) << 6)  | (UINT64_C(1) << 8)  | (UINT64_C(1) << 12) | \
+    (UINT64_C(1) << 8)  | (UINT64_C(1) << 12) | \
     (UINT64_C(1) << 13) | (UINT64_C(1) << 14) | (UINT64_C(1) << 25) | \
     (UINT64_C(1) << 29) | (UINT64_C(1) << 31) | (UINT64_C(1) << 32) | \
     (UINT64_C(1) << 39) )
@@ -84,7 +85,7 @@ uint32_t get_a2dp_max_buf_size(uint8_t codec_type)
     return (uint32_t)CONFIG_A2DP_MAX_BUF_SIZE;
 }
 
-/* 4. RF Power, CTKD (AES-CCM EDR = 1), LE 2M PHY, CIS Slave & BIS Sync */
+/* 4. RF power, LE 2M PHY, CIS slave and BIS sync */
 const int config_force_bt_pwr_tab_using_normal_level    = 0;
 const int config_ble_adv_tx_pwr_level                   = 0;
 const uint8_t config_fre_offset_trim_mode               = 0;
@@ -110,7 +111,7 @@ const int CONFIG_LMP_NAME_REQ_ENABLE                    = 1;
 const int CONFIG_LMP_PASSKEY_ENABLE                     = 0;
 const int CONFIG_LMP_OOB_ENABLE                         = 0;
 const int CONFIG_LMP_MASTER_ESCO_ENABLE                 = 0;
-const int CONFIG_AES_CCM_FOR_EDR_ENABLE                 = 1; /* CTKD */
+const int CONFIG_AES_CCM_FOR_EDR_ENABLE                 = 0; /* JL708N SDK controller default */
 const int CONFIG_MPR_CLOSE_WHEN_ESCO                    = 0;
 const int CONFIG_BT_CTRLER_USE_SDK_ENABLE               = 0;
 const int CONFIG_WIFI_DETECT_ENABLE                     = 3;

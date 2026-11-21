@@ -7,13 +7,22 @@
 #include <stdint.h>
 
 #include "app_config.h"
+#include "a2dp_player.h"
+#include "anc_backend.h"
+#include "hfp_audio.h"
 #include "system/includes.h"
 #include "asm/power_interface.h"
 #include "clock.h"
 #include "gpadc.h"
 #include "s40/hal/gpio.h"
 #include "s40/hal/pm.h"
+#include "s40/hal/sram.h"
 #include "s40/hal/usb.h"
+
+#ifdef S40_OTA_HAS_TRUSTED_KEY
+#include "s40_ota_trusted_key.h"
+extern void s40_ota_set_public_key(const uint8_t pubkey_xy[64]);
+#endif
 
 #define S40_BR50_PIN_POWER_HOLD_PC03 35u
 
@@ -24,6 +33,10 @@ extern void s40_app_tick(void);
 
 extern void board_power_init(void);
 extern void s40_br50_usb_early_attach(void);
+extern void s40_br50_bt_poll_hci_status(void (*log_line)(const char *, ...));
+extern void s40_br50_ble_poll(uint32_t now_ms);
+extern void s40_br50_audio_poll_diag(void (*log_line)(const char *, ...));
+extern void s40_log(const char *fmt, ...);
 extern void s40_boot_diag_stage(uint8_t stage, const char *label);
 extern void s40_boot_diag_usb_handover(void);
 extern void s40_boot_diag_led_blink(uint8_t count);
@@ -74,6 +87,7 @@ const struct task_info task_info_table[] = {
     {"btstack",     3, 0, 1024, 512},
     {"jlstream",    3, 0,  768, 128},
     {"jlstream_0",  5, 0,  768,   0},
+    {"s40_peq",     5, 0,  512,   0},
     {"jlstream_1",  5, 0,  768,   0},
     {"jlstream_2",  5, 0,  768,   0},
     {"jlstream_3",  5, 0,  768,   0},
@@ -125,6 +139,10 @@ static void s40_app_core_task(void *priv)
     /* Keep USB D+ on 115200 UART0 across early_boot + app_init so stages 9..14 print live */
     s40_boot_diag_stage(9u, "s40_early_boot");
     s40_early_boot();
+    s40_br50_a2dp_init();
+#ifdef S40_OTA_HAS_TRUSTED_KEY
+    s40_ota_set_public_key(s40_ota_trusted_key);
+#endif
     (void)s40_app_init();
     s40_boot_diag_led_blink(2u);
 
@@ -132,8 +150,25 @@ static void s40_app_core_task(void *priv)
     s40_boot_diag_usb_handover();
     s40_br50_usb_early_attach();
 
+    uint32_t last_sram_ms = s40_hal_uptime_ms() - 100u;
     while (1) {
+        int message[12];
+        for (unsigned i = 0; i < 8u &&
+             os_taskq_accept(ARRAY_SIZE(message), message) == OS_TASKQ; ++i) {
+            s40_br50_a2dp_handle_message(message);
+        }
+        const uint32_t now_ms = s40_hal_uptime_ms();
+        s40_br50_a2dp_poll(now_ms);
+        s40_br50_hfp_poll(now_ms);
+        s40_br50_anc_poll(now_ms);
+        s40_br50_ble_poll(now_ms);
+        if (now_ms - last_sram_ms >= 100u) {
+            last_sram_ms = now_ms;
+            s40_hal_sram_poll();
+        }
         s40_app_tick();
+        s40_br50_bt_poll_hci_status(s40_log);
+        s40_br50_audio_poll_diag(s40_log);
         (void)os_time_dly(1); /* 10 ms RTOS tick */
     }
 }

@@ -73,6 +73,16 @@ Compiles `platform/br50/` + Layers 1–6 against the read-only `JL708N` SDK, pre
 make fw
 ```
 
+The default image includes compact codec, PEQ, DAC and SRAM diagnostics. Use
+`make fw AUDIO_TRACE=ON` for the triggered graph trace, PCM balance, IRQ
+profiling and timing histograms. Both modes write to `build-br50` and include
+the PEQ worker and its quiet hardware selftest. Run `make fw` again to restore
+the ordinary build after collecting traces.
+
+Development builds link a generated copy of the JieLi LDAC object with its 600-second demo timer disabled. Remove this build step once the independent decoder replaces the SDK module. Use `make fw LDAC_BENCH=OFF` to reproduce the original timer.
+
+For a signed BLE OTA test, place a local raw 32-byte P-256 signing scalar in `.agent-tmp/ota-test.key` with mode `0600`. The standard build embeds its public key and signs the matching `.s40ota`. Reuse the same local file for updates to the provisioned headset. Repacking a provisioned `app.bin` directly requires the matching `--signing-key-file`.
+
 ---
 
 ## 4. Firmware Packaging & 2 MB Hardware NOR Flash Dump Merging

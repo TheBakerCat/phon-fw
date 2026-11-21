@@ -231,13 +231,14 @@ void s40_hal_adc_enable_pin(uint8_t pin)
     (void)adc_add_sample_ch(AD_CH_PMU_MBG08);
 }
 
-uint16_t s40_hal_adc_read_adkey_raw(void)
+uint16_t s40_hal_adc_read_adkey_raw(bool fresh)
 {
     if (!g_adc_pb01_ready) { return 1023u; }
-    u32 raw = adc_get_value(AD_CH_IO_PB1);
-    /* adc_add_sample_ch initializes unsampled slots to 0xFFFF; unregistered returns 1 */
-    if (raw == 1u || raw >= 0xFFFFu) { raw = adc_get_value_blocking(AD_CH_IO_PB1); }
-    if (raw == 1u || raw >= 0x3FFu)  { return 1023u; }
+    u32 raw = fresh ? adc_get_value_blocking(AD_CH_IO_PB1) : adc_get_value(AD_CH_IO_PB1);
+    /* The cached read uses 1 for a missing channel. A fresh conversion may
+     * legitimately return 1 for the grounded Power button. */
+    if (!fresh && (raw == 1u || raw >= 0xFFFFu)) { raw = adc_get_value_blocking(AD_CH_IO_PB1); }
+    if (raw >= 0x3FFu) { return 1023u; }
     return (uint16_t)raw;
 }
 

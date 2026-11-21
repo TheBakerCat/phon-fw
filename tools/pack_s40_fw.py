@@ -142,8 +142,8 @@ S40OTA_MAGIC = b"S40OTA\x01\x00"
 S40OTA_HW_ID = 0x00004A4C3730384E  # "JL708N"
 S40OTA_HEADER_SIZE = 128
 
-# Default RFC 6979 §A.2.5 NIST P-256 dev scalar matching g_ota_pubkey_xy in s40_dualbank_ota.c
-# (override with --signing-key-hex for production keypairs)
+# Published RFC 6979 §A.2.5 test scalar for standalone packer tests.
+# Target firmware trusts only the key explicitly provisioned at build time.
 DEFAULT_DEV_PRIVATE_SCALAR = 0xC9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721
 DEFAULT_DEV_SIGNING_SEED = b"rfc6979-p256-default"
 
@@ -1003,7 +1003,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-ufw", type=Path, default=None, help="Explicit output path for .ufw")
     parser.add_argument("--output-ota", type=Path, default=None, help="Explicit output path for .s40ota")
     parser.add_argument("--fw-version", type=str, default="1.0.0", help="Semantic firmware version (e.g. 1.0.0)")
-    parser.add_argument("--signing-key-hex", type=str, default=None, help="32-byte hex ECDSA P-256 private scalar")
+    signing = parser.add_mutually_exclusive_group()
+    signing.add_argument("--signing-key-hex", help="32-byte hex ECDSA P-256 private scalar")
+    signing.add_argument("--signing-key-file", type=Path, help="File containing a raw 32-byte big-endian ECDSA P-256 private scalar")
     parser.add_argument("--overwrite-ancif", action="store_true", help="Write ANCIF/ANCIF1 during UFW OTA (default: preserve factory ANCIF)")
     parser.add_argument("--from-flash-dump", type=Path, default=None, help="2 MB hardware NOR flash dump to extract ANCIF & merge")
     parser.add_argument("--output-merged-dump", type=Path, default=None, help="Output path for merged 2 MB NOR flash image")
@@ -1011,14 +1013,37 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verify", type=Path, default=None, help="Verify an existing .ufw image and exit")
     parser.add_argument("--verify-ota", type=Path, default=None, help="Verify an existing .s40ota image and exit")
     parser.add_argument("--print-pubkey", action="store_true", help="Print 64-byte ECDSA P-256 public key (X||Y hex) and exit")
+    parser.add_argument("--write-public-key-header", type=Path, help="Write a C header with the explicitly configured public key and exit")
     args = parser.parse_args(argv)
 
-    priv_scalar = (
-        int(args.signing_key_hex, 16)
-        if args.signing_key_hex
-        else derive_dev_private_key(DEFAULT_DEV_SIGNING_SEED)
-    )
+    priv_scalar = derive_dev_private_key()
+    try:
+        if args.signing_key_file is not None:
+            key_bytes = args.signing_key_file.read_bytes()
+            if len(key_bytes) != 32:
+                parser.error("signing key file must contain exactly 32 bytes")
+            priv_scalar = int.from_bytes(key_bytes, "big")
+        elif args.signing_key_hex is not None:
+            priv_scalar = int(args.signing_key_hex, 16)
+    except (OSError, ValueError):
+        parser.error("could not read the ECDSA P-256 signing key")
+    if not 1 <= priv_scalar < _P256_N:
+        parser.error("signing key scalar is outside the P-256 range")
+
     pubkey_xy = p256_public_key_xy(priv_scalar)
+
+    if args.write_public_key_header is not None:
+        if args.signing_key_file is None and args.signing_key_hex is None:
+            parser.error("writing a trusted public key requires an explicit signing key")
+        rows = [
+            "    " + ", ".join(f"0x{byte:02x}u" for byte in pubkey_xy[i:i + 8]) + ","
+            for i in range(0, len(pubkey_xy), 8)
+        ]
+        header = "\n".join(["static const uint8_t s40_ota_trusted_key[64] = {", *rows, "};", ""])
+        path = args.write_public_key_header
+        if not path.is_file() or path.read_text(encoding="ascii") != header:
+            path.write_text(header, encoding="ascii")
+        return 0
 
     if args.print_pubkey:
         print(pubkey_xy.hex())

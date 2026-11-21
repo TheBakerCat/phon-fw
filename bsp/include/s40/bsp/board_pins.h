@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "s40/hal/flash_layout.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -19,31 +21,6 @@ extern "C" {
  * ========================================================================== */
 #define S40_SOC_PART_NUMBER             "JL7083F6"
 #define S40_SOC_SERIES                  "JL708N"
-#define S40_FLASH_SIZE_BYTES            0x00200000u /* 2 MB Dual-IO NOR */
-#define S40_FLASH_SECTOR_SIZE           0x00001000u /* 4 KB erase unit */
-#define S40_CHIP_KEY                    0x3496u
-
-#define S40_FLASH_BANK1_BASE            0x00001000u
-#define S40_FLASH_BANK1_PAYLOAD_ADDR    0x00001020u
-#define S40_FLASH_BANK2_BASE            0x000FB000u
-#define S40_FLASH_BANK2_PAYLOAD_ADDR    0x000FB020u
-#define S40_FLASH_BANK_HDR_SIZE         0x00000020u
-#define S40_FLASH_BANK_MAX_PAYLOAD      0x000F7000u /* 988 KB: 0x0FB020 + 0x0F7000 = 0x1F2020 <= 0x1F3000 */
-
-#define S40_FLASH_TENTATIVE_META_ADDR   0x001F3000u /* 4 KB Tentative Boot Guard (0x1F3000..0x1F3FFF) */
-#define S40_FLASH_CRASH_SECTOR_ADDR     0x001F4000u /* 4 KB Crash & Diagnostics (0x1F4000..0x1F4FFF) */
-#define S40_FLASH_VM_ADDR               0x001F5000u /* 32 KB Factory/SDK VM syscfg (0x1F5000..0x1FCFFF, PROTECT) */
-#define S40_FLASH_BTIF_ADDR             0x001FD000u /* 4 KB Factory BTIF (PROTECT) */
-#define S40_FLASH_ANCIF_ADDR            0x001FE000u /* Factory ANCIF (PROTECT) */
-#define S40_FLASH_ANCIF1_ADDR           0x001FE100u /* Factory ANCIF1 (PROTECT) */
-#define S40_FLASH_KEY_MAC_ADDR          0x001FF000u /* Factory MAC/trim (PROTECT) */
-
-_Static_assert((S40_FLASH_BANK2_PAYLOAD_ADDR + S40_FLASH_BANK_MAX_PAYLOAD) <= S40_FLASH_TENTATIVE_META_ADDR,
-               "S40 flash map invariant: Bank 2 payload must never overlap 0x1F3000 tentative boot sector");
-_Static_assert((S40_FLASH_TENTATIVE_META_ADDR + S40_FLASH_SECTOR_SIZE) <= S40_FLASH_CRASH_SECTOR_ADDR,
-               "S40 flash map invariant: 0x1F3000 tentative boot sector must precede 0x1F4000 crash sector");
-_Static_assert((S40_FLASH_CRASH_SECTOR_ADDR + S40_FLASH_SECTOR_SIZE) <= S40_FLASH_VM_ADDR,
-               "S40 flash map invariant: 0x1F4000 crash sector must never overlap 0x1F5000 VM partition");
 
 /* ==========================================================================
  * 2. Exact S40 GPIO Pin Numbering (Port Stride = 16)

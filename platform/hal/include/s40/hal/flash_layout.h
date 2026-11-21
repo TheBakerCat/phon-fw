@@ -1,0 +1,33 @@
+#ifndef S40_HAL_FLASH_LAYOUT_H
+#define S40_HAL_FLASH_LAYOUT_H
+
+/* Haylou S40 2 MiB NOR layout shared by the target HAL and portable OTA. */
+#define S40_FLASH_SIZE_BYTES            0x00200000u
+#define S40_FLASH_SECTOR_SIZE           0x00001000u
+#define S40_CHIP_KEY                    0x3496u
+
+#define S40_FLASH_BANK1_BASE            0x00001000u
+#define S40_FLASH_BANK1_PAYLOAD_ADDR    0x00001020u
+#define S40_FLASH_BANK2_BASE            0x000FB000u
+#define S40_FLASH_BANK2_PAYLOAD_ADDR    0x000FB020u
+#define S40_FLASH_BANK_HDR_SIZE         0x00000020u
+#define S40_FLASH_BANK_MAX_PAYLOAD      0x000F7000u
+
+#define S40_FLASH_TENTATIVE_META_ADDR   0x001F3000u
+#define S40_FLASH_CRASH_SECTOR_ADDR     0x001F4000u
+#define S40_FLASH_VM_ADDR               0x001F5000u
+#define S40_FLASH_BTIF_ADDR             0x001FD000u
+#define S40_FLASH_ANCIF_ADDR            0x001FE000u
+#define S40_FLASH_ANCIF1_ADDR           0x001FE100u
+#define S40_FLASH_KEY_MAC_ADDR          0x001FF000u
+
+_Static_assert(S40_FLASH_BANK1_PAYLOAD_ADDR + S40_FLASH_BANK_MAX_PAYLOAD <= S40_FLASH_BANK2_BASE,
+               "Bank 1 payload must stop before bank 2");
+_Static_assert(S40_FLASH_BANK2_PAYLOAD_ADDR + S40_FLASH_BANK_MAX_PAYLOAD <= S40_FLASH_TENTATIVE_META_ADDR,
+               "Bank 2 payload must stop before the tentative boot sector");
+_Static_assert(S40_FLASH_TENTATIVE_META_ADDR + S40_FLASH_SECTOR_SIZE == S40_FLASH_CRASH_SECTOR_ADDR,
+               "Tentative boot sector must precede the crash sector");
+_Static_assert(S40_FLASH_CRASH_SECTOR_ADDR + S40_FLASH_SECTOR_SIZE == S40_FLASH_VM_ADDR,
+               "Crash sector must stop before factory VM");
+
+#endif /* S40_HAL_FLASH_LAYOUT_H */

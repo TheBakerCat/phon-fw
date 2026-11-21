@@ -367,6 +367,13 @@ SECTIONS
         _record_handle_end = .;
         PROVIDE(record_handle_end = .);
 
+        /* Match the SDK's XIP bounds for ICU/DCU prefetch around raw NOR access. */
+        . = ALIGN(4);
+        _SPI_CODE_START = .;
+        *(.spi_code)
+        . = ALIGN(4);
+        _SPI_CODE_END = .;
+
         . = ALIGN(32);
     } > code0
 
@@ -445,5 +452,6 @@ PROVIDE(MALLOC_SIZE = _MALLOC_SIZE);
 S40_STATIC_SRAM_USED = _HEAP_BEGIN - RAM0_BEG;
 ASSERT(mmu_tlb_addr <= 0x104000, ".os_data_code overflowed past 0x104000 MMU TLB boundary!");
 ASSERT(text_size < S40_MAX_BANK_CODE, "XIP text_size exceeds passive Dual-Bank slot limit (988 KB)!");
+ASSERT(_SPI_CODE_START >= text_begin && _SPI_CODE_END <= text_end, "NOR prefetch bounds must be in XIP text!");
 ASSERT(S40_STATIC_SRAM_USED < 0x05FC00, "Static SRAM exceeds 383 KB usable budget!");
 ASSERT(MALLOC_SIZE >= 0x8000, "Remaining dynamic heap space < 32 KB!");

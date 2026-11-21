@@ -87,10 +87,36 @@ add_library(s40_platform_br50 STATIC
     hal_flash_sfc.c
     hal_usb_composite.c
     hal_audio_hw.c
+    peq_selftest.c
+    peq_engine.c
+    peq_node.c
+    anc_backend.c
+    anc_resfile_diag.c
+    hal_sram.c
+    a2dp_player.c
+    a2dp_format.c
+    a2dp_flow.c
+    peq_worker.c
+    a2dp_volume.c
+    hfp_audio.c
+    hfp_mic.c
     hal_bt_radio.c
     hal_ble_gatt.c
+    ble_advertising.c
     $<TARGET_OBJECTS:s40_br50_sdk_usb>
 )
+if(S40_AUDIO_TRACE)
+    target_sources(s40_platform_br50 PRIVATE
+        a2dp_balance.c
+        audio_profile.c
+        dac_profile.c
+        graph_trace.c
+        ldac_profile.c
+        peq_clock_diag.c
+        peq_profile.c
+    )
+    target_compile_definitions(s40_platform_br50 PRIVATE S40_AUDIO_TRACE=1)
+endif()
 
 # BEFORE guarantees platform/br50/include/{sdk_config.h,board_config.h,app_config.h}
 # take precedence over ${JIELI_SDK_ROOT}/apps/earphone/board/br50/.
@@ -98,4 +124,4 @@ target_include_directories(s40_platform_br50 BEFORE PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
-target_link_libraries(s40_platform_br50 PUBLIC s40_hal)
+target_link_libraries(s40_platform_br50 PUBLIC s40_hal PRIVATE s40_dsp)

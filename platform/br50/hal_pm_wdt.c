@@ -11,6 +11,8 @@
 #include "s40/hal/pm.h"
 
 #include "app_config.h"
+#include "anc_backend.h"
+#include "a2dp_player.h"
 #include "system/includes.h"
 #include "asm/power_interface.h"
 #include "asm/charge.h"
@@ -30,6 +32,8 @@ extern void s40_br50_p11_set_sf_keep(bool keep_p11_alive);
 extern int  s40_br50_p11_stage_wom(uint8_t wom_thr_mg, int detected_int_pin);
 extern bool s40_br50_usb_is_host_online(void);
 extern void s40_br50_usb_shutdown(void);
+extern int s40_br50_audio_shutdown(void);
+extern void s40_log(const char *fmt, ...);
 extern void gpio_config_soft_poweroff(void);
 
 extern unsigned long jiffies_msec(void);
@@ -133,6 +137,7 @@ int s40_hal_p11_stage_wom_watch(uint8_t wom_thr_mg, int detected_int_pin)
 
 void s40_hal_pm_enter_smart_soff(void)
 {
+    s40_br50_anc_shutdown();
     s40_br50_usb_shutdown();
     s40_br50_p11_set_sf_keep(true);
     (void)power_control(PCONTROL_SF_VDDIO_KEEP, VDDIO_KEEP_TYPE_PG);
@@ -145,6 +150,9 @@ void s40_hal_pm_enter_smart_soff(void)
 
 void s40_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
 {
+    s40_hal_bt_prepare_poweroff();
+    const int rc = s40_br50_audio_shutdown();
+    s40_log("[S40:DAC_OFF rc=%d]\n", rc);
     s40_br50_usb_shutdown();
     s40_br50_p11_set_sf_keep(false);
     s40_hal_gpio_configure(imu_pwr_pin, S40_GPIO_OUT_LOW);

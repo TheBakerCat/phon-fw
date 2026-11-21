@@ -14,8 +14,11 @@
 #define TCFG_BT_BACKGROUND_ENABLE           0
 #define TCFG_BT_DUAL_CONN_ENABLE            1
 #define TCFG_BT_SUPPORT_CONN_NUM            2
+#define TCFG_BT_SUPPORT_A2DP                1
+#define TCFG_BT_SUPPORT_HFP                 1
 #define TCFG_BT_SUPPORT_AAC                 1
 #define TCFG_BT_SUPPORT_LDAC                1
+#define TCFG_PLC_NODE_ENABLE                1
 #define LE_AUDIO_STREAM_ENABLE              1
 
 #ifndef FUSB_MODE
@@ -24,6 +27,7 @@
 
 #ifndef __LD__
 #include "usb_std_class_def.h"
+extern const int CONFIG_AES_CCM_FOR_EDR_ENABLE;
 #endif
 
 #endif /* APP_CONFIG_H */

@@ -15,6 +15,7 @@ typedef enum {
     S40_ERR_IO = -5,
     S40_ERR_CRC = -84,
     S40_ERR_SIG = -13,
+    S40_ERR_BUSY = -16,
     S40_ERR_STATE = -114,
     S40_ERR_NOSUP = -95
 } s40_err_t;

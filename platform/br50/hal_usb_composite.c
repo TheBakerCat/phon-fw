@@ -22,10 +22,14 @@
 #include "usb/device/usb_stack.h"
 #include "usb/device/descriptor.h"
 #include "usb/device/cdc.h"
+#include "usb/device/cdc_defs.h"
 #include "usb/device/custom_hid.h"
 
 static s40_hal_usb_hid_rx_cb_t g_usb_hid_rx_cb = NULL;
 static bool     g_usb_sie_started  = false;
+static volatile bool g_cdc_configured;
+static volatile bool g_cdc_dtr;
+static u8 g_cdc_control_itf = 0xffu;
 static uint16_t g_last_sof_frame   = 0u;
 static uint32_t g_usb_last_bus_ms  = 0u;
 static u32      g_usb_host_type[USB_MAX_HW_NUM];
@@ -79,9 +83,20 @@ static u32 s40_usb_setup_filter(struct usb_device_t *usb_device, struct usb_ctrl
         return 0u;
     }
 
-    if (recip == USB_RECIP_DEVICE && req->bRequest == USB_REQ_SET_CONFIGURATION) {
-        (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
-        return 0u;
+    if (recip == USB_RECIP_DEVICE && (req->bRequestType & USB_TYPE_MASK) == USB_TYPE_STANDARD) {
+        if (req->bRequest == USB_REQ_SET_ADDRESS) {
+            g_cdc_configured = false;
+            g_cdc_dtr = false;
+        } else if (req->bRequest == USB_REQ_SET_CONFIGURATION) {
+            g_cdc_configured = req->wValue == 1u;
+            g_cdc_dtr = false;
+            (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
+            return 0u;
+        }
+    }
+    if (recip == USB_RECIP_INTERFACE && (req->bRequestType & USB_TYPE_MASK) == USB_TYPE_CLASS &&
+        req->bRequest == USB_CDC_REQ_SET_CONTROL_LINE_STATE && req->wIndex == g_cdc_control_itf) {
+        g_cdc_dtr = (req->wValue & BIT(0)) != 0u;
     }
 
     if (recip == USB_RECIP_DEVICE && req->bRequest == USB_REQ_GET_DESCRIPTOR &&
@@ -122,7 +137,7 @@ static void s40_custom_hid_rx_trampoline(void *priv, u8 *buf, u32 len)
     }
 }
 
-/* Keep cdc_bulk_rx() from draining & discarding EP1 OUT bytes before cdc_read_data() */
+/* Leave EP1 OUT data available for the app task. */
 static void s40_cdc_rx_wakeup(struct usb_device_t *dev, u32 num)
 {
     (void)dev;
@@ -137,6 +152,7 @@ static void s40_cdc_rx_wakeup(struct usb_device_t *dev, u32 num)
  */
 static u32 s40_cdc_acm_desc_config(const usb_dev usb_id, u8 *ptr, u32 *cur_itf)
 {
+    g_cdc_control_itf = (u8)*cur_itf;
     const u32 n = cdc_desc_config(usb_id, ptr, cur_itf);
     if (n == 62u) {
         memmove(ptr + 26u, ptr + 22u, 40u);
@@ -187,6 +203,8 @@ void s40_br50_usb_early_attach(void)
 void s40_br50_usb_shutdown(void)
 {
     if (g_usb_sie_started) {
+        g_cdc_configured = false;
+        g_cdc_dtr = false;
         (void)usb_device_mode(0, 0);
         g_usb_sie_started = false;
         g_usb_last_bus_ms = 0u;
@@ -221,20 +239,41 @@ void s40_hal_usb_poll_vbus(bool vbus_present)
     (void)s40_br50_usb_is_host_online();
 }
 
+bool s40_hal_usb_cdc_is_open(void)
+{
+    return g_cdc_configured && g_cdc_dtr && s40_br50_usb_is_host_online();
+}
+
 size_t s40_hal_usb_cdc_read(uint8_t *out, size_t max_len)
 {
-    if (!g_usb_sie_started || out == NULL || max_len == 0u) {
+    if (!g_cdc_configured || !s40_br50_usb_is_host_online() || out == NULL || max_len == 0u) {
         return 0u;
     }
-    return (size_t)cdc_read_data(0, out, (u32)max_len, 0u);
+    /* The SDK cdc_read_data gate requires a GET_LINE_CODING request. */
+    uint8_t packet[MAXP_SIZE_CDC_BULKOUT];
+    size_t count = usb_g_bulk_read(0u, CDC_DATA_EP_OUT, packet, sizeof(packet), 0u);
+    if (count > max_len) { count = max_len; }
+    memcpy(out, packet, count);
+    return count;
 }
 
 size_t s40_hal_usb_cdc_write(const uint8_t *data, size_t len)
 {
-    if (!g_usb_sie_started || data == NULL || len == 0u) {
+    if (!g_cdc_configured || !s40_br50_usb_is_host_online() || data == NULL || len == 0u) {
         return 0u;
     }
-    return (size_t)cdc_write_data(0, (u8 *)(uintptr_t)data, (u32)len, 0u);
+    size_t sent = 0u;
+    while (sent < len) {
+        size_t count = len - sent;
+        if (count > MAXP_SIZE_CDC_BULKIN) { count = MAXP_SIZE_CDC_BULKIN; }
+        const u32 written = usb_g_bulk_write(0u, CDC_DATA_EP_IN, data + sent, (u32)count);
+        if (written == 0u) { break; }
+        sent += written;
+    }
+    if (sent != 0u && sent % MAXP_SIZE_CDC_BULKIN == 0u) {
+        (void)usb_g_bulk_write(0u, CDC_DATA_EP_IN, NULL, 0u);
+    }
+    return sent;
 }
 
 int s40_hal_usb_hid_send(const uint8_t *data, size_t len)

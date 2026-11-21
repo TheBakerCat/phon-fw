@@ -38,6 +38,7 @@ endif()
 message(STATUS "Building Haylou S40 JL7083F6 (br50 / pi32v2) firmware")
 message(STATUS "  Read-only SDK : ${JIELI_SDK_ROOT}")
 message(STATUS "  Toolchain     : ${PI32V2_TOOLCHAIN_DIR}")
+message(STATUS "  Audio trace   : ${S40_AUDIO_TRACE}")
 
 # ---------------------------------------------------------------------------
 # br50-specific compile definitions (kept here, NOT leaked into upper layers)
@@ -144,6 +145,20 @@ if(TARGET s40_platform_br50)
 endif()
 
 # Minimal open SDK glue sources (read-only references; .o emitted in build-br50/)
+set(S40_GRAPH_TRACE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_s40_graph_trace.py")
+set(S40_A2DP_SOURCE_DIR "${JIELI_SDK_ROOT}/audio/framework/plugs/source")
+set(S40_A2DP_SOURCE "${S40_A2DP_SOURCE_DIR}/a2dp_file.c")
+if(S40_AUDIO_TRACE)
+    set(S40_A2DP_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/s40_a2dp_file.c")
+    add_custom_command(
+        OUTPUT "${S40_A2DP_SOURCE}"
+        COMMAND "${Python3_EXECUTABLE}" "${S40_GRAPH_TRACE_SCRIPT}"
+                source "${S40_A2DP_SOURCE_DIR}/a2dp_file.c" "${S40_A2DP_SOURCE}"
+        DEPENDS "${S40_GRAPH_TRACE_SCRIPT}" "${S40_A2DP_SOURCE_DIR}/a2dp_file.c"
+        COMMENT "Preparing A2DP source trace checkpoints"
+        VERBATIM
+    )
+endif()
 set(S40_SDK_GLUE_SOURCES
     "${JIELI_SDK_ROOT}/cpu/br50/setup.c"
     "${JIELI_SDK_ROOT}/cpu/br50/overlay_code.c"
@@ -154,6 +169,14 @@ set(S40_SDK_GLUE_SOURCES
     "${JIELI_SDK_ROOT}/cpu/br50/charge/charge_config.c"
     "${JIELI_SDK_ROOT}/cpu/config/lib_power_config.c"
     "${JIELI_SDK_ROOT}/audio/cpu/br50/audio_accelerator/hw_fft.c"
+    "${JIELI_SDK_ROOT}/audio/common/audio_dvol.c"
+    "${JIELI_SDK_ROOT}/audio/common/audio_plc.c"
+    "${JIELI_SDK_ROOT}/audio/framework/nodes/plc_node.c"
+    "${JIELI_SDK_ROOT}/audio/framework/nodes/volume_node.c"
+    "${S40_A2DP_SOURCE}"
+    "${JIELI_SDK_ROOT}/audio/framework/plugs/source/a2dp_streamctrl.c"
+    "${JIELI_SDK_ROOT}/audio/framework/plugs/source/esco_file.c"
+    "${JIELI_SDK_ROOT}/audio/framework/nodes/esco_tx_node.c"
     "${JIELI_SDK_ROOT}/apps/common/bt_common/bt_fre_offset_storage.c"
     "${JIELI_SDK_ROOT}/apps/common/clock_manager/clock_manager.c"
     "${JIELI_SDK_ROOT}/apps/common/debug/debug.c"
@@ -171,6 +194,24 @@ target_compile_definitions(s40_sdk_glue PRIVATE
 set_source_files_properties(
     "${JIELI_SDK_ROOT}/cpu/br50/setup.c"
     PROPERTIES COMPILE_DEFINITIONS "exception_analyze_user_callback=sdk_unused_exception_cb;setup_arch=sdk_orig_setup_arch;cpu_assert=sdk_unused_cpu_assert;power_early_flowing=s40_wrap_power_early_flowing"
+)
+set_source_files_properties(
+    "${JIELI_SDK_ROOT}/audio/framework/nodes/volume_node.c"
+    PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/include/app_config.h"
+)
+if(S40_AUDIO_TRACE)
+    # Observe existing PCM edges without changing node ownership.
+    set_source_files_properties(
+        "${JIELI_SDK_ROOT}/audio/framework/nodes/plc_node.c"
+        "${JIELI_SDK_ROOT}/audio/framework/nodes/volume_node.c"
+        PROPERTIES COMPILE_DEFINITIONS "jlstream_pull_frame=s40_br50_a2dp_meter_pull;jlstream_push_frame=s40_br50_a2dp_meter_push"
+    )
+endif()
+set_source_files_properties(
+    "${S40_A2DP_SOURCE}"
+    PROPERTIES
+        COMPILE_DEFINITIONS "a2dp_stream_control_pull_frame=s40_br50_a2dp_pull_frame"
+        INCLUDE_DIRECTORIES "${S40_A2DP_SOURCE_DIR}"
 )
 
 # Pruned essential static archives ONLY:
@@ -218,6 +259,81 @@ set(S40_OUT_LST  "${CMAKE_CURRENT_BINARY_DIR}/s40_sdk.lst")
 set(S40_APP_BIN  "${CMAKE_CURRENT_BINARY_DIR}/app.bin")
 set(S40_OUT_UFW  "${CMAKE_CURRENT_BINARY_DIR}/s40_custom.ufw")
 set(S40_OUT_OTA  "${CMAKE_CURRENT_BINARY_DIR}/s40_custom.s40ota")
+set(S40_SFC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/s40_vm_sfc.o")
+set(S40_AUDIO_PATCH_MODE lean)
+set(S40_GRAPH_MEMBERS jlstream jlstream_multi_thread)
+set(S40_OPTIONAL_AUDIO_OBJECTS "")
+if(S40_AUDIO_TRACE)
+    set(S40_AUDIO_PATCH_MODE trace)
+    list(APPEND S40_GRAPH_MEMBERS os_cpu_c os_core audio_eq audio_src_base)
+endif()
+set(S40_GRAPH_OBJECTS "")
+foreach(_member IN LISTS S40_GRAPH_MEMBERS)
+    if(_member MATCHES "^os_")
+        set(_archive "${JIELI_SDK_ROOT}/cpu/br50/liba/system.a")
+    else()
+        set(_archive "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a")
+    endif()
+    set(_output "${CMAKE_CURRENT_BINARY_DIR}/s40_graph_${S40_AUDIO_PATCH_MODE}_${_member}.o")
+    list(APPEND S40_GRAPH_OBJECTS "${_output}")
+    add_custom_command(
+        OUTPUT "${_output}"
+        COMMAND "${Python3_EXECUTABLE}" "${S40_GRAPH_TRACE_SCRIPT}"
+                "${PI32V2_TOOLCHAIN_DIR}/bin/ar" "${CMAKE_C_COMPILER}"
+                "${_archive}" "${_member}" "${_output}" "${S40_AUDIO_PATCH_MODE}"
+        DEPENDS "${S40_GRAPH_TRACE_SCRIPT}" "${_archive}"
+        COMMENT "Preparing ${_member} (${S40_AUDIO_PATCH_MODE})"
+        VERBATIM
+    )
+endforeach()
+
+option(S40_LDAC_BENCH "Disable the SDK LDAC demo timeout for development" ON)
+if(S40_LDAC_BENCH)
+    set(S40_LDAC_ARCHIVE "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_ldac_dec.a")
+    set(S40_LDAC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/s40_ldac_tst_${S40_AUDIO_PATCH_MODE}.o")
+    add_custom_command(
+        OUTPUT "${S40_LDAC_OBJECT}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_s40_ldac_bench.py"
+                "${PI32V2_TOOLCHAIN_DIR}/bin/ar" "${CMAKE_C_COMPILER}"
+                "${S40_LDAC_ARCHIVE}" "${S40_LDAC_OBJECT}" "${S40_AUDIO_PATCH_MODE}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_s40_ldac_bench.py" "${S40_LDAC_ARCHIVE}"
+        COMMENT "Preparing the LDAC bench decoder without the 600-second demo timeout"
+        VERBATIM
+    )
+endif()
+
+if(S40_AUDIO_TRACE)
+    foreach(_probe eq_profile dac_profile sync_balance a2dp_rx_profile)
+        if(_probe STREQUAL "a2dp_rx_profile")
+            set(_archive "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a")
+        else()
+            set(_archive "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a")
+        endif()
+        set(_script "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_s40_${_probe}.py")
+        set(_output "${CMAKE_CURRENT_BINARY_DIR}/s40_${_probe}.o")
+        list(APPEND S40_OPTIONAL_AUDIO_OBJECTS "${_output}")
+        add_custom_command(
+            OUTPUT "${_output}"
+            COMMAND "${Python3_EXECUTABLE}" "${_script}"
+                    "${PI32V2_TOOLCHAIN_DIR}/bin/ar" "${CMAKE_C_COMPILER}"
+                    "${_archive}" "${_output}"
+            DEPENDS "${_script}" "${_archive}" "${S40_GRAPH_TRACE_SCRIPT}"
+            COMMENT "Preparing ${_probe} SDK probes"
+            VERBATIM
+        )
+    endforeach()
+endif()
+
+add_custom_command(
+    OUTPUT "${S40_SFC_OBJECT}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_s40_sfc.py"
+            "${PI32V2_TOOLCHAIN_DIR}/bin/ar" "${CMAKE_C_COMPILER}"
+            "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a" "${S40_SFC_OBJECT}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_s40_sfc.py"
+            "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a"
+    COMMENT "Preparing the br50 SFC object with per-call write policy"
+    VERBATIM
+)
 
 # Build -I arg list for the preprocessor invocations
 set(S40_INC_ARGS "")
@@ -254,6 +370,10 @@ add_custom_command(
     COMMAND "${PI32V2_LTO_WRAPPER}"
             -o "${S40_OUT_ELF}"
             $<TARGET_OBJECTS:s40_sdk_glue>
+            "${S40_SFC_OBJECT}"
+            ${S40_OPTIONAL_AUDIO_OBJECTS}
+            ${S40_GRAPH_OBJECTS}
+            ${S40_LDAC_OBJECT}
             --plugin-opt=-pi32v2-always-use-itblock=false
             --plugin-opt=-enable-ipra=true
             --plugin-opt=-pi32v2-merge-max-offset=4096
@@ -293,11 +413,32 @@ add_custom_command(
     DEPENDS
         s40_sdk_glue $<TARGET_OBJECTS:s40_sdk_glue>
         s40_app s40_proto s40_services s40_dsp s40_drivers s40_bsp s40_platform_br50
-        "${S40_GEN_USED}" "${S40_GEN_LD}"
+        "${S40_GEN_USED}" "${S40_GEN_LD}" "${S40_SFC_OBJECT}"
+        ${S40_OPTIONAL_AUDIO_OBJECTS} ${S40_GRAPH_OBJECTS} ${S40_LDAC_OBJECT}
     COMMAND_EXPAND_LISTS
     COMMENT "Linking JL7083F6 (br50 / pi32v2 r3 +fprev1) s40_sdk.elf"
     VERBATIM
 )
+
+# Provision the optional local test key and sign the OTA with its matching scalar.
+set(S40_OTA_TEST_KEY "${CMAKE_CURRENT_SOURCE_DIR}/.agent-tmp/ota-test.key")
+if(EXISTS "${S40_OTA_TEST_KEY}")
+    set(S40_OTA_SIGNING_ARGS --signing-key-file "${S40_OTA_TEST_KEY}")
+    set(S40_OTA_SIGNING_DEPS "${S40_OTA_TEST_KEY}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${S40_OTA_TEST_KEY}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_s40_fw.py")
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_s40_fw.py"
+                ${S40_OTA_SIGNING_ARGS}
+                --write-public-key-header "${CMAKE_CURRENT_BINARY_DIR}/s40_ota_trusted_key.h"
+        RESULT_VARIABLE S40_OTA_KEY_RESULT
+    )
+    if(NOT S40_OTA_KEY_RESULT STREQUAL "0")
+        message(FATAL_ERROR "Could not provision the local OTA test key")
+    endif()
+    target_compile_definitions(s40_platform_br50 PRIVATE S40_OTA_HAS_TRUSTED_KEY=1)
+    target_include_directories(s40_platform_br50 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
 
 # 3. Extract sections, run lz4_packet, and pack s40_custom.ufw + s40_custom.s40ota
 set(S40_LZ4_PACKET_SRC "${JIELI_SDK_ROOT}/cpu/br50/tools/lz4_packet")
@@ -332,10 +473,12 @@ add_custom_command(
             --output-dir "${CMAKE_CURRENT_BINARY_DIR}"
             --output-ufw "${S40_OUT_UFW}"
             --output-ota "${S40_OUT_OTA}"
+            ${S40_OTA_SIGNING_ARGS}
     DEPENDS "${S40_OUT_ELF}"
             "${JIELI_SDK_ROOT}/cpu/br50/tools/p11_code.bin"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/stream.bin"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_s40_fw.py"
+            ${S40_OTA_SIGNING_DEPS}
     COMMENT "Extracting app.bin and packing s40_custom.ufw + s40_custom.s40ota"
     VERBATIM
 )
