@@ -148,4 +148,49 @@ static inline float s40_dsp_clampf(float x, float lo, float hi)
     return (x < lo) ? lo : ((x > hi) ? hi : x);
 }
 
+static inline float s40_dsp_sqrtf(float x)
+{
+    if (x <= 0.0f) { return 0.0f; }
+    uint32_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    bits = (bits >> 1u) + (127u << 22u);
+    float y = 0.0f;
+    memcpy(&y, &bits, sizeof(y));
+    for (int i = 0; i < 4; i++) { y = 0.5f * (y + (x / y)); }
+    return y;
+}
+
+static inline void s40_dsp_sin_cosf(float x, float *out_sin, float *out_cos)
+{
+    const float qf = x * 0.63661977f;
+    const int32_t k = (qf >= 0.0f) ? (int32_t)(qf + 0.5f) : (int32_t)(qf - 0.5f);
+    const float r = (x - ((float)k * 1.57079625f)) - ((float)k * 7.5497894e-8f);
+    const float r2 = r * r;
+    const float s = r * (1.0f - r2 * (0.16666667f - r2 * (0.008333334f - r2 * 0.0001984127f)));
+    const float c = 1.0f - r2 * (0.5f - r2 * (0.041666668f - r2 * 0.0013888889f));
+    const int quad = (int)((uint32_t)k & 3u);
+    float rs = s, rc = c;
+    if (quad == 1)      { rs = c;  rc = -s; }
+    else if (quad == 2) { rs = -s; rc = -c; }
+    else if (quad == 3) { rs = -c; rc = s;  }
+    if (out_sin != NULL) { *out_sin = rs; }
+    if (out_cos != NULL) { *out_cos = rc; }
+}
+
+static inline float s40_dsp_log10f(float x)
+{
+    if (x <= 0.0f || !s40_dsp_isfinite_f32(x)) { return -300.0f; }
+    uint32_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    int exp2 = (int)((bits >> 23u) & 0xFFu) - 127;
+    bits = (bits & 0x007FFFFFu) | (127u << 23u);
+    float m = 1.0f;
+    memcpy(&m, &bits, sizeof(m));
+    if (m >= 1.41421356f) { m *= 0.5f; exp2 += 1; }
+    const float u = (m - 1.0f) / (m + 1.0f);
+    const float u2 = u * u;
+    const float ln_m = 2.0f * u * (1.0f + u2 * (0.33333334f + u2 * (0.2f + u2 * 0.14285715f)));
+    return (((float)exp2 * 0.69314718f) + ln_m) * 0.43429448f;
+}
+
 #endif /* S40_DSP_MATH_H */

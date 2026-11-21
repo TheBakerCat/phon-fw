@@ -9,8 +9,8 @@
 
 #define HUM_FFT_N     256u
 #define HUM_DECIM     8u
-#define HUM_FS_DEC    ((double)S40_SMART_ANC_FS_HZ / (double)HUM_DECIM)
-#define HUM_DF_HZ     (HUM_FS_DEC / (double)HUM_FFT_N)
+#define HUM_FS_DEC_F  ((float)S40_SMART_ANC_FS_HZ / (float)HUM_DECIM)
+#define HUM_DF_HZ_F   (HUM_FS_DEC_F / (float)HUM_FFT_N)
 
 static void fft_radix2_256(float *re, float *im)
 {
@@ -31,20 +31,20 @@ static void fft_radix2_256(float *re, float *im)
 
     for (uint32_t len = 2u; len <= HUM_FFT_N; len <<= 1) {
         const uint32_t half = len >> 1;
-        double w_step_r = 1.0, w_step_i = 0.0;
-        s40_dsp_sin_cos((-2.0 * S40_DSP_PI_D) / (double)len, &w_step_i, &w_step_r);
+        float w_step_r = 1.0f, w_step_i = 0.0f;
+        s40_dsp_sin_cosf((-2.0f * S40_DSP_PI_F) / (float)len, &w_step_i, &w_step_r);
         for (uint32_t start = 0u; start < HUM_FFT_N; start += len) {
-            double wr = 1.0, wi = 0.0;
+            float wr = 1.0f, wi = 0.0f;
             for (uint32_t k = 0u; k < half; k++) {
                 const uint32_t i0 = start + k;
                 const uint32_t i1 = i0 + half;
-                const float tr = (float)((wr * (double)re[i1]) - (wi * (double)im[i1]));
-                const float ti = (float)((wr * (double)im[i1]) + (wi * (double)re[i1]));
+                const float tr = (wr * re[i1]) - (wi * im[i1]);
+                const float ti = (wr * im[i1]) + (wi * re[i1]);
                 re[i1] = re[i0] - tr;
                 im[i1] = im[i0] - ti;
                 re[i0] += tr;
                 im[i0] += ti;
-                const double nwr = (wr * w_step_r) - (wi * w_step_i);
+                const float nwr = (wr * w_step_r) - (wi * w_step_i);
                 wi = (wr * w_step_i) + (wi * w_step_r);
                 wr = nwr;
             }
@@ -83,21 +83,21 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
 {
     float re[HUM_FFT_N];
     float im[HUM_FFT_N];
-    double mean = 0.0;
+    float mean = 0.0f;
     for (uint32_t i = 0u; i < HUM_FFT_N; i++) {
         const float s = hum->ring[(hum->ring_pos + i) & (HUM_FFT_N - 1u)];
         re[i] = s;
         im[i] = 0.0f;
-        mean += (double)s;
+        mean += s;
     }
-    mean /= (double)HUM_FFT_N;
+    mean /= (float)HUM_FFT_N;
 
-    double w_c = 1.0, w_s = 0.0, d_c = 1.0, d_s = 0.0;
-    s40_dsp_sin_cos((2.0 * S40_DSP_PI_D) / (double)HUM_FFT_N, &d_s, &d_c);
+    float w_c = 1.0f, w_s = 0.0f, d_c = 1.0f, d_s = 0.0f;
+    s40_dsp_sin_cosf((2.0f * S40_DSP_PI_F) / (float)HUM_FFT_N, &d_s, &d_c);
     for (uint32_t i = 0u; i < HUM_FFT_N; i++) {
-        const double hann = 0.5 * (1.0 - w_c);
-        re[i] = (float)(((double)re[i] - mean) * hann);
-        const double nc = (w_c * d_c) - (w_s * d_s);
+        const float hann = 0.5f * (1.0f - w_c);
+        re[i] = (re[i] - mean) * hann;
+        const float nc = (w_c * d_c) - (w_s * d_s);
         w_s = (w_c * d_s) + (w_s * d_c);
         w_c = nc;
     }
@@ -106,8 +106,7 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
 
     float mag[34];
     for (uint32_t k = 0u; k < 34u; k++) {
-        mag[k] = (float)s40_dsp_sqrt(((double)re[k] * (double)re[k]) +
-                                      ((double)im[k] * (double)im[k]));
+        mag[k] = s40_dsp_sqrtf((re[k] * re[k]) + (im[k] * im[k]));
     }
 
     uint32_t peak_k = 2u;
@@ -117,18 +116,18 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
         }
     }
 
-    const double l_m1 = s40_dsp_log10((double)mag[peak_k - 1u] + 1.0e-12);
-    const double l_0  = s40_dsp_log10((double)mag[peak_k]      + 1.0e-12);
-    const double l_p1 = s40_dsp_log10((double)mag[peak_k + 1u] + 1.0e-12);
-    const double den  = l_m1 - (2.0 * l_0) + l_p1;
-    double delta = (den < -1.0e-12) ? (0.5 * (l_m1 - l_p1) / den) : 0.0;
-    if (delta < -0.5) delta = -0.5;
-    if (delta >  0.5) delta =  0.5;
+    const float l_m1 = s40_dsp_log10f(mag[peak_k - 1u] + 1.0e-12f);
+    const float l_0  = s40_dsp_log10f(mag[peak_k]      + 1.0e-12f);
+    const float l_p1 = s40_dsp_log10f(mag[peak_k + 1u] + 1.0e-12f);
+    const float den  = l_m1 - (2.0f * l_0) + l_p1;
+    float delta = (den < -1.0e-6f) ? (0.5f * (l_m1 - l_p1) / den) : 0.0f;
+    if (delta < -0.5f) delta = -0.5f;
+    if (delta >  0.5f) delta =  0.5f;
 
-    const float freq_hz = (float)(((double)peak_k + delta) * HUM_DF_HZ);
+    const float freq_hz = ((float)peak_k + delta) * HUM_DF_HZ_F;
     const float med_mag = local_median_mag(mag, peak_k);
-    const float prom_db = (float)(20.0 * s40_dsp_log10(((double)mag[peak_k] + 1.0e-12) /
-                                                       ((double)med_mag + 1.0e-12)));
+    const float prom_db = 20.0f * s40_dsp_log10f((mag[peak_k] + 1.0e-12f) /
+                                                 (med_mag + 1.0e-12f));
     const bool valid_peak = (mag[peak_k] > 0.02f) && (prom_db >= 10.0f) &&
                             (freq_hz >= 40.0f) && (freq_hz <= 600.0f);
 

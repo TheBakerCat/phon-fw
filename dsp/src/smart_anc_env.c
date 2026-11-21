@@ -22,16 +22,16 @@ static inline float run_bq(const float c[5], float st[2], float x)
 static void step_sub_block(s40_smart_anc_dsp_t *st)
 {
     const float inv_n     = 1.0f / (float)SUB_BLOCK_N;
-    const float ff_lf     = (float)s40_dsp_sqrt((double)(st->acc[0] * inv_n));
-    const float fb_lf     = (float)s40_dsp_sqrt((double)(st->acc[1] * inv_n));
-    const float diff_lf   = (float)s40_dsp_sqrt((double)(st->acc[2] * inv_n));
-    const float ff_hf     = (float)s40_dsp_sqrt((double)(st->acc[3] * inv_n));
-    const float ff_hood   = (float)s40_dsp_sqrt((double)(st->acc[4] * inv_n));
-    const float fb_hood   = (float)s40_dsp_sqrt((double)(st->acc[5] * inv_n));
-    const float hood_diff = (float)s40_dsp_sqrt((double)(st->acc[6] * inv_n));
+    const float ff_lf     = s40_dsp_sqrtf(st->acc[0] * inv_n);
+    const float fb_lf     = s40_dsp_sqrtf(st->acc[1] * inv_n);
+    const float diff_lf   = s40_dsp_sqrtf(st->acc[2] * inv_n);
+    const float ff_hf     = s40_dsp_sqrtf(st->acc[3] * inv_n);
+    const float ff_hood   = s40_dsp_sqrtf(st->acc[4] * inv_n);
+    const float fb_hood   = s40_dsp_sqrtf(st->acc[5] * inv_n);
+    const float hood_diff = s40_dsp_sqrtf(st->acc[6] * inv_n);
     const float hood_pk   = st->acc[7];
-    const float ff_talk   = (float)s40_dsp_sqrt((double)(st->acc[8] * inv_n));
-    const float fb_talk   = (float)s40_dsp_sqrt((double)(st->acc[9] * inv_n));
+    const float ff_talk   = s40_dsp_sqrtf(st->acc[8] * inv_n);
+    const float fb_talk   = s40_dsp_sqrtf(st->acc[9] * inv_n);
     memset(st->acc, 0, sizeof(st->acc));
 
     for (uint32_t i = 0u; i < 13u; i++) {
@@ -43,7 +43,7 @@ static void step_sub_block(s40_smart_anc_dsp_t *st)
     st->lf_fb_rms += 0.05f * (fb_lf - st->lf_fb_rms);
     st->hf_ff_rms += ((ff_hf > st->hf_ff_rms) ? 0.055f : 0.004f) * (ff_hf - st->hf_ff_rms);
 
-    const float lf_db = (float)(20.0 * s40_dsp_log10((double)st->lf_ff_rms + 1.0e-6));
+    const float lf_db = 20.0f * s40_dsp_log10f(st->lf_ff_rms + 1.0e-6f);
     if (st->cfg.quiet_room_mode == S40_QR_AUTO) {
         const float min_s = (float)st->cfg.quiet_min_fb_pct * 0.01f;
         const float t     = s40_dsp_clampf((lf_db + 55.0f) / 20.0f, 0.0f, 1.0f);

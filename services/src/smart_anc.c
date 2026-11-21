@@ -28,9 +28,9 @@ typedef struct {
     s40_smart_anc_dsp_t dsp;
     s40_smart_anc_out_t last_out;
     s40_anc_overlay_t   last_ovl;
-    uint32_t            dma_frames, last_evt_dma_frames, last_ovl_ms, last_evt_ms;
-    uint16_t            last_lff, last_rff, last_lfb, last_rfb;
-    uint8_t             last_evt_flags;
+    uint32_t            dma_frames, last_ovl_ms, last_evt_ms;
+    uint16_t            last_lff, last_rff, last_lfb, last_rfb, last_evt_ff, last_evt_fb;
+    uint8_t             last_evt_flags, last_evt_fit;
     s40_anc_mode_t      speak_prior_mode;
     s40_anc_depth_t     speak_prior_depth;
     bool                speak_prior_wind;
@@ -218,16 +218,16 @@ bool s40_smart_anc_tick(uint32_t now_ms)
     }
     push_hw_controls(mode, now_ms, false);
 
-    s40_smart_anc_telem_t t;
-    s40_smart_anc_get_telem(&t);
-    bool flag_chg = (t.state_flags != g_smart.last_evt_flags) && ((now_ms - g_smart.last_evt_ms) >= S40_SMART_EVT_MIN_MS);
-    bool dma_tick = (g_smart.dma_frames != g_smart.last_evt_dma_frames) && ((now_ms - g_smart.last_evt_ms) >= 1000u);
-    if (flag_chg || dma_tick) {
-        g_smart.last_evt_flags = t.state_flags; g_smart.last_evt_dma_frames = g_smart.dma_frames;
-        g_smart.last_evt_ms = now_ms;
-        return true;
-    }
-    return false;
+    s40_smart_anc_telem_t t; s40_fit_calib_status_t fit;
+    s40_smart_anc_get_telem(&t); s40_fit_calib_get_status(&fit);
+    uint16_t d_ff = (t.eff_ff_q14 > g_smart.last_evt_ff) ? (uint16_t)(t.eff_ff_q14 - g_smart.last_evt_ff) : (uint16_t)(g_smart.last_evt_ff - t.eff_ff_q14);
+    uint16_t d_fb = (t.eff_fb_q14 > g_smart.last_evt_fb) ? (uint16_t)(t.eff_fb_q14 - g_smart.last_evt_fb) : (uint16_t)(g_smart.last_evt_fb - t.eff_fb_q14);
+    bool flag_chg = (t.state_flags != g_smart.last_evt_flags || fit.fit_state != g_smart.last_evt_fit) && ((now_ms - g_smart.last_evt_ms) >= S40_SMART_EVT_MIN_MS);
+    bool gain_chg = (d_ff >= 1024u || d_fb >= 1024u) && ((now_ms - g_smart.last_evt_ms) >= 1000u);
+    if (!flag_chg && !gain_chg) { return false; }
+    g_smart.last_evt_flags = t.state_flags; g_smart.last_evt_fit = fit.fit_state;
+    g_smart.last_evt_ff = t.eff_ff_q14; g_smart.last_evt_fb = t.eff_fb_q14; g_smart.last_evt_ms = now_ms;
+    return true;
 }
 
 void s40_smart_anc_get_telem(s40_smart_anc_telem_t *out)

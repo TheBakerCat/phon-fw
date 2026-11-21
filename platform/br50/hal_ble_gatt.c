@@ -84,11 +84,15 @@ static uint16_t s40_att_read_cb(void *hdl, uint16_t con_handle, uint16_t att_han
         return (offset == 0u) ? 1u : 0u;
     }
     if (att_handle == S40_ATT_HDL_CMD_VAL || att_handle == S40_ATT_HDL_EVT_VAL) {
-        const uint8_t *src = (att_handle == S40_ATT_HDL_CMD_VAL) ? g_last_rsp : g_last_evt;
-        const uint16_t tot = (att_handle == S40_ATT_HDL_CMD_VAL) ? g_last_rsp_n : g_last_evt_n;
+        uint8_t snap[512]; uint16_t tot = 0u;
+        s40_br50_ble_state_lock();
+        tot = (att_handle == S40_ATT_HDL_CMD_VAL) ? g_last_rsp_n : g_last_evt_n;
+        if (tot > sizeof(snap)) { tot = (uint16_t)sizeof(snap); }
+        if (tot > 0u) { memcpy(snap, (att_handle == S40_ATT_HDL_CMD_VAL) ? g_last_rsp : g_last_evt, tot); }
+        s40_br50_ble_state_unlock();
         if (offset >= tot) { return 0u; }
         uint16_t rem = (uint16_t)(tot - offset);
-        if (buffer != NULL) { if (rem > buffer_size) { rem = buffer_size; } memcpy(buffer, &src[offset], rem); }
+        if (buffer != NULL) { if (rem > buffer_size) { rem = buffer_size; } memcpy(buffer, &snap[offset], rem); }
         return rem;
     }
     uint16_t ccc = (att_handle == S40_ATT_HDL_BAS_CCC) ? g_ccc_bas
@@ -233,24 +237,22 @@ void s40_hal_bt_notify_battery_1pct(uint8_t pct)
 int s40_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint16_t len)
 {
     if ((len > 0u && payload == NULL) || len > 240u) { return S40_ERR_ARG; }
-    const uint16_t plen = (uint16_t)(1u + len);
-    g_last_evt[0] = 0x53u; g_last_evt[1] = 0x34u; g_last_evt[2] = 0x01u;
-    g_last_evt[3] = ++g_evt_seq; g_last_evt[4] = 0x7Fu;
-    g_last_evt[5] = (uint8_t)(plen & 0xFFu); g_last_evt[6] = (uint8_t)((plen >> 8u) & 0xFFu);
-    g_last_evt[7] = evt_id;
-    if (len > 0u) { memcpy(&g_last_evt[8], payload, len); }
+    uint8_t pkt[256];
+    const uint16_t plen = (uint16_t)(1u + len), pkt_n = (uint16_t)(9u + plen);
+    pkt[0] = 0x53u; pkt[1] = 0x34u; pkt[2] = 0x01u; pkt[4] = 0x7Fu;
+    pkt[5] = (uint8_t)(plen & 0xFFu); pkt[6] = (uint8_t)((plen >> 8u) & 0xFFu); pkt[7] = evt_id;
+    if (len > 0u) { memcpy(&pkt[8], payload, len); }
+    s40_br50_ble_state_lock();
+    pkt[3] = ++g_evt_seq;
     uint16_t crc = 0xFFFFu;
     for (size_t i = 0u; i < (size_t)(7u + plen); ++i) {
-        crc ^= (uint16_t)((uint16_t)g_last_evt[i] << 8u);
+        crc ^= (uint16_t)((uint16_t)pkt[i] << 8u);
         for (uint8_t b = 0u; b < 8u; ++b) { crc = ((crc & 0x8000u) != 0u) ? (uint16_t)((crc << 1u) ^ 0x1021u) : (uint16_t)(crc << 1u); }
     }
-    g_last_evt[7u + plen] = (uint8_t)(crc & 0xFFu);
-    g_last_evt[8u + plen] = (uint8_t)((crc >> 8u) & 0xFFu);
-    g_last_evt_n = (uint16_t)(9u + plen);
-    s40_br50_ble_state_lock();
+    pkt[7u + plen] = (uint8_t)(crc & 0xFFu); pkt[8u + plen] = (uint8_t)((crc >> 8u) & 0xFFu);
+    memcpy(g_last_evt, pkt, pkt_n); g_last_evt_n = pkt_n;
     void *hdl = (g_ble_state_ready && (g_ccc_evt & 0x0001u) != 0u) ? g_ble_hdl : NULL;
     s40_br50_ble_state_unlock();
     if (hdl == NULL) { return S40_ERR_STATE; }
-    return (app_ble_att_send_data(hdl, S40_ATT_HDL_EVT_VAL, g_last_evt, g_last_evt_n, ATT_OP_NOTIFY) == BLE_CMD_RET_SUCESS)
-         ? S40_OK : S40_ERR_IO;
+    return (app_ble_att_send_data(hdl, S40_ATT_HDL_EVT_VAL, pkt, pkt_n, ATT_OP_NOTIFY) == BLE_CMD_RET_SUCESS) ? S40_OK : S40_ERR_IO;
 }

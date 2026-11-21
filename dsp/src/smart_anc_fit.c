@@ -7,8 +7,10 @@
 #include "dsp_math.h"
 #include <string.h>
 
+#define S40_FIT_DECIM 16u
+
 static const double k_fit_freqs_hz[S40_FIT_NUM_TONES] = { 55.0, 95.0, 155.0, 245.0 };
-static const double k_fit_weights[S40_FIT_NUM_TONES]  = { 0.35, 0.35, 0.20, 0.10 };
+static const float  k_fit_weights[S40_FIT_NUM_TONES]  = { 0.35f, 0.35f, 0.20f, 0.10f };
 
 void s40_fit_dsp_init(s40_fit_dsp_t *st)
 {
@@ -16,11 +18,12 @@ void s40_fit_dsp_init(s40_fit_dsp_t *st)
         return;
     }
     memset(st, 0, sizeof(*st));
+    const double fs_dec = (double)S40_SMART_ANC_FS_HZ / (double)S40_FIT_DECIM;
     for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
         double c = 1.0;
-        const double w = (2.0 * S40_DSP_PI_D * k_fit_freqs_hz[k]) / (double)S40_SMART_ANC_FS_HZ;
+        const double w = (2.0 * S40_DSP_PI_D * k_fit_freqs_hz[k]) / fs_dec;
         s40_dsp_sin_cos(w, NULL, &c);
-        st->coeff[k] = 2.0 * c;
+        st->coeff[k] = (float)(2.0 * c);
     }
 }
 
@@ -81,25 +84,33 @@ void s40_fit_dsp_feed_4ch(s40_fit_dsp_t *st,
     if (st == NULL || frames == 0u) {
         return;
     }
-    const double inv_s16 = 1.0 / 32768.0;
+    const float dec_scale = 1.0f / ((float)S40_FIT_DECIM * 32768.0f);
     for (size_t n = 0u; n < frames; n++) {
-        const double lf = (lff != NULL) ? ((double)lff[n] * inv_s16) : 0.0;
-        const double rf = (rff != NULL) ? ((double)rff[n] * inv_s16) : 0.0;
-        const double lb = (lfb != NULL) ? ((double)lfb[n] * inv_s16) : 0.0;
-        const double rb = (rfb != NULL) ? ((double)rfb[n] * inv_s16) : 0.0;
+        const int32_t lf = (lff != NULL) ? (int32_t)lff[n] : 0;
+        const int32_t rf = (rff != NULL) ? (int32_t)rff[n] : 0;
+        st->ff_sq_raw += (uint64_t)(((int64_t)lf * lf) + ((int64_t)rf * rf));
 
-        st->ff_sq_sum += 0.5 * ((lf * lf) + (rf * rf));
-        st->fb_sq_sum += 0.5 * ((lb * lb) + (rb * rb));
+        st->dec_lfb_acc += (lfb != NULL) ? (int32_t)lfb[n] : 0;
+        st->dec_rfb_acc += (rfb != NULL) ? (int32_t)rfb[n] : 0;
+        st->dec_cnt++;
+        if (st->dec_cnt >= S40_FIT_DECIM) {
+            const float lb = (float)st->dec_lfb_acc * dec_scale;
+            const float rb = (float)st->dec_rfb_acc * dec_scale;
+            st->dec_lfb_acc = 0;
+            st->dec_rfb_acc = 0;
+            st->dec_cnt     = 0u;
+            st->dec_frames++;
 
-        for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
-            const double c   = st->coeff[k];
-            const double sl0 = lb + (c * st->s1_l[k]) - st->s2_l[k];
-            st->s2_l[k]      = st->s1_l[k];
-            st->s1_l[k]      = sl0;
+            for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
+                const float c   = st->coeff[k];
+                const float sl0 = lb + (c * st->s1_l[k]) - st->s2_l[k];
+                st->s2_l[k]     = st->s1_l[k];
+                st->s1_l[k]     = sl0;
 
-            const double sr0 = rb + (c * st->s1_r[k]) - st->s2_r[k];
-            st->s2_r[k]      = st->s1_r[k];
-            st->s1_r[k]      = sr0;
+                const float sr0 = rb + (c * st->s1_r[k]) - st->s2_r[k];
+                st->s2_r[k]     = st->s1_r[k];
+                st->s1_r[k]     = sr0;
+            }
         }
     }
     st->frame_count += (uint32_t)frames;
@@ -107,23 +118,29 @@ void s40_fit_dsp_feed_4ch(s40_fit_dsp_t *st,
 
 static void extract_mags(const s40_fit_dsp_t *st, float out_l[4], float out_r[4])
 {
-    const double scale = 2.0 / (double)st->frame_count;
+    if (st->dec_frames == 0u) {
+        memset(out_l, 0, sizeof(float) * 4u);
+        memset(out_r, 0, sizeof(float) * 4u);
+        return;
+    }
+    const float scale = 2.0f / (float)st->dec_frames;
     for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
-        const double c   = st->coeff[k];
-        const double ml2 = (st->s1_l[k] * st->s1_l[k]) + (st->s2_l[k] * st->s2_l[k]) -
-                           (c * st->s1_l[k] * st->s2_l[k]);
-        const double mr2 = (st->s1_r[k] * st->s1_r[k]) + (st->s2_r[k] * st->s2_r[k]) -
-                           (c * st->s1_r[k] * st->s2_r[k]);
-        out_l[k] = (float)(scale * s40_dsp_sqrt((ml2 > 0.0) ? ml2 : 0.0));
-        out_r[k] = (float)(scale * s40_dsp_sqrt((mr2 > 0.0) ? mr2 : 0.0));
+        const float c   = st->coeff[k];
+        const float ml2 = (st->s1_l[k] * st->s1_l[k]) + (st->s2_l[k] * st->s2_l[k]) -
+                          (c * st->s1_l[k] * st->s2_l[k]);
+        const float mr2 = (st->s1_r[k] * st->s1_r[k]) + (st->s2_r[k] * st->s2_r[k]) -
+                          (c * st->s1_r[k] * st->s2_r[k]);
+        out_l[k] = scale * s40_dsp_sqrtf((ml2 > 0.0f) ? ml2 : 0.0f);
+        out_r[k] = scale * s40_dsp_sqrtf((mr2 > 0.0f) ? mr2 : 0.0f);
     }
 }
 
 static bool env_is_noisy(const s40_fit_dsp_t *st)
 {
-    const double rms2 = st->ff_sq_sum / (double)st->frame_count;
-    const double db   = 10.0 * s40_dsp_log10(rms2 + 1.0e-12);
-    return db > -32.0;
+    const float rms2 = (float)st->ff_sq_raw /
+                       (2.0f * (float)st->frame_count * 32768.0f * 32768.0f);
+    const float db   = 10.0f * s40_dsp_log10f(rms2 + 1.0e-12f);
+    return db > -32.0f;
 }
 
 int s40_fit_dsp_finish_ref(const s40_fit_dsp_t *st, s40_fit_ref_t *out_ref, bool *out_noisy)
@@ -144,22 +161,22 @@ static void eval_ear(const float cur[4], const float ref[4], uint8_t cap_x10,
                      bool comp_en, bool noisy,
                      uint8_t *out_score, int16_t *out_leak_x10, uint8_t *out_comp_x10)
 {
-    double delta_db = 0.0;
+    float delta_db = 0.0f;
     for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
-        const double ratio = ((double)cur[k] + 1.0e-6) / ((double)ref[k] + 1.0e-6);
-        delta_db += k_fit_weights[k] * 20.0 * s40_dsp_log10(ratio);
+        const float ratio = (cur[k] + 1.0e-6f) / (ref[k] + 1.0e-6f);
+        delta_db += k_fit_weights[k] * 20.0f * s40_dsp_log10f(ratio);
     }
-    if (delta_db < -24.0) delta_db = -24.0;
-    if (delta_db >  12.0) delta_db =  12.0;
-    *out_leak_x10 = (int16_t)(delta_db * 10.0 + ((delta_db >= 0.0) ? 0.5 : -0.5));
+    if (delta_db < -24.0f) delta_db = -24.0f;
+    if (delta_db >  12.0f) delta_db =  12.0f;
+    *out_leak_x10 = (int16_t)(delta_db * 10.0f + ((delta_db >= 0.0f) ? 0.5f : -0.5f));
 
-    const double sc = ((delta_db + 15.0) / 14.0) * 100.0;
-    *out_score = (uint8_t)((sc <= 0.0) ? 0 : ((sc >= 100.0) ? 100 : (int)(sc + 0.5)));
+    const float sc = ((delta_db + 15.0f) / 14.0f) * 100.0f;
+    *out_score = (uint8_t)((sc <= 0.0f) ? 0 : ((sc >= 100.0f) ? 100 : (int)(sc + 0.5f)));
 
     uint8_t comp = 0u;
-    if (comp_en && !noisy && delta_db < -1.0) {
-        const double boost_x10 = (-delta_db) * 7.5;
-        const int    bi        = (int)(boost_x10 + 0.5);
+    if (comp_en && !noisy && delta_db < -1.0f) {
+        const float boost_x10 = (-delta_db) * 7.5f;
+        const int   bi        = (int)(boost_x10 + 0.5f);
         comp = (uint8_t)((bi <= 0) ? 0 : ((bi >= (int)cap_x10) ? cap_x10 : (uint8_t)bi));
     }
     *out_comp_x10 = comp;

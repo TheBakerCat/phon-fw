@@ -214,7 +214,7 @@ typedef struct {
 #define S40_CODEC_MASK_LC3_BIS  (1u << 4)
 #define S40_CODEC_MASK_HFP_MSBC (1u << 5)
 #define S40_CODEC_MASK_UAC_PCM  (1u << 6)
-#define S40_S40_SUPPORTED_CODECS 0x7Fu
+#define S40_S40_SUPPORTED_CODECS 0x3Fu
 
 #define S40_CAP_FEAT_SINGLE_BATTERY       (1ULL << 0)
 #define S40_CAP_FEAT_ANC_FIXED            (1ULL << 2)

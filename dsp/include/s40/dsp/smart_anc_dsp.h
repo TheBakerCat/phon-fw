@@ -128,13 +128,16 @@ typedef struct {
 } s40_smart_anc_dsp_t;
 
 typedef struct {
-    double   s1_l[S40_FIT_NUM_TONES];
-    double   s2_l[S40_FIT_NUM_TONES];
-    double   s1_r[S40_FIT_NUM_TONES];
-    double   s2_r[S40_FIT_NUM_TONES];
-    double   coeff[S40_FIT_NUM_TONES];
-    double   ff_sq_sum;
-    double   fb_sq_sum;
+    float    s1_l[S40_FIT_NUM_TONES];
+    float    s2_l[S40_FIT_NUM_TONES];
+    float    s1_r[S40_FIT_NUM_TONES];
+    float    s2_r[S40_FIT_NUM_TONES];
+    float    coeff[S40_FIT_NUM_TONES];
+    uint64_t ff_sq_raw;
+    int32_t  dec_lfb_acc;
+    int32_t  dec_rfb_acc;
+    uint8_t  dec_cnt;
+    uint32_t dec_frames;
     uint32_t frame_count;
 } s40_fit_dsp_t;
 

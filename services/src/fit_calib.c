@@ -20,7 +20,7 @@
 #define S40_FIT_PROBE_FRAMES    43200u /* 900 ms @ 48 kHz */
 #define S40_FIT_CHUNK_FRAMES    256u
 #define S40_FIT_MIN_DMA_FRAMES  256u
-#define S40_FIT_PREFILL_FRAMES  1024u
+#define S40_FIT_PREFILL_FRAMES  2400u
 
 typedef struct {
     bool           initialized;
