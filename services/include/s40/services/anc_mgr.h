@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "s40/hal/audio_hw.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,9 +42,23 @@ typedef enum {
     S40_ANC_DEPTH_DEEP     = 3
 } s40_anc_depth_t;
 
+typedef struct {
+    int gains_result;
+    int coefficients_result;
+    bool backend_ready;
+    s40_anc_vfs_record_t gains_vfs;
+    s40_anc_vfs_record_t coefficients_vfs;
+    s40_anc_db_record_t gains_db;
+    s40_anc_db_record_t coefficients_db;
+    int coeff_layout_result;
+    s40_anc_coeff_layout_t coeff_layout;
+} s40_anc_diag_t;
+
 int s40_anc_mgr_init(void);
+void s40_anc_get_diagnostics(s40_anc_diag_t *diag);
 int s40_anc_verify_and_migrate_gains(uint8_t *ancif_256b);
 int s40_anc_verify_coeff_partition(const uint8_t *ancif1_buf, size_t len);
+int s40_anc_check_coeff_layout(const uint8_t *payload, size_t len, s40_anc_coeff_layout_t *layout);
 
 int s40_anc_set_mode(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise_cancel);
 s40_anc_mode_t s40_anc_get_mode(void);
