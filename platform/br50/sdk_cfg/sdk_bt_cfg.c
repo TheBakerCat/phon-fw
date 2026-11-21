@@ -14,14 +14,10 @@
 #include "syscfg_id.h"
 #include "btstack/le/ble_api.h"
 
-/* JieLi emits Connection Complete via the privacy path only after privacy setup. */
+/* Non-LEA BLE GATT slave features; omit LL_FEAT_CONN_PARAM_REQ_PROC (bit 1) since btstack does not reply to LL_CONNECTION_PARAM_REQ. */
 #define S40_CLEAN_LE_FEATURES_MASK ( \
-    (UINT64_C(1) << 0)  | (UINT64_C(1) << 1)  | (UINT64_C(1) << 2)  | \
-    (UINT64_C(1) << 3)  | (UINT64_C(1) << 4)  | (UINT64_C(1) << 5)  | \
-    (UINT64_C(1) << 8)  | (UINT64_C(1) << 12) | \
-    (UINT64_C(1) << 13) | (UINT64_C(1) << 14) | (UINT64_C(1) << 25) | \
-    (UINT64_C(1) << 29) | (UINT64_C(1) << 31) | (UINT64_C(1) << 32) | \
-    (UINT64_C(1) << 36) | (UINT64_C(1) << 39) )
+    (UINT64_C(1) << 0)  | (UINT64_C(1) << 5)  | (UINT64_C(1) << 8)  | \
+    (UINT64_C(1) << 12) | (UINT64_C(1) << 14) | (UINT64_C(1) << 39) )
 
 /* 1. Controller & Stack Modules: Full Classic + LE active with ZERO RCSP/SPP */
 const int config_btctler_modules                        = 0x03; /* CLASSIC | LE */

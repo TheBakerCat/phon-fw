@@ -84,6 +84,7 @@ static void push_hw_controls(s40_anc_mode_t mode, uint32_t now_ms, bool force)
 {
     if (mode == S40_ANC_OFF) { g_smart.has_gains = false; g_smart.has_ovl = false; return; }
     if (g_smart.drc_dirty) { apply_drc_hw(); }
+    if (s40_fit_calib_is_running()) { (void)s40_hal_anc_set_channel_gains_q14(0u, 0u, 0u, 0u); g_smart.has_gains = false; return; }
 
     uint16_t lff = g_smart.last_out.eff_lff_q14, rff = g_smart.last_out.eff_rff_q14;
     uint16_t lfb = g_smart.last_out.eff_lfb_q14, rfb = g_smart.last_out.eff_rfb_q14;
@@ -186,8 +187,8 @@ bool s40_smart_anc_tick(uint32_t now_ms)
     if (want_dma) { g_smart.dma_on = (s40_hal_anc_dma_enable(true) == S40_OK); }
     else if (g_smart.dma_on) { (void)s40_hal_anc_dma_enable(false); g_smart.dma_on = false; }
 
-    bool anc_on = (mode == S40_ANC_ON || mode == S40_ANC_ADAPTIVE);
-    bool trans_on = (mode == S40_ANC_TRANSPARENCY);
+    bool anc_on = (mode == S40_ANC_ON || mode == S40_ANC_ADAPTIVE), trans_on = (mode == S40_ANC_TRANSPARENCY);
+    bool fit_run = s40_fit_calib_is_running();
     size_t chunks = 0u;
     if (g_smart.dma_on) {
         int16_t lff[S40_SMART_DMA_CHUNK], lfb[S40_SMART_DMA_CHUNK], rff[S40_SMART_DMA_CHUNK], rfb[S40_SMART_DMA_CHUNK];
@@ -195,14 +196,12 @@ bool s40_smart_anc_tick(uint32_t now_ms)
             size_t got = s40_hal_anc_dma_read_4ch(lff, lfb, rff, rfb, S40_SMART_DMA_CHUNK);
             if (got == 0u) { break; }
             g_smart.dma_frames += (uint32_t)got;
-            if (s40_fit_calib_is_running()) { s40_fit_calib_feed_dma_4ch(lff, lfb, rff, rfb, got); }
-            s40_smart_anc_dsp_process_4ch(&g_smart.dsp, lff, lfb, rff, rfb, got, anc_on, trans_on, &g_smart.last_out);
+            if (fit_run) { s40_fit_calib_feed_dma_4ch(lff, lfb, rff, rfb, got); }
+            else { s40_smart_anc_dsp_process_4ch(&g_smart.dsp, lff, lfb, rff, rfb, got, anc_on, trans_on, &g_smart.last_out); }
             chunks++;
         }
     }
-    if (chunks == 0u) {
-        s40_smart_anc_dsp_process_4ch(&g_smart.dsp, NULL, NULL, NULL, NULL, 0u, anc_on, trans_on, &g_smart.last_out);
-    }
+    if (chunks == 0u && !fit_run) { s40_smart_anc_dsp_process_4ch(&g_smart.dsp, NULL, NULL, NULL, NULL, 0u, anc_on, trans_on, &g_smart.last_out); }
     s40_fit_calib_tick(now_ms);
 
     if (!g_smart.speak_holding && g_smart.cfg.speak_to_chat_en != 0u &&

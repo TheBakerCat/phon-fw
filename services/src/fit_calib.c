@@ -12,6 +12,7 @@
 #include "s40/services/audio_router.h"
 #include "s40/services/bt_audio_mgr.h"
 #include "s40/hal/audio_hw.h"
+#include "s40/hal/pm.h"
 #include "s40/hal/types.h"
 
 #include <string.h>
@@ -21,6 +22,8 @@
 #define S40_FIT_CHUNK_FRAMES    256u
 #define S40_FIT_MIN_DMA_FRAMES  256u
 #define S40_FIT_PREFILL_FRAMES  2400u
+#define S40_FIT_CAPT_DELAY_MS   160u   /* Wait for ANC fade=0 + DAC prefill/fade-in */
+#define S40_FIT_DONE_MS         960u
 
 typedef struct {
     bool           initialized;
@@ -92,7 +95,8 @@ bool s40_fit_calib_is_running(void)
 void s40_fit_calib_feed_dma_4ch(const int16_t *lff, const int16_t *lfb,
                                 const int16_t *rff, const int16_t *rfb, size_t frames)
 {
-    if (g_fit.initialized && g_fit.active && g_fit.cue_open) {
+    if (g_fit.initialized && g_fit.active && g_fit.cue_open &&
+        (s40_hal_uptime_ms() - g_fit.start_ms) >= S40_FIT_CAPT_DELAY_MS) {
         s40_fit_dsp_feed_4ch(&g_fit.dsp, lff, lfb, rff, rfb, frames);
     }
 }
@@ -162,6 +166,7 @@ int s40_fit_calib_cmd(uint8_t action, bool comp_enabled, uint8_t max_boost_db_x1
     }
 
     s40_fit_dsp_init(&g_fit.dsp);
+    (void)s40_hal_anc_set_channel_gains_q14(0u, 0u, 0u, 0u);
     g_fit.active      = true;
     g_fit.capture_ref = (action == S40_FIT_CMD_CAPTURE_REF);
     g_fit.cue_open    = false;
@@ -208,8 +213,7 @@ void s40_fit_calib_tick(uint32_t now_ms)
         g_fit.sent_frames += (uint32_t)n;
     }
 
-    if (g_fit.sent_frames >= S40_FIT_PROBE_FRAMES &&
-        (elapsed_ms >= 920u || g_fit.dsp.frame_count >= 40000u)) {
+    if (g_fit.sent_frames >= S40_FIT_PROBE_FRAMES && elapsed_ms >= S40_FIT_DONE_MS) {
         s40_hal_audio_end_cue();
         g_fit.cue_open = false;
         g_fit.active = false;

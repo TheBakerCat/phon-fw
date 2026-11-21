@@ -16,8 +16,9 @@
 extern "C" {
 #endif
 
-#define S40_SMART_ANC_FS_HZ 46875u
-#define S40_FIT_NUM_TONES   4u
+#define S40_SMART_ANC_FS_HZ    46875u
+#define S40_FIT_NUM_TONES      4u
+#define S40_FIT_WIN_DEC_FRAMES 1792u
 
 enum {
     S40_QR_MANUAL_GEEK = 0,
@@ -133,6 +134,11 @@ typedef struct {
     float    s1_r[S40_FIT_NUM_TONES];
     float    s2_r[S40_FIT_NUM_TONES];
     float    coeff[S40_FIT_NUM_TONES];
+    float    win_c;
+    float    win_s;
+    float    win_dc;
+    float    win_ds;
+    float    win_sum;
     uint64_t ff_sq_raw;
     int32_t  dec_lfb_acc;
     int32_t  dec_rfb_acc;

@@ -25,6 +25,11 @@ void s40_fit_dsp_init(s40_fit_dsp_t *st)
         s40_dsp_sin_cos(w, NULL, &c);
         st->coeff[k] = (float)(2.0 * c);
     }
+    const float w_win = (2.0f * S40_DSP_PI_F) / (float)S40_FIT_WIN_DEC_FRAMES;
+    st->win_c = 1.0f;
+    st->win_s = 0.0f;
+    s40_dsp_sin_cosf(w_win, &st->win_ds, &st->win_dc);
+    st->win_sum = 0.0f;
 }
 
 void s40_fit_dsp_synth_probe_stereo(uint32_t sample_index_start, uint32_t sr_hz,
@@ -99,17 +104,26 @@ void s40_fit_dsp_feed_4ch(s40_fit_dsp_t *st,
             st->dec_lfb_acc = 0;
             st->dec_rfb_acc = 0;
             st->dec_cnt     = 0u;
-            st->dec_frames++;
+            if (st->dec_frames < S40_FIT_WIN_DEC_FRAMES) {
+                const float w  = 0.5f * (1.0f - st->win_c);
+                const float nc = (st->win_c * st->win_dc) - (st->win_s * st->win_ds);
+                st->win_s = (st->win_s * st->win_dc) + (st->win_c * st->win_ds);
+                st->win_c = nc;
+                st->win_sum += w;
+                st->dec_frames++;
 
-            for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
-                const float c   = st->coeff[k];
-                const float sl0 = lb + (c * st->s1_l[k]) - st->s2_l[k];
-                st->s2_l[k]     = st->s1_l[k];
-                st->s1_l[k]     = sl0;
+                const float lbw = lb * w;
+                const float rbw = rb * w;
+                for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
+                    const float c   = st->coeff[k];
+                    const float sl0 = lbw + (c * st->s1_l[k]) - st->s2_l[k];
+                    st->s2_l[k]     = st->s1_l[k];
+                    st->s1_l[k]     = sl0;
 
-                const float sr0 = rb + (c * st->s1_r[k]) - st->s2_r[k];
-                st->s2_r[k]     = st->s1_r[k];
-                st->s1_r[k]     = sr0;
+                    const float sr0 = rbw + (c * st->s1_r[k]) - st->s2_r[k];
+                    st->s2_r[k]     = st->s1_r[k];
+                    st->s1_r[k]     = sr0;
+                }
             }
         }
     }
@@ -118,12 +132,12 @@ void s40_fit_dsp_feed_4ch(s40_fit_dsp_t *st,
 
 static void extract_mags(const s40_fit_dsp_t *st, float out_l[4], float out_r[4])
 {
-    if (st->dec_frames == 0u) {
+    if (st->dec_frames == 0u || st->win_sum <= 1.0e-3f) {
         memset(out_l, 0, sizeof(float) * 4u);
         memset(out_r, 0, sizeof(float) * 4u);
         return;
     }
-    const float scale = 2.0f / (float)st->dec_frames;
+    const float scale = 2.0f / st->win_sum;
     for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
         const float c   = st->coeff[k];
         const float ml2 = (st->s1_l[k] * st->s1_l[k]) + (st->s2_l[k] * st->s2_l[k]) -
@@ -170,11 +184,11 @@ static void eval_ear(const float cur[4], const float ref[4], uint8_t cap_x10,
     if (delta_db >  12.0f) delta_db =  12.0f;
     *out_leak_x10 = (int16_t)(delta_db * 10.0f + ((delta_db >= 0.0f) ? 0.5f : -0.5f));
 
-    const float sc = ((delta_db + 15.0f) / 14.0f) * 100.0f;
+    const float sc = ((delta_db + 15.0f) / 13.8f) * 100.0f;
     *out_score = (uint8_t)((sc <= 0.0f) ? 0 : ((sc >= 100.0f) ? 100 : (int)(sc + 0.5f)));
 
     uint8_t comp = 0u;
-    if (comp_en && !noisy && delta_db < -1.0f) {
+    if (comp_en && !noisy && delta_db < -1.2f) {
         const float boost_x10 = (-delta_db) * 7.5f;
         const int   bi        = (int)(boost_x10 + 0.5f);
         comp = (uint8_t)((bi <= 0) ? 0 : ((bi >= (int)cap_x10) ? cap_x10 : (uint8_t)bi));
