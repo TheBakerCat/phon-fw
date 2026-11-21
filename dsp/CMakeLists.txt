@@ -3,6 +3,7 @@ add_library(s40_dsp STATIC
     src/s40_driver_curve.c
     src/peq_engine.c
     src/peq_df2t_ref.c
+    src/pcm.c
     src/cue_synth.c
     src/head_gestures.c
 )

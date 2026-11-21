@@ -117,10 +117,23 @@ int s40_peq_get_band(uint8_t channel_mask, uint8_t band_idx, s40_peq_band_t *out
     return S40_PEQ_ERR_ARG;
 }
 
+static bool profile_fits(bool factory)
+{
+    if (!factory) { return true; }
+    unsigned left = S40_DRIVER_COMP_ACTIVE_BANDS;
+    unsigned right = S40_DRIVER_COMP_ACTIVE_BANDS;
+    for (unsigned band = 0u; band < S40_PEQ_MAX_BANDS; ++band) {
+        left += g_s40_peq.user_l[band].enabled != 0u;
+        right += g_s40_peq.user_r[band].enabled != 0u;
+    }
+    return left <= S40_PEQ_MAX_BANDS && right <= S40_PEQ_MAX_BANDS;
+}
+
 int s40_peq_commit(uint32_t sample_rate_hz)
 {
     s40_peq_ensure_init();
     if (sample_rate_hz < 8000u || sample_rate_hz > 192000u) return S40_PEQ_ERR_ARG;
+    if (!profile_fits(g_s40_peq.driver_comp_enabled)) { return S40_PEQ_ERR_ARG; }
     const bool sr_changed = (sample_rate_hz != g_s40_peq.sample_rate_hz);
     if (g_s40_peq.has_streamed && !sr_changed) {
         snapshot_xfade();
@@ -147,6 +160,26 @@ bool s40_peq_get_driver_comp_enabled(void) { s40_peq_ensure_init(); return g_s40
 uint32_t s40_peq_get_sample_rate(void) { s40_peq_ensure_init(); return g_s40_peq.sample_rate_hz; }
 const float (*s40_peq_get_slots_l(void))[5] { s40_peq_ensure_init(); return g_s40_peq.slots_l; }
 const float (*s40_peq_get_slots_r(void))[5] { s40_peq_ensure_init(); return g_s40_peq.slots_r; }
+const float (*s40_peq_get_driver_slots(void))[5] { s40_peq_ensure_init(); return g_s40_peq.stage1_sos; }
+
+size_t s40_peq_pack_slots(float (*out)[5], const float (*driver)[5], size_t driver_count,
+                         const float (*user)[5], size_t capacity)
+{
+    static const float unity[5] = { 1.0f };
+    size_t used = 0u;
+    const size_t user_count = user != NULL ? capacity : 0u;
+    for (size_t i = 0u; i < driver_count + user_count; ++i) {
+        const float *sos = i < driver_count ? driver[i] : user[i - driver_count];
+        if (sos[0] == 1.0f && sos[1] == 0.0f && sos[2] == 0.0f &&
+            sos[3] == 0.0f && sos[4] == 0.0f) { continue; }
+        if (out != NULL && used < capacity) { memcpy(out[used], sos, sizeof(unity)); }
+        ++used;
+    }
+    if (out != NULL) {
+        for (size_t i = used; i < capacity; ++i) { memcpy(out[i], unity, sizeof(unity)); }
+    }
+    return used;
+}
 
 int s40_peq_read_slot_sos(bool right_ch, uint8_t band_idx, float out_sos[5])
 {

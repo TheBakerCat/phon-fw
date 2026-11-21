@@ -6,7 +6,7 @@
  *
  * Pure DSP package (zero hardware dependencies):
  *   - Stage 1: Verbatim 12-band S40 v1.0.3.0 acoustic driver compensation
- *   - Stage 2: 64-band L/R independent user PEQ with 0.45 * Fs Nyquist guard
+ *   - User and factory filters share 64 sections per channel
  *   - 64-frame raised-cosine glitch-free live crossfade
  *   - Reference Direct-Form II Transposed (DF2T) IEEE-754 float processor
  */
@@ -19,6 +19,7 @@ extern "C" {
 
 #define S40_PEQ_MAX_BANDS               64u
 #define S40_DRIVER_COMP_BANDS           12u
+#define S40_DRIVER_COMP_ACTIVE_BANDS    10u
 #define S40_DRIVER_COMP_GLOBAL_GAIN_DB  (-6.00f)
 #define S40_PEQ_XFADE_FRAMES            64u
 
@@ -49,6 +50,10 @@ uint32_t s40_peq_get_sample_rate(void);
 /* 64-section L/R SOS arrays ready for s40_hal_eq_push_slots() */
 const float (*s40_peq_get_slots_l(void))[5];
 const float (*s40_peq_get_slots_r(void))[5];
+const float (*s40_peq_get_driver_slots(void))[5];
+/* Pack factory then user sections. A NULL output counts sections without writing. */
+size_t s40_peq_pack_slots(float (*out)[5], const float (*driver)[5], size_t driver_count,
+                         const float (*user)[5], size_t capacity);
 int          s40_peq_read_slot_sos(bool right_ch, uint8_t band_idx, float out_sos[5]);
 
 /* Reference DF2T float processor (Stage 1 + Stage 2 + preamp + 64-frame xfade) */

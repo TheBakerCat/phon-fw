@@ -10,7 +10,7 @@
 
 ---
 
-## 1. Two-Stage DSP Architecture & Differential `DAC_MODE_DIFF` Hardware Pipeline
+## 1. Media DSP Architecture & Differential `DAC_MODE_DIFF` Hardware Pipeline
 
 ### 1.1 Why Stock S40 Custom EQ Was Broken — And How `s40-firmware` Fixes It
 
@@ -25,17 +25,28 @@ In stock S40 firmware (`v1.0.3.0`), both factory acoustic voicing and user prese
 flowchart LR
     subgraph Inputs["Unified 24-Bit (Q23) Media Mixer"]
         A2DP["A2DP (LDAC 96k / AAC / SBC)"] --> MIX["MIXER (0xE62A)\n32-bit Q23"]
-        LEA["LE Audio (2-CIS / 2-BIS LC3)"] --> MIX
         UAC["USB-C UAC (48/96k 24-bit)"] --> MIX
         LIN["3.5mm Line-In"] --> MIX
     end
 
-    MIX --> STG1["Stage 1: Driver Acoustic Comp\n12-Band Factory S40 Curve (-6.0 dB)\nToggleable via Opcode 0x13"]
-    STG1 --> STG2["Stage 2: User 64-Band Float PEQ\nJL_EQ @ 0x00FE0C00 (64 L + 64 R = 128 Slots)\n64-Frame Raised-Cosine Crossfade"]
-    STG2 --> LIM["Stage 3: 32-Bit LIMITER (0x4E5B)\nPort 0101 (24-bit Q23 Intact!)\nBrickwall Safety Ceiling @ -0.50 dBFS"]
+    MIX --> PEQ["S40 PEQ\n64 sections per channel\n10 factory sections with -6 dB + up to 54 user sections"]
+    PEQ --> LIM["32-Bit LIMITER (0x4E5B)\nPort 0101 (24-bit Q23)\nCeiling -0.50 dBFS"]
+    LEA["LE Audio / Auracast\nSeparate SDK EQ and limiter paths"] --> DAC
     CUES["16-Event Zero-DC Cue Synth\ncue_synth.c -> Dedicated DAC Channel\n(S16 -> 24-bit Q23 Auto-Scaled)"] --> DAC
     LIM --> DAC["JL_AUDDAC (24-Bit Capless Diff LR)\nDAC_MODE_DIFF = 1, vcm_cap_en = 0"]
 ```
+
+The OpenFW media graph packs factory sections first, followed by the enabled user
+sections. Factory correction defaults to on. GATT opcode `0x13` removes the
+curve and its −6 dB gain together, freeing ten sections per channel.
+
+The A2DP path can run PEQ in a dedicated RTOS task. Select `peq worker on` in
+the USB console while A2DP is stopped, then restart playback. The worker owns
+one SDK frame and synchronously waits for JL_EQ. The graph publishes the
+processed frame to the limiter, carries its timestamp unchanged, and includes
+the retained PCM in the delay reported to BT sync. Use `peq worker off` to run
+both stages in the graph task on the same boot. The default is synchronous
+operation in the graph until the separate task is validated on hardware.
 
 ### 1.2 Real `JL7083F6` (`br50`) Capless Differential `JL_AUDDAC` Initialization
 
