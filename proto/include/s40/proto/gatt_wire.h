@@ -69,6 +69,7 @@ extern "C" {
 #define S40_GATT_PEQ_MAX_BATCH_PER_PACKET   31U
 #define S40_GATT_PEQ_WIRE_BAND_BYTES        16U
 #define S40_DEVICE_STATE_WIRE_BYTES         24U
+#define S40_CAPABILITIES_WIRE_BYTES         16U
 #define S40_CUE_CONFIG_WIRE_BYTES           6U
 #ifndef S40_CUE_DEFAULT_VOL_PCT
 #define S40_CUE_DEFAULT_VOL_PCT             60u
@@ -98,6 +99,7 @@ typedef enum {
     S40_OP_SET_ANC_MODE           = 0x02,
     S40_OP_SET_AUDIO_MODE         = 0x03,
     S40_OP_AURACAST_CONTROL       = 0x04,
+    S40_OP_GET_CAPABILITIES       = 0x05,
 
     S40_OP_PEQ_SET_PREAMP         = 0x10,
     S40_OP_PEQ_SET_BANDS_BATCH    = 0x11,
@@ -191,6 +193,53 @@ typedef struct {
     uint8_t  volume_pct;
     uint32_t enabled_mask;
 } s40_cue_config_wire_t;
+
+/* S40_OP_GET_CAPABILITIES (0x05) constants matching core OpenFwCapabilities */
+#define S40_OPENFW_MODEL_ID_S40       18u
+#define S40_OPENFW_HW_REV             1u
+#define S40_OPENFW_MAX_PEQ_BANDS      64u
+#define S40_OPENFW_FACTORY_PEQ_BANDS  10u
+#define S40_OPENFW_ANC_DEPTH_LEVELS   3u
+
+#define S40_CODEC_MASK_SBC            (1u << 0)
+#define S40_CODEC_MASK_AAC            (1u << 1)
+#define S40_CODEC_MASK_LDAC           (1u << 2)
+#define S40_CODEC_MASK_LC3_CIS        (1u << 3)
+#define S40_CODEC_MASK_LC3_BIS        (1u << 4)
+#define S40_CODEC_MASK_HFP_MSBC       (1u << 5)
+#define S40_CODEC_MASK_UAC_PCM        (1u << 6)
+#define S40_S40_SUPPORTED_CODECS \
+    (S40_CODEC_MASK_SBC | S40_CODEC_MASK_AAC | S40_CODEC_MASK_LDAC | \
+     S40_CODEC_MASK_LC3_CIS | S40_CODEC_MASK_LC3_BIS | \
+     S40_CODEC_MASK_HFP_MSBC | S40_CODEC_MASK_UAC_PCM)
+
+#define S40_CAP_FEAT_SINGLE_BATTERY       (1ULL << 0)
+#define S40_CAP_FEAT_ANC_FIXED            (1ULL << 2)
+#define S40_CAP_FEAT_ANC_TRANSPARENCY     (1ULL << 3)
+#define S40_CAP_FEAT_ANC_ADAPTIVE         (1ULL << 4)
+#define S40_CAP_FEAT_ANC_DEPTH            (1ULL << 5)
+#define S40_CAP_FEAT_ANC_WIND_CANCEL      (1ULL << 6)
+#define S40_CAP_FEAT_HW_PEQ               (1ULL << 7)
+#define S40_CAP_FEAT_INDEPENDENT_LR_PEQ   (1ULL << 8)
+#define S40_CAP_FEAT_FACTORY_CURVE_TOGGLE (1ULL << 9)
+#define S40_CAP_FEAT_AUDIO_MODE_SWITCH    (1ULL << 10)
+#define S40_CAP_FEAT_LE_AUDIO_UNICAST     (1ULL << 11)
+#define S40_CAP_FEAT_AURACAST_SINK        (1ULL << 12)
+#define S40_CAP_FEAT_IMU_GESTURES         (1ULL << 13)
+#define S40_CAP_FEAT_SMART_SLEEP_P11      (1ULL << 15)
+#define S40_CAP_FEAT_CUSTOM_CUES          (1ULL << 16)
+#define S40_CAP_FEAT_SIGNED_DUALBANK_OTA  (1ULL << 17)
+#define S40_CAP_FEAT_CRASH_DUMP_READ      (1ULL << 18)
+#define S40_CAP_FEAT_MASKROM_DFU_REBOOT   (1ULL << 19)
+#define S40_S40_FEATURE_FLAGS                                             \
+    (S40_CAP_FEAT_SINGLE_BATTERY | S40_CAP_FEAT_ANC_FIXED |               \
+     S40_CAP_FEAT_ANC_TRANSPARENCY | S40_CAP_FEAT_ANC_DEPTH |             \
+     S40_CAP_FEAT_HW_PEQ | S40_CAP_FEAT_INDEPENDENT_LR_PEQ |              \
+     S40_CAP_FEAT_FACTORY_CURVE_TOGGLE | S40_CAP_FEAT_AUDIO_MODE_SWITCH | \
+     S40_CAP_FEAT_LE_AUDIO_UNICAST | S40_CAP_FEAT_AURACAST_SINK |         \
+     S40_CAP_FEAT_IMU_GESTURES | S40_CAP_FEAT_SMART_SLEEP_P11 |           \
+     S40_CAP_FEAT_CUSTOM_CUES | S40_CAP_FEAT_SIGNED_DUALBANK_OTA |        \
+     S40_CAP_FEAT_CRASH_DUMP_READ | S40_CAP_FEAT_MASKROM_DFU_REBOOT)
 
 #ifdef __cplusplus
 }

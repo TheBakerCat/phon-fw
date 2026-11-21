@@ -170,10 +170,13 @@ static void test_state_anc_audio_auracast_peq_and_cues(void)
     uint8_t custom_cue[6] = {1u, 80u, 0x01u, 0x00u, 0x00u, 0x00u}; /* Only cue 1 enabled */
     CHECK(exec_cmd(12u, S40_OP_SET_CUE_CONFIG, custom_cue, 6u, rsp, &rlen) == 0, "SET_CUE_CONFIG");
     uint32_t before = s40_sim_audio_get_cue_write_count();
+    uint32_t played_before = s40_cues_get_played_count();
     CHECK(s40_cues_play(S40_CUE_ANC_ON, false) == 0 &&
-          s40_sim_audio_get_cue_write_count() == before, "Masked-out cue 6 suppressed");
+          s40_sim_audio_get_cue_write_count() == before &&
+          s40_cues_get_played_count() == played_before, "Masked-out cue 6 suppressed");
     CHECK(s40_cues_play(S40_CUE_POWER_ON, false) == 0 &&
-          s40_sim_audio_get_cue_write_count() == before + 1u, "Enabled cue 1 rendered");
+          s40_sim_audio_get_cue_write_count() > before &&
+          s40_cues_get_played_count() == played_before + 1u, "Enabled cue 1 rendered");
 }
 
 static void test_sliding_window_ota_and_crash_read(void)
@@ -362,6 +365,97 @@ static void test_anc_factory_diagnostics(void)
           "ANC database rechecks factory gains after manager initialization");
 }
 
+static void test_get_capabilities_0x05(void)
+{
+    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+    CHECK(exec_cmd(40u, S40_OP_GET_CAPABILITIES, NULL, 0u, rsp, &rlen) == 0,
+          "GET_CAPABILITIES succeeds");
+    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_CAPABILITIES_WIRE_BYTES &&
+          rsp[7] == S40_GATT_STATUS_OK, "GET_CAPABILITIES 16B payload length");
+    CHECK(s40_wire_rd_le16(&rsp[8]) == S40_OPENFW_MODEL_ID_S40 &&
+          rsp[10] == S40_OPENFW_HW_REV &&
+          rsp[11] == S40_OPENFW_MAX_PEQ_BANDS &&
+          rsp[12] == S40_OPENFW_FACTORY_PEQ_BANDS &&
+          rsp[13] == S40_OPENFW_ANC_DEPTH_LEVELS &&
+          rsp[14] == S40_S40_SUPPORTED_CODECS &&
+          rsp[15] == 0u,
+          "GET_CAPABILITIES header fields match S40 OpenFW spec");
+    const uint64_t feats = (uint64_t)s40_wire_rd_le32(&rsp[16]) |
+                           ((uint64_t)s40_wire_rd_le32(&rsp[20]) << 32);
+    CHECK(feats == S40_S40_FEATURE_FLAGS, "GET_CAPABILITIES feature_flags match");
+    uint8_t extra = 1u;
+    CHECK(exec_cmd(41u, S40_OP_GET_CAPABILITIES, &extra, 1u, rsp, &rlen) != 0 &&
+          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "GET_CAPABILITIES rejects payload");
+}
+
+static void test_staged_gatt_ota_offload_and_backpressure(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    s40_gatt_router_reset();
+    s40_ota_set_require_signature(false);
+
+    static uint8_t img[9000];
+    for (size_t i = 0u; i < sizeof(img); ++i) { img[i] = (uint8_t)((i * 7u) ^ 0x3Au); }
+    uint8_t begin_pl[39];
+    s40_wire_wr_le32(&begin_pl[0], sizeof(img));
+    s40_wire_wr_le16(&begin_pl[4], s40_crc16_xmodem(img, sizeof(img)));
+    begin_pl[6] = 0u;
+    s40_sha256_compute(img, sizeof(img), &begin_pl[7]);
+
+    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+    (void)exec_cmd(50u, S40_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
+    CHECK(rsp[7] == S40_GATT_STATUS_PENDING, "Staged OTA begin queued");
+    s40_gatt_ota_prepare_poll();
+    CHECK(exec_cmd(51u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == S40_GATT_STATUS_OK, "Staged OTA begin acked");
+
+    uint32_t off = 0u;
+    uint8_t pkt[4u + 256u];
+    while (off < 8192u) {
+        const uint32_t take = (8192u - off > 256u) ? 256u : (8192u - off);
+        s40_wire_wr_le32(&pkt[0], off);
+        memcpy(&pkt[4], &img[off], take);
+        CHECK(exec_cmd(52u, S40_OP_OTA_DATA, pkt, (uint16_t)(4u + take), rsp, &rlen) == 0 &&
+              rsp[7] == S40_GATT_STATUS_OK, "Stage first 8KB chunk in RAM");
+        off += take;
+    }
+    const uint8_t *flash = s40_sim_flash_raw_ptr();
+    CHECK(flash[S40_FLASH_BANK2_BASE + S40_FLASH_BANK_HDR_SIZE] == 0xFFu,
+          "OTA_DATA did not write NOR directly in ATT callback");
+
+    const uint32_t probe = 256u;
+    s40_wire_wr_le32(&pkt[0], off);
+    memcpy(&pkt[4], &img[off], probe);
+    CHECK(exec_cmd(53u, S40_OP_OTA_DATA, pkt, (uint16_t)(4u + probe), rsp, &rlen) != 0 &&
+          rsp[7] == S40_GATT_STATUS_PENDING, "Stage full returns 0x0A pending");
+
+    s40_gatt_ota_prepare_poll();
+    CHECK(memcmp(&flash[S40_FLASH_BANK2_BASE + S40_FLASH_BANK_HDR_SIZE], img, 2048u) == 0,
+          "app_core poll drained staged OTA slice to passive NOR");
+    while (off < sizeof(img)) {
+        const uint32_t take = ((uint32_t)sizeof(img) - off > 256u)
+                                  ? 256u : ((uint32_t)sizeof(img) - off);
+        s40_wire_wr_le32(&pkt[0], off);
+        memcpy(&pkt[4], &img[off], take);
+        CHECK(exec_cmd(54u, S40_OP_OTA_DATA, pkt, (uint16_t)(4u + take), rsp, &rlen) == 0 &&
+              rsp[7] == S40_GATT_STATUS_OK, "Remaining OTA chunk accepted after drain");
+        off += take;
+    }
+
+    (void)exec_cmd(55u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
+    CHECK(rsp[7] == S40_GATT_STATUS_PENDING, "Finalize enters flush + verify");
+    for (int t = 0; t < 32; ++t) {
+        s40_ota_finalize_poll();
+        if (s40_ota_finalize_status() != S40_ERR_BUSY) { break; }
+    }
+    CHECK(exec_cmd(56u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == S40_GATT_STATUS_OK, "Staged GATT OTA finalizes cleanly");
+    s40_ota_set_require_signature(true);
+}
+
 int main(void)
 {
     test_crc_and_error_framing();
@@ -369,6 +463,8 @@ int main(void)
     test_sliding_window_ota_and_crash_read();
     test_anc_factory_diagnostics();
     test_peq_unavailable_does_not_break_audio();
+    test_get_capabilities_0x05();
+    test_staged_gatt_ota_offload_and_backpressure();
     printf("PASS: test_gatt_proto\n");
     return 0;
 }

@@ -18,6 +18,7 @@
 
 #define S40_MASKROM_BASE_ADDR      0x000F0000u
 #define S40_MASKROM_SIZE_BYTES     65536u
+#define S40_FLASH_PAGE_SIZE        256u
 
 /* Private SFC entry points. Call only for a checked range from task context. */
 extern int s40_sdk_flash_read_raw(uint8_t *buf, uint32_t offset, uint32_t len);
@@ -31,15 +32,37 @@ extern int uECC_verify(const uint8_t *public_key, const uint8_t *message_hash,
 
 static OS_MUTEX g_ota_job_mutex;
 static bool g_ota_job_mutex_ready;
-volatile s40_flash_trace_t g_s40_flash_trace[2];
+volatile s40_flash_trace_t g_s40_flash_trace[2] = {
+    {.owner_core = 0xFFu},
+    {.owner_core = 0xFFu},
+};
+
+__attribute__((section(".volatile_ram_code")))
+void s40_flash_trace_milestone(uint8_t milestone)
+{
+    const uint8_t core = (uint8_t)(core_num() & 1);
+    volatile s40_flash_trace_t *trace = &g_s40_flash_trace[core];
+    trace->milestone = milestone;
+    trace->seq++;
+    if (milestone == S40_FLASH_MS_SUSPEND_REQ) {
+        trace->suspend_seq++;
+        trace->owner_core = core;
+    } else if (milestone == S40_FLASH_MS_RESUME_DONE) {
+        trace->owner_core = 0xFFu;
+    }
+}
 
 static volatile s40_flash_trace_t *s40_flash_trace_start(uint8_t operation,
                                                         uint32_t address, uint32_t length)
 {
-    volatile s40_flash_trace_t *trace = &g_s40_flash_trace[core_num()];
+    const uint8_t core = (uint8_t)(core_num() & 1);
+    volatile s40_flash_trace_t *trace = &g_s40_flash_trace[core];
     trace->address = address;
     trace->length = length;
     trace->operation = operation;
+    trace->milestone = (uint8_t)S40_FLASH_MS_ENTER;
+    trace->owner_core = core;
+    trace->seq++;
     return trace;
 }
 
@@ -87,6 +110,7 @@ int s40_hal_flash_read(uint32_t addr, uint8_t *out, size_t len)
         volatile s40_flash_trace_t *trace = s40_flash_trace_start(1u, addr, take);
         const int rc = s40_sdk_flash_read_raw(out, addr, take);
         trace->operation = 0x81u;
+        trace->owner_core = 0xFFu;
         if (rc != (int)take) {
             return S40_ERR_IO;
         }
@@ -125,8 +149,11 @@ int s40_hal_flash_erase_4k(uint32_t sector_addr)
         return S40_ERR_STATE;
     }
     volatile s40_flash_trace_t *trace = s40_flash_trace_start(2u, sector_addr, S40_FLASH_SECTOR_SIZE);
+    wdt_clear();
     const int rc = s40_sdk_flash_erase_4k(sector_addr);
+    wdt_clear();
     trace->operation = 0x82u;
+    trace->owner_core = 0xFFu;
     return rc == 0 ? S40_OK : S40_ERR_IO;
 }
 
@@ -141,10 +168,23 @@ int s40_hal_flash_write(uint32_t addr, const uint8_t *data, size_t len)
     if (cpu_in_irq() || cpu_irq_disabled() || !flash_mutation_allowed(addr, len, false)) {
         return S40_ERR_STATE;
     }
-    volatile s40_flash_trace_t *trace = s40_flash_trace_start(3u, addr, (uint32_t)len);
-    const int rc = s40_sdk_flash_write(data, (uint32_t)len, addr);
-    trace->operation = 0x83u;
-    return rc == (int)len ? S40_OK : S40_ERR_IO;
+    while (len > 0u) {
+        const size_t page_rem = S40_FLASH_PAGE_SIZE - (addr & (S40_FLASH_PAGE_SIZE - 1u));
+        const size_t take = len < page_rem ? len : page_rem;
+        volatile s40_flash_trace_t *trace = s40_flash_trace_start(3u, addr, (uint32_t)take);
+        wdt_clear();
+        const int rc = s40_sdk_flash_write(data, (uint32_t)take, addr);
+        wdt_clear();
+        trace->operation = 0x83u;
+        trace->owner_core = 0xFFu;
+        if (rc != (int)take) {
+            return S40_ERR_IO;
+        }
+        addr += (uint32_t)take;
+        data += take;
+        len -= take;
+    }
+    return S40_OK;
 }
 
 __attribute__((section(".volatile_ram_code"), noinline))

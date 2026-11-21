@@ -24,12 +24,24 @@ static const uint8_t k_service_adv[] = {
     0x30, 0x34, 0x53, 0x4F, 0x4C, 0x59, 0x55, 0x48,
 };
 
-static const uint8_t k_name_rsp[] = {
+#define S40_OF_FEATURE_HINT_LO 0xADu /* S40_S40_FEATURE_FLAGS & 0xFF */
+#define S40_OF_FEATURE_HINT_HI 0xBFu /* (S40_S40_FEATURE_FLAGS >> 8) & 0xFF */
+#define S40_OF_FLAGS_OFFSET    20u
+#define S40_OF_BATTERY_OFFSET  21u
+
+/* 12B Complete Local Name ("S40-OpenFW") + 13B 0x464F ("OF") Manufacturer Beacon = 25B <= 31B */
+static uint8_t g_scan_rsp[] = {
     11, 0x09, 'S', '4', '0', '-', 'O', 'p', 'e', 'n', 'F', 'W',
+    12, 0xFF, 0x4F, 0x46,
+    0x01, 0x12, 0x00, 0x01,
+    S40_OF_BEACON_FLAG_CONNECTABLE, 0xFFu,
+    S40_OF_FEATURE_HINT_LO, S40_OF_FEATURE_HINT_HI, 0x00u,
 };
+_Static_assert(sizeof(g_scan_rsp) <= 31u, "OpenFW scan response exceeds 31B");
 
 /* 0xff means no completion was observed. */
 static OS_MUTEX g_ble_state_lock;
+static void *g_adv_handle;
 static uint8_t g_adv_status[4] = {0xffu, 0xffu, 0xffu, 0xffu};
 static s40_ble_hci_sample_t g_connect;
 static s40_ble_hci_sample_t g_adv_end;
@@ -151,9 +163,27 @@ int s40_br50_ble_configure_advertising(void *handle)
     rc = app_ble_adv_data_set_5_0(handle, &data);
     if (rc != 0) { return rc; }
 
-    data.Advertising_Data_Length = sizeof(k_name_rsp);
-    memcpy(data.Advertising_Data, k_name_rsp, sizeof(k_name_rsp));
+    s40_br50_ble_state_lock();
+    g_adv_handle = handle;
+    data.Advertising_Data_Length = sizeof(g_scan_rsp);
+    memcpy(data.Advertising_Data, g_scan_rsp, sizeof(g_scan_rsp));
+    s40_br50_ble_state_unlock();
     return app_ble_rsp_data_set_5_0(handle, &data);
+}
+
+int s40_br50_ble_update_beacon(uint8_t battery_pct, uint8_t flags)
+{
+    le_set_ext_adv_data_t data = {
+        .Operation = S40_ADV_COMPLETE_DATA,
+        .Advertising_Data_Length = sizeof(g_scan_rsp),
+    };
+    s40_br50_ble_state_lock();
+    g_scan_rsp[S40_OF_FLAGS_OFFSET] = (uint8_t)(flags | S40_OF_BEACON_FLAG_CONNECTABLE);
+    g_scan_rsp[S40_OF_BATTERY_OFFSET] = battery_pct;
+    memcpy(data.Advertising_Data, g_scan_rsp, sizeof(g_scan_rsp));
+    void *handle = g_adv_handle;
+    s40_br50_ble_state_unlock();
+    return (handle != NULL) ? app_ble_rsp_data_set_5_0(handle, &data) : 0;
 }
 
 int s40_br50_ble_enable_advertising(void *handle)

@@ -42,6 +42,7 @@ typedef enum {
 static s40_bank_job_t g_bank_job;
 
 typedef enum {
+    S40_VERIFY_FLUSH,
     S40_VERIFY_PASSIVE,
     S40_VERIFY_SIGNATURE,
     S40_VERIFY_ACTIVE_HEADER,
@@ -61,7 +62,19 @@ static struct {
     s40_sha256_ctx_t sha;
 } g_verify;
 #define S40_OTA_VERIFY_CHUNK_BYTES 2048u
+#define S40_OTA_STAGE_CAP          8192u
+#define S40_OTA_POLL_WRITE_BYTES   2048u
 static _Alignas(4) uint8_t g_readback[S40_FLASH_SECTOR_SIZE];
+static struct {
+    bool     enabled;
+    bool     draining;
+    uint32_t head;
+    uint32_t used;
+    uint32_t flushed_offset;
+    int      error;
+    _Alignas(4) uint8_t buf[S40_OTA_STAGE_CAP];
+    _Alignas(4) uint8_t drain[S40_OTA_POLL_WRITE_BYTES];
+} g_stage;
 
 uint32_t s40_ota_get_active_bank_base(void)
 {
@@ -165,7 +178,8 @@ bool s40_ota_validate_rollback_bank(uint32_t bank_base)
 static int s40_ota_reserve_bank(s40_bank_job_t job)
 {
     if (!s40_hal_ota_job_lock()) { return S40_ERR_IO; }
-    if (g_bank_job != S40_BANK_JOB_IDLE || g_finalize_result == S40_ERR_BUSY) {
+    if (g_bank_job != S40_BANK_JOB_IDLE || g_finalize_result == S40_ERR_BUSY ||
+        g_stage.draining) {
         s40_hal_ota_job_unlock();
         return S40_ERR_BUSY;
     }
@@ -194,6 +208,7 @@ static int s40_ota_prepare_bank(uint32_t image_size, uint32_t expected_crc16,
                                 const uint8_t sha256[32], const uint8_t ecdsa_sig[64])
 {
     memset(&g_ota, 0, sizeof(g_ota));
+    memset(&g_stage, 0, sizeof(g_stage));
     if (image_size == 0u || image_size > S40_FLASH_BANK_MAX_PAYLOAD ||
         sha256 == NULL || expected_crc16 > 0xFFFFu) {
         return S40_ERR_ARG;
@@ -249,43 +264,138 @@ int s40_ota_begin(uint32_t image_size, uint32_t expected_crc16,
     return rc;
 }
 
-int s40_ota_write_chunk(uint32_t offset, const uint8_t *data, uint32_t len)
+static int s40_write_passive_range(uint32_t offset, const uint8_t *data, uint32_t len)
 {
-    if (!g_ota.active) {
-        return S40_ERR_STATE;
-    }
-    if (len == 0u) {
-        return S40_OK;
-    }
-    if (data == NULL || len > g_ota.image_size - g_ota.written_offset) {
-        return S40_ERR_ARG;
-    }
-    if (offset != g_ota.written_offset) {
-        return S40_ERR_STATE;
-    }
-
-    uint32_t dst_addr = g_ota.passive_bank_base + S40_FLASH_BANK_HDR_SIZE + offset;
-    uint32_t end_addr = dst_addr + len;
+    const uint32_t dst_addr = g_ota.passive_bank_base + S40_FLASH_BANK_HDR_SIZE + offset;
+    const uint32_t end_addr = dst_addr + len;
     while (g_ota.erased_end_addr < end_addr) {
-        int rc = s40_erase_passive_sector_checked(g_ota.erased_end_addr);
+        const int rc = s40_erase_passive_sector_checked(g_ota.erased_end_addr);
         if (rc != S40_OK) {
-            g_ota.active = false;
             return rc;
         }
         g_ota.erased_end_addr += S40_FLASH_SECTOR_SIZE;
     }
-
     if (dst_addr >= S40_FLASH_TENTATIVE_META_ADDR ||
+        dst_addr >= S40_FLASH_VM_ADDR ||
         len > S40_FLASH_TENTATIVE_META_ADDR - dst_addr ||
         s40_hal_flash_write(dst_addr, data, len) != 0) {
-        g_ota.active = false;
         return S40_ERR_IO;
+    }
+    return S40_OK;
+}
+
+static void s40_stage_push(const uint8_t *data, uint32_t len)
+{
+    const uint32_t tail = (g_stage.head + g_stage.used) % S40_OTA_STAGE_CAP;
+    const uint32_t first = (tail + len <= S40_OTA_STAGE_CAP) ? len : (S40_OTA_STAGE_CAP - tail);
+    memcpy(&g_stage.buf[tail], data, first);
+    if (len > first) {
+        memcpy(g_stage.buf, data + first, len - first);
+    }
+    g_stage.used += len;
+}
+
+static uint32_t s40_stage_pop(uint8_t *out, uint32_t max_len)
+{
+    const uint32_t take = g_stage.used < max_len ? g_stage.used : max_len;
+    const uint32_t first = (g_stage.head + take <= S40_OTA_STAGE_CAP)
+                               ? take
+                               : (S40_OTA_STAGE_CAP - g_stage.head);
+    memcpy(out, &g_stage.buf[g_stage.head], first);
+    if (take > first) {
+        memcpy(out + first, g_stage.buf, take - first);
+    }
+    g_stage.head = (g_stage.head + take) % S40_OTA_STAGE_CAP;
+    g_stage.used -= take;
+    return take;
+}
+
+void s40_ota_set_staged_writes(bool enabled)
+{
+    if (s40_hal_ota_job_lock()) {
+        g_stage.enabled = enabled;
+        s40_hal_ota_job_unlock();
+    }
+}
+
+int s40_ota_write_chunk(uint32_t offset, const uint8_t *data, uint32_t len)
+{
+    if (!s40_hal_ota_job_lock()) { return S40_ERR_IO; }
+    if (!g_ota.active) {
+        s40_hal_ota_job_unlock();
+        return S40_ERR_STATE;
+    }
+    if (g_stage.error != S40_OK) {
+        const int err = g_stage.error;
+        g_ota.active = false;
+        s40_hal_ota_job_unlock();
+        return err;
+    }
+    if (len == 0u) {
+        s40_hal_ota_job_unlock();
+        return S40_OK;
+    }
+    if (data == NULL || len > g_ota.image_size - g_ota.written_offset) {
+        s40_hal_ota_job_unlock();
+        return S40_ERR_ARG;
+    }
+    if (offset != g_ota.written_offset) {
+        s40_hal_ota_job_unlock();
+        return S40_ERR_STATE;
+    }
+
+    int rc = S40_OK;
+    if (g_stage.enabled) {
+        if (len > S40_OTA_STAGE_CAP - g_stage.used) {
+            s40_hal_ota_job_unlock();
+            return S40_ERR_BUSY;
+        }
+        s40_stage_push(data, len);
+    } else {
+        rc = s40_write_passive_range(offset, data, len);
+        if (rc != S40_OK) {
+            g_ota.active = false;
+            s40_hal_ota_job_unlock();
+            return rc;
+        }
     }
 
     g_ota.running_crc16 = s40_crc16_xmodem_update(g_ota.running_crc16, data, len);
     s40_sha256_update(&g_ota.running_sha256, data, len);
     g_ota.written_offset += len;
+    s40_hal_ota_job_unlock();
     return S40_OK;
+}
+
+int s40_ota_data_poll(void)
+{
+    if (!s40_hal_ota_job_lock()) { return S40_ERR_IO; }
+    if (g_stage.error != S40_OK) {
+        const int err = g_stage.error;
+        s40_hal_ota_job_unlock();
+        return err;
+    }
+    if (g_stage.used == 0u || g_stage.draining) {
+        s40_hal_ota_job_unlock();
+        return S40_OK;
+    }
+    const uint32_t take = s40_stage_pop(g_stage.drain, S40_OTA_POLL_WRITE_BYTES);
+    const uint32_t off = g_stage.flushed_offset;
+    g_stage.flushed_offset += take;
+    g_stage.draining = true;
+    s40_hal_ota_job_unlock();
+
+    /* Run SFC erase/write on app_core without blocking BLE ATT writers. */
+    const int rc = s40_write_passive_range(off, g_stage.drain, take);
+
+    if (!s40_hal_ota_job_lock()) { return S40_ERR_IO; }
+    g_stage.draining = false;
+    if (rc != S40_OK) {
+        g_stage.error = rc;
+        g_ota.active = false;
+    }
+    s40_hal_ota_job_unlock();
+    return rc;
 }
 
 int s40_ota_finalize_start(void)
@@ -294,6 +404,13 @@ int s40_ota_finalize_start(void)
     if (g_bank_job != S40_BANK_JOB_IDLE || g_finalize_result == S40_ERR_BUSY) {
         s40_hal_ota_job_unlock();
         return S40_ERR_BUSY;
+    }
+    if (g_stage.error != S40_OK) {
+        const int err = g_stage.error;
+        g_ota.active = false;
+        g_finalize_result = err;
+        s40_hal_ota_job_unlock();
+        return err;
     }
     if (!g_ota.active || g_ota.written_offset != g_ota.image_size) {
         s40_hal_ota_job_unlock();
@@ -312,6 +429,9 @@ int s40_ota_finalize_start(void)
 
     memset(&g_verify, 0, sizeof(g_verify));
     s40_sha256_init(&g_verify.sha);
+    g_verify.phase = (g_stage.used > 0u || g_stage.draining)
+                         ? S40_VERIFY_FLUSH
+                         : S40_VERIFY_PASSIVE;
     g_finalize_result = S40_ERR_BUSY;
     s40_hal_ota_job_unlock();
     return S40_OK;
@@ -405,6 +525,27 @@ void s40_ota_finalize_poll(void)
     if (s40_ota_finalize_status() != S40_ERR_BUSY) { return; }
 
     switch (g_verify.phase) {
+    case S40_VERIFY_FLUSH: {
+        const int rc = s40_ota_data_poll();
+        if (rc != S40_OK) {
+            s40_ota_finish(rc);
+            break;
+        }
+        if (!s40_hal_ota_job_lock()) {
+            s40_ota_finish(S40_ERR_IO);
+            break;
+        }
+        const bool flushed = (g_stage.used == 0u && !g_stage.draining);
+        const int err = g_stage.error;
+        s40_hal_ota_job_unlock();
+        if (err != S40_OK) {
+            s40_ota_finish(err);
+        } else if (flushed) {
+            g_verify.phase = S40_VERIFY_PASSIVE;
+        }
+        break;
+    }
+
     case S40_VERIFY_PASSIVE:
         s40_ota_verify_passive_chunk();
         break;

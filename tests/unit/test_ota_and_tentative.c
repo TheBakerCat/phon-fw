@@ -317,6 +317,43 @@ static void test_crash_store_ring(void)
     CHECK(s40_crash_read_last((uint8_t *)&last, sizeof(last)) == 0, "Crash sector cleared");
 }
 
+static void test_staged_ota_drain_and_vm_write_block(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(2u);
+    s40_ota_set_require_signature(false);
+
+    static uint8_t img[9000];
+    fill_fw(img, sizeof(img));
+    uint8_t sha[32];
+    s40_sha256_compute(img, sizeof(img), sha);
+    CHECK(s40_ota_begin(sizeof(img), s40_crc16_xmodem(img, sizeof(img)), sha, NULL) == S40_OK,
+          "Begin OTA for staged drain test");
+    s40_ota_set_staged_writes(true);
+
+    const uint8_t *nor = s40_sim_flash_raw_ptr();
+    CHECK(s40_ota_write_chunk(0u, img, 8192u) == S40_OK, "Stage 8KB fill");
+    CHECK(nor[S40_FLASH_BANK2_BASE + S40_FLASH_BANK_HDR_SIZE] == 0xFFu,
+          "Staged write stays in RAM until poll");
+    CHECK(s40_ota_write_chunk(8192u, &img[8192], 808u) == S40_ERR_BUSY,
+          "Full staging ring returns BUSY");
+
+    CHECK(s40_ota_data_poll() == S40_OK, "First app_core poll drains 2KB");
+    CHECK(memcmp(&nor[S40_FLASH_BANK2_BASE + S40_FLASH_BANK_HDR_SIZE], img, 2048u) == 0,
+          "First 2KB written to passive NOR");
+    CHECK(s40_ota_write_chunk(8192u, &img[8192], 808u) == S40_OK,
+          "Remaining 808B accepted after 2KB drained");
+
+    uint8_t vm_guard_probe[16] = {0xAAu};
+    CHECK(s40_hal_flash_write(S40_FLASH_VM_ADDR, vm_guard_probe, sizeof(vm_guard_probe)) != S40_OK &&
+          s40_hal_flash_erase_4k(S40_FLASH_VM_ADDR) != S40_OK &&
+          s40_hal_flash_write(0x1FF000u, vm_guard_probe, sizeof(vm_guard_probe)) != S40_OK,
+          "[0x1F5000..0x200000) VM/BTIF write-block preserved");
+    CHECK(s40_ota_finalize_and_arm_tentative() == S40_OK,
+          "Staged finalize flushes tail and arms tentative");
+    s40_ota_set_require_signature(true);
+}
+
 int main(void)
 {
     test_signed_dualbank_ota_and_readback_guard();
@@ -324,6 +361,7 @@ int main(void)
     test_plaintext_crc_one_byte_tail();
     test_interrupted_legacy_rollback_retries();
     test_crash_store_ring();
+    test_staged_ota_drain_and_vm_write_block();
     printf("PASS: test_ota_and_tentative\n");
     return 0;
 }

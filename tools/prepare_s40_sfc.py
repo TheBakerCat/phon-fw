@@ -6,16 +6,22 @@ import subprocess
 import sys
 
 
+TRACE_DECL = "declare void @s40_flash_trace_milestone(i8 zeroext)\n"
+
 WRAPPERS = """
 define hidden i32 @s40_sdk_flash_read_raw(i8* %buf, i32 %offset, i32 %len) section ".driver.bsp.text" {
 entry:
+  call void @s40_flash_trace_milestone(i8 zeroext 2)
   %lock = call i32 @os_mutex_pend(%struct.OS_SEM* @sfc_norflash_mutex, i32 0)
   %locked = icmp eq i32 %lock, 0
   br i1 %locked, label %read, label %failed
 
 read:
+  call void @s40_flash_trace_milestone(i8 zeroext 3)
   %rc = call i32 @norflash_origin_read(i8* %buf, i32 %offset, i32 %len)
+  call void @s40_flash_trace_milestone(i8 zeroext 4)
   call i32 @os_mutex_post(%struct.OS_SEM* @sfc_norflash_mutex)
+  call void @s40_flash_trace_milestone(i8 zeroext 5)
   ret i32 %rc
 
 failed:
@@ -28,7 +34,9 @@ define i32 @norflash_write(%struct.device* %device, i8* %buf, i32 %len, i32 %off
 }
 
 define hidden i32 @s40_sdk_flash_write(i8* %buf, i32 %len, i32 %offset) section ".driver.bsp.text" {
-  %rc = tail call i32 @s40_sfc_write_impl(%struct.device* null, i8* %buf, i32 %len, i32 %offset, i1 true)
+  call void @s40_flash_trace_milestone(i8 zeroext 3)
+  %rc = call i32 @s40_sfc_write_impl(%struct.device* null, i8* %buf, i32 %len, i32 %offset, i1 true)
+  call void @s40_flash_trace_milestone(i8 zeroext 5)
   ret i32 %rc
 }
 
@@ -39,6 +47,7 @@ define i32 @norflash_erase(i32 %cmd, i32 %addr) section ".spi_code" {
 
 define hidden i32 @s40_sdk_flash_erase_4k(i32 %addr) section ".driver.bsp.text" {
 entry:
+  call void @s40_flash_trace_milestone(i8 zeroext 2)
   %lock = call i32 @os_mutex_pend(%struct.OS_SEM* @sfc_norflash_mutex, i32 0)
   %locked = icmp eq i32 %lock, 0
   br i1 %locked, label %erase, label %failed
@@ -47,9 +56,12 @@ erase:
   %mode = getelementptr inbounds %struct.flash_info, %struct.flash_info* @flash_info, i32 0, i32 0
   %old_mode = load i8, i8* %mode, align 4
   store i8 0, i8* %mode, align 4
+  call void @s40_flash_trace_milestone(i8 zeroext 3)
   %rc = call i32 @s40_sfc_erase_impl(i32 200, i32 %addr, i1 true)
+  call void @s40_flash_trace_milestone(i8 zeroext 4)
   store i8 %old_mode, i8* %mode, align 4
   call i32 @os_mutex_post(%struct.OS_SEM* @sfc_norflash_mutex)
+  call void @s40_flash_trace_milestone(i8 zeroext 5)
   ret i32 %rc
 
 failed:
@@ -88,13 +100,7 @@ def add_per_call_policy(ir: str, name: str, replacement: str, condition: str, br
     return ir[:start] + body + ir[end:]
 
 
-def main() -> None:
-    ar, clang, archive, output = sys.argv[1:]
-    member = subprocess.check_output([ar, "p", archive, "vm_sfc.c.o"])
-    compiler = [clang, "--target=pi32v2", "-x", "ir"]
-    ir = subprocess.check_output(
-        [*compiler, "-S", "-emit-llvm", "-o", "-", "-"], input=member
-    ).decode()
+def transform_sfc_ir(ir: str) -> str:
     if ('target triple = "pi32v2"' not in ir
             or "@sfc_norflash_mutex = internal global %struct.OS_SEM " not in ir):
         raise ValueError("Unexpected br50 SFC module or mutex ABI")
@@ -104,7 +110,18 @@ def main() -> None:
                              "  br i1 %cmp9, label %do.body, label %if.end18,")
     # Keep declarations and debug metadata in the vendor module.
     attributes = ir.index("\nattributes #0")
-    ir = ir[:attributes] + "\n" + WRAPPERS + ir[attributes:]
+    extra = WRAPPERS if "@s40_flash_trace_milestone(" in ir else f"{TRACE_DECL}{WRAPPERS}"
+    return ir[:attributes] + "\n" + extra + ir[attributes:]
+
+
+def main() -> None:
+    ar, clang, archive, output = sys.argv[1:]
+    member = subprocess.check_output([ar, "p", archive, "vm_sfc.c.o"])
+    compiler = [clang, "--target=pi32v2", "-x", "ir"]
+    ir = subprocess.check_output(
+        [*compiler, "-S", "-emit-llvm", "-o", "-", "-"], input=member
+    ).decode()
+    ir = transform_sfc_ir(ir)
     obj = subprocess.check_output(
         [*compiler, "-c", "-emit-llvm", "-o", "-", "-"], input=ir.encode()
     )

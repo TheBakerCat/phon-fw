@@ -121,14 +121,19 @@ void s40_gatt_ota_prepare_poll(void)
     const bool queued = g_prepare.queued;
     g_prepare.queued = false;
     s40_hal_ota_job_unlock();
-    if (!queued) { return; }
+    if (!queued) {
+        (void)s40_ota_data_poll();
+        return;
+    }
 
     const uint8_t *p = g_prepare.manifest;
     const bool has_sig = ((p[6] & 0x01u) != 0u) && g_prepare.length == sizeof(g_prepare.manifest);
     const int rc = s40_ota_begin(s40_wire_rd_le32(p), s40_wire_rd_le16(&p[4]),
                                  &p[7], has_sig ? &p[39] : NULL);
     s40_gatt_status_t status = S40_GATT_STATUS_OK;
-    if (rc == S40_ERR_BUSY || rc == S40_ERR_STATE) {
+    if (rc == S40_OK) {
+        s40_ota_set_staged_writes(true);
+    } else if (rc == S40_ERR_BUSY || rc == S40_ERR_STATE) {
         status = S40_GATT_STATUS_ERR_STATE;
     } else if (rc == S40_ERR_IO) {
         status = S40_GATT_STATUS_ERR_HW_FAIL;
@@ -181,7 +186,11 @@ s40_gatt_status_t s40_op_ota_data(const uint8_t *p, uint16_t plen, uint8_t *r, u
     if (plen <= 4u || !active || s40_wire_rd_le32(&p[0]) != cur_off) {
         return S40_GATT_STATUS_ERR_STATE;
     }
-    if (s40_gatt_handle_ota_stream(&p[4], (uint16_t)(plen - 4u)) != 0) {
+    const int rc = s40_gatt_handle_ota_stream(&p[4], (uint16_t)(plen - 4u));
+    if (rc == S40_ERR_BUSY) {
+        return S40_GATT_STATUS_PENDING;
+    }
+    if (rc != 0) {
         return S40_GATT_STATUS_ERR_HW_FAIL;
     }
     s40_gatt_get_ota_progress(&cur_off, NULL, NULL);

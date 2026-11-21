@@ -139,6 +139,24 @@ static s40_gatt_status_t op_set_cues(const uint8_t *p, uint16_t plen, uint8_t *r
     return S40_GATT_STATUS_OK;
 }
 
+static s40_gatt_status_t op_get_capabilities(const uint8_t *p, uint16_t plen,
+                                             uint8_t *r, uint16_t *rl)
+{
+    (void)p;
+    if (plen != 0u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    const uint64_t feats = S40_S40_FEATURE_FLAGS;
+    s40_wire_wr_le16(&r[*rl], S40_OPENFW_MODEL_ID_S40); *rl += 2u;
+    r[(*rl)++] = S40_OPENFW_HW_REV;
+    r[(*rl)++] = S40_OPENFW_MAX_PEQ_BANDS;
+    r[(*rl)++] = S40_OPENFW_FACTORY_PEQ_BANDS;
+    r[(*rl)++] = S40_OPENFW_ANC_DEPTH_LEVELS;
+    r[(*rl)++] = S40_S40_SUPPORTED_CODECS;
+    r[(*rl)++] = 0u;
+    s40_wire_wr_le32(&r[*rl], (uint32_t)feats); *rl += 4u;
+    s40_wire_wr_le32(&r[*rl], (uint32_t)(feats >> 32)); *rl += 4u;
+    return S40_GATT_STATUS_OK;
+}
+
 static s40_gatt_status_t op_get_cues(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     (void)p;
@@ -151,10 +169,11 @@ static s40_gatt_status_t op_get_cues(const uint8_t *p, uint16_t plen, uint8_t *r
 }
 
 static const struct { uint8_t op; s40_op_fn_t fn; } k_ops[] = {
-    { S40_OP_GET_DEVICE_STATE,       op_get_state       },
-    { S40_OP_SET_ANC_MODE,           op_set_anc         },
-    { S40_OP_SET_AUDIO_MODE,         op_set_audio       },
-    { S40_OP_AURACAST_CONTROL,       op_auracast        },
+    { S40_OP_GET_DEVICE_STATE,       op_get_state        },
+    { S40_OP_SET_ANC_MODE,           op_set_anc          },
+    { S40_OP_SET_AUDIO_MODE,         op_set_audio        },
+    { S40_OP_AURACAST_CONTROL,       op_auracast         },
+    { S40_OP_GET_CAPABILITIES,       op_get_capabilities },
     { S40_OP_PEQ_SET_PREAMP,         s40_op_peq_preamp  },
     { S40_OP_PEQ_SET_BANDS_BATCH,    s40_op_peq_batch   },
     { S40_OP_PEQ_COMMIT,             s40_op_peq_commit  },
