@@ -170,9 +170,10 @@ static void test_hum_tracker_and_speak_to_chat(void)
     feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u * 2u + 5000u, false, true, &out);
     CHECK_TRUE(!out.speak_active, "Speak-to-chat releases after hold");
     s40_smart_anc_dsp_set_media_level(&st, 28000u);
-    feed_tone_4ch(&st, 220.0, 0.0, 0.045, 0.0, 0.045, 14000u, true, false, &out);
-    CHECK_TRUE(!out.speak_active, "Loud media leakage does not self-trigger");
-}
+    feed_tone_4ch(&st, 220.0, 0.025, 0.14, 0.025, 0.14, 14000u, true, false, &out);
+    CHECK_TRUE(!out.speak_active, "Loud media +12dB EQ leakage does not self-trigger");
+    feed_tone_4ch(&st, 220.0, 0.09, 0.26, 0.09, 0.26, 14000u, true, false, &out);
+    CHECK_TRUE(out.speak_active, "Real speech over loud media triggers speak-to-chat"); }
 
 static void test_fit_calib_and_stage1_peq(void)
 {

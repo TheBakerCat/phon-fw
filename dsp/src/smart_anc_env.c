@@ -90,12 +90,12 @@ static void step_sub_block(s40_smart_anc_dsp_t *st, bool trans_is_on)
     if (st->cfg.speak_to_chat_en != 0u) {
         const float sn     = (float)st->cfg.speak_sens * 0.01f;
         const float inv_sn = 1.0f - sn;
-        const float fb_thr = 0.0008f + (0.0064f * inv_sn * inv_sn) + (0.060f * st->media_level);
+        const float fb_thr = 0.0008f + (0.0064f * inv_sn * inv_sn) + (0.140f * st->media_level);
         const float ratio  = (sn <= 0.5f) ? (1.52f - (1.00f * sn)) : (1.02f - (1.48f * (sn - 0.5f)));
-        const bool  ff_ok  = (st->media_level <= 0.05f) || (ff_talk > (0.002f + (0.010f * st->media_level)));
+        const bool  ff_ok  = (st->media_level <= 0.03f) || (ff_talk > (0.003f + (0.045f * st->media_level)));
         const bool  voiced = !st->wind_active && !st->hood_active && ff_ok &&
                              (fb_talk > fb_thr) && (fb_talk > (ratio * ff_talk));
-        const float ff_hold_thr = 0.003f + (0.010f * inv_sn * inv_sn) + (0.015f * st->media_level);
+        const float ff_hold_thr = 0.003f + (0.010f * inv_sn * inv_sn) + (0.040f * st->media_level);
         const bool  voiced_hold = trans_is_on && !st->wind_active && !st->hood_active &&
                                   (ff_talk > ff_hold_thr);
         st->speak_voiced_score = s40_dsp_clampf(

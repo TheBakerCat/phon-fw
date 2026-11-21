@@ -85,13 +85,15 @@ static void peq_measure_pcm(s40_eq_pcm_diag_t *meter, const int32_t *pcm, unsign
 
 static void peq_note_peak(const int32_t *pcm, unsigned frames)
 {
-    const unsigned step = (frames >= 4u) ? (frames >> 2u) : 1u;
-    int32_t pk = 0;
-    for (unsigned i = 0u; i < frames; i += step) {
+    const unsigned step = (frames >= 16u) ? (frames >> 4u) : 1u;
+    uint32_t pk = 0u, sum = 0u, cnt = 0u;
+    for (unsigned i = 0u; i < frames; i += step, ++cnt) {
         int32_t l = pcm[i * 2u], r = pcm[i * 2u + 1u];
-        if (l < 0) { l = -l; } if (r < 0) { r = -r; } if (l > pk) { pk = l; } if (r > pk) { pk = r; }
+        uint32_t ul = (l < 0) ? (0u - (uint32_t)l) : (uint32_t)l, ur = (r < 0) ? (0u - (uint32_t)r) : (uint32_t)r;
+        if (ul > 8388607u) { ul = 8388607u; } if (ur > 8388607u) { ur = 8388607u; }
+        uint32_t m = (ul > ur) ? ul : ur; if (m > pk) { pk = m; } sum += (ul + ur) >> 1u;
     }
-    int32_t q15 = pk >> 8; s40_br50_a2dp_note_pcm_peak(q15 > 32767 ? 32767u : (uint16_t)q15);
+    uint32_t q15 = (cnt > 0u) ? (((sum / cnt) >> 8u) + (pk >> 11u)) : 0u; s40_br50_a2dp_note_pcm_peak(q15 > 32767u ? 32767u : (uint16_t)q15);
 }
 
 void s40_peq_process_frame(struct stream_frame *frame, bool balance,
@@ -233,8 +235,7 @@ void s40_peq_process_frame(struct stream_frame *frame, bool balance,
 #else
     (void)s40_br50_sample_dac_queue(&g_peq.dac_after);
 #endif
-    peq_note_peak(pcm, frames); os_mutex_post(&g_peq.mutex);
-}
+    peq_note_peak(pcm, frames); os_mutex_post(&g_peq.mutex); }
 
 static void peq_handle_frame(struct stream_iport *iport, struct stream_note *note)
 {

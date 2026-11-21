@@ -97,23 +97,17 @@ void s40_br50_a2dp_note_pcm_peak(uint16_t peak_q15)
 {
     uint16_t prev = atomic_load(&g_pcm_peak_q15);
     uint16_t next = (peak_q15 >= prev) ? (uint16_t)((prev + peak_q15) >> 1u)
-                                       : (uint16_t)(((uint32_t)prev * 7u + peak_q15) >> 3u);
+                                       : (uint16_t)(((uint32_t)prev * 31u + peak_q15) >> 5u);
     atomic_store(&g_pcm_peak_q15, next);
     atomic_store(&g_pcm_peak_ms, s40_hal_uptime_ms());
 }
 
 uint16_t s40_hal_audio_get_playback_level_q15(void)
 {
-    if ((s40_hal_uptime_ms() - atomic_load(&g_pcm_peak_ms)) > 250u) { return 0u; }
-    uint32_t pk = atomic_load(&g_pcm_peak_q15);
-    int vol = atomic_load(&g_media_volume);
-    if (vol <= 0 || pk == 0u) { return 0u; }
-    if (vol > S40_MEDIA_VOLUME_MAX) { vol = S40_MEDIA_VOLUME_MAX; }
-    uint32_t duck = atomic_load(&g_media_duck_pct);
-    if (duck > 90u) { duck = 90u; }
-    uint32_t scaled = (pk * (uint32_t)vol * (uint32_t)vol * (100u - duck)) /
-                      ((uint32_t)S40_MEDIA_VOLUME_MAX * S40_MEDIA_VOLUME_MAX * 100u);
-    return (scaled > 32767u) ? 32767u : (uint16_t)scaled;
+    if ((s40_hal_uptime_ms() - atomic_load(&g_pcm_peak_ms)) > 350u) { return 0u; }
+    if (atomic_load(&g_media_volume) <= 0) { return 0u; }
+    uint32_t lvl = atomic_load(&g_pcm_peak_q15);
+    return (lvl > 32767u) ? 32767u : (uint16_t)lvl;
 }
 
 void s40_br50_a2dp_sync_volume(void)
