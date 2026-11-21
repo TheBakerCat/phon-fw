@@ -81,7 +81,7 @@ const int CONFIG_UPDATE_BT_LMP_EN                     = 0;
 
 /* Pruned RTOS task table: zero RCSP, zero TWS, full jlstream worker pool + usb_stack */
 const struct task_info task_info_table[] = {
-    {"app_core",    1, 0, 1024, 512},
+    {"app_core",    1, 0, 1536, 512},
     {"btctrler",    4, 0,  768, 512},
     {"btencry",     1, 0,  512, 128},
     {"btstack",     3, 0, 1024, 512},

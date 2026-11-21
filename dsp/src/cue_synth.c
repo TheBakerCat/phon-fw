@@ -82,22 +82,19 @@ static const s40_cue_spec_t k_cues[S40_CUE_COUNT] = {
        {80u, 145u, 880.00f, 1.0f, 0.95f}, {0,0,0,0,0}} }
 };
 
-static double raised_cos_env(size_t idx, size_t len, size_t atk_f, size_t rel_f)
+static float smooth_env_f32(size_t idx, size_t len, size_t atk_f, float inv_atk,
+                            size_t rel_f, float inv_rel)
 {
-    if (len < 2u || idx == 0u || idx >= (len - 1u)) {
-        return 0.0;
-    }
-    double e = 1.0;
+    if (len < 2u || idx == 0u || idx >= (len - 1u)) { return 0.0f; }
+    float e = 1.0f;
     if (idx < atk_f && atk_f > 0u) {
-        double c = 1.0;
-        s40_dsp_sin_cos(S40_DSP_PI_D * ((double)idx / (double)atk_f), NULL, &c);
-        e *= 0.5 * (1.0 - c);
+        const float u = (float)idx * inv_atk;
+        e *= u * u * u * (u * (6.0f * u - 15.0f) + 10.0f);
     }
     const size_t rem = (len - 1u) - idx;
     if (rem < rel_f && rel_f > 0u) {
-        double c = 1.0;
-        s40_dsp_sin_cos(S40_DSP_PI_D * ((double)rem / (double)rel_f), NULL, &c);
-        e *= 0.5 * (1.0 - c);
+        const float u = (float)rem * inv_rel;
+        e *= u * u * u * (u * (6.0f * u - 15.0f) + 10.0f);
     }
     return e;
 }
@@ -107,6 +104,8 @@ static void init_oscs(const s40_cue_spec_t *sp, uint32_t sr_hz, size_t total_f,
 {
     const size_t min_atk = ((size_t)8u * sr_hz + 999u) / 1000u;
     const size_t min_rel = ((size_t)15u * sr_hz + 999u) / 1000u;
+    const float  inv_atk = (min_atk > 0u) ? (1.0f / (float)min_atk) : 0.0f;
+    const float  inv_rel = (min_rel > 0u) ? (1.0f / (float)min_rel) : 0.0f;
     for (size_t v = 0u; v < S40_CUE_MAX_VOICES; v++) {
         memset(&o[v], 0, sizeof(o[v]));
         if (sp->voices[v].dur_ms == 0u || sp->voices[v].freq_hz <= 0.0f) continue;
@@ -115,28 +114,36 @@ static void init_oscs(const s40_cue_spec_t *sp, uint32_t sr_hz, size_t total_f,
         if (o[v].end_f > total_f) o[v].end_f = total_f;
         o[v].atk_f   = min_atk;
         o[v].rel_f   = min_rel;
-        o[v].c_cur   = 1.0;
-        s40_dsp_sin_cos((2.0 * S40_DSP_PI_D * (double)sp->voices[v].freq_hz) / (double)sr_hz,
-                        &o[v].s_step, &o[v].c_step);
-        o[v].decay_cur  = 1.0;
-        o[v].decay_step = s40_dsp_exp(-1000.0 / ((double)sp->decay_tau_ms * (double)sr_hz));
+        o[v].inv_atk = inv_atk;
+        o[v].inv_rel = inv_rel;
+        o[v].c_cur   = 1.0f;
+        double ss = 0.0, cs = 1.0;
+        s40_dsp_sin_cos((2.0 * S40_DSP_PI_D * (double)sp->voices[v].freq_hz) / (double)sr_hz, &ss, &cs);
+        o[v].s_step     = (float)ss;
+        o[v].c_step     = (float)cs;
+        o[v].decay_cur  = 1.0f;
+        o[v].decay_step = (float)s40_dsp_exp(-1000.0 / ((double)sp->decay_tau_ms * (double)sr_hz));
         o[v].pan_l      = sp->voices[v].pan_l;
         o[v].pan_r      = sp->voices[v].pan_r;
     }
 }
 
-static void step_frame(s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES], double harm2,
-                       size_t n, double m_env, double *out_l, double *out_r)
+static void step_frame(s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES], float harm2,
+                       size_t n, float m_env, float *out_l, float *out_r)
 {
-    double sl = 0.0, sr = 0.0;
+    float sl = 0.0f, sr = 0.0f;
     for (size_t v = 0u; v < S40_CUE_MAX_VOICES; v++) {
         if (n < osc[v].start_f || n >= osc[v].end_f) continue;
-        const double ve = raised_cos_env(n - osc[v].start_f, osc[v].end_f - osc[v].start_f,
-                                         osc[v].atk_f, osc[v].rel_f) * osc[v].decay_cur;
-        const double s1 = osc[v].s_cur, c1 = osc[v].c_cur;
-        const double sig = (s1 + (2.0 * s1 * c1 * harm2)) * ve;
-        sl += sig * (double)osc[v].pan_l;
-        sr += sig * (double)osc[v].pan_r;
+        const float ve = smooth_env_f32(n - osc[v].start_f, osc[v].end_f - osc[v].start_f,
+                                        osc[v].atk_f, osc[v].inv_atk,
+                                        osc[v].rel_f, osc[v].inv_rel) * osc[v].decay_cur;
+        float s1 = osc[v].s_cur, c1 = osc[v].c_cur;
+        if ((n & 63u) == 0u) {
+            const float ren = 1.5f - (0.5f * ((s1 * s1) + (c1 * c1)));
+            s1 *= ren; c1 *= ren;
+        }
+        const float sig = (s1 + (2.0f * s1 * c1 * harm2)) * ve;
+        sl += sig * osc[v].pan_l; sr += sig * osc[v].pan_r;
         osc[v].s_cur = (osc[v].c_step * s1) + (osc[v].s_step * c1);
         osc[v].c_cur = (osc[v].c_step * c1) - (osc[v].s_step * s1);
         osc[v].decay_cur *= osc[v].decay_step;
@@ -169,32 +176,35 @@ int s40_cue_synth_stream_init(s40_cue_stream_t *st, s40_cue_id_t id, uint32_t sr
     const size_t total_f = ((size_t)sp->total_ms * (size_t)sr_hz) / 1000u;
     if (total_f < 4u) return S40_CUE_ERR_ARG;
     memset(st, 0, sizeof(*st));
-    st->cue_id = (uint8_t)id; st->total_frames = total_f; st->harm2 = (double)sp->harm2;
+    st->cue_id = (uint8_t)id; st->total_frames = total_f; st->harm2 = sp->harm2;
     if (vol_pct == 0u) { st->muted = true; return 0; }
     if (vol_pct > 100u) vol_pct = 100u;
     /* -12.00 dBFS (8230) at vol_pct=60; <= -6.04 dBFS (16340 < 16383) at vol_pct=100 */
-    const double target_peak = (vol_pct <= 60u)
-        ? (8230.0 * ((double)vol_pct / 60.0))
-        : (8230.0 + (8110.0 * ((double)(vol_pct - 60u) / 40.0)));
+    const float target_peak = (vol_pct <= 60u)
+        ? (8230.0f * ((float)vol_pct / 60.0f))
+        : (8230.0f + (8110.0f * ((float)(vol_pct - 60u) / 40.0f)));
     st->m_atk = ((size_t)sp->atk_ms * sr_hz + 999u) / 1000u;
     st->m_rel = ((size_t)sp->rel_ms * sr_hz + 999u) / 1000u;
-    double dc_kl = 0.0, dc_kr = 0.0, peak = 1.0e-12;
+    st->m_inv_atk = (st->m_atk > 0u) ? (1.0f / (float)st->m_atk) : 0.0f;
+    st->m_inv_rel = (st->m_rel > 0u) ? (1.0f / (float)st->m_rel) : 0.0f;
+    float dc_kl = 0.0f, dc_kr = 0.0f, peak = 1.0e-12f;
     for (int pass = 0; pass < 2; pass++) {
         init_oscs(sp, sr_hz, total_f, st->osc);
         double sum_l = 0.0, sum_r = 0.0, sum_w = 0.0;
         for (size_t n = 0u; n < total_f; n++) {
-            const double m_env = raised_cos_env(n, total_f, st->m_atk, st->m_rel);
-            double sl = 0.0, sr = 0.0;
+            const float m_env = smooth_env_f32(n, total_f, st->m_atk, st->m_inv_atk,
+                                               st->m_rel, st->m_inv_rel);
+            float sl = 0.0f, sr = 0.0f;
             step_frame(st->osc, st->harm2, n, m_env, &sl, &sr);
-            if (pass == 0) { sum_l += sl; sum_r += sr; sum_w += m_env; }
+            if (pass == 0) { sum_l += (double)sl; sum_r += (double)sr; sum_w += (double)m_env; }
             else {
                 sl -= dc_kl * m_env; sr -= dc_kr * m_env;
-                const double al = (sl < 0.0) ? -sl : sl, ar = (sr < 0.0) ? -sr : sr;
+                const float al = (sl < 0.0f) ? -sl : sl, ar = (sr < 0.0f) ? -sr : sr;
                 if (al > peak) peak = al;
                 if (ar > peak) peak = ar;
             }
         }
-        if (pass == 0 && sum_w > 1.0e-9) { dc_kl = sum_l / sum_w; dc_kr = sum_r / sum_w; }
+        if (pass == 0 && sum_w > 1.0e-9) { dc_kl = (float)(sum_l / sum_w); dc_kr = (float)(sum_r / sum_w); }
     }
     st->dc_kl = dc_kl; st->dc_kr = dc_kr;
     st->scale = target_peak / peak;
@@ -219,14 +229,15 @@ int s40_cue_synth_stream(s40_cue_stream_t *st, int16_t *out_stereo_lr,
     } else {
         for (size_t i = 0u; i < emit; i++) {
             const size_t n = st->frame_idx++;
-            const double m_env = raised_cos_env(n, st->total_frames, st->m_atk, st->m_rel);
-            double sl = 0.0, sr = 0.0;
+            const float m_env = smooth_env_f32(n, st->total_frames, st->m_atk, st->m_inv_atk,
+                                               st->m_rel, st->m_inv_rel);
+            float sl = 0.0f, sr = 0.0f;
             step_frame(st->osc, st->harm2, n, m_env, &sl, &sr);
-            const double ql = (sl - (st->dc_kl * m_env)) * st->scale;
-            const double qr = (sr - (st->dc_kr * m_env)) * st->scale;
+            const float ql = (sl - (st->dc_kl * m_env)) * st->scale;
+            const float qr = (sr - (st->dc_kr * m_env)) * st->scale;
             const bool edge = (n == 0u || n == st->total_frames - 1u);
-            out_stereo_lr[2u * i]      = edge ? 0 : (int16_t)((ql >= 0.0) ? (ql + 0.5) : (ql - 0.5));
-            out_stereo_lr[2u * i + 1u] = edge ? 0 : (int16_t)((qr >= 0.0) ? (qr + 0.5) : (qr - 0.5));
+            out_stereo_lr[2u * i]      = edge ? 0 : (int16_t)((ql >= 0.0f) ? (ql + 0.5f) : (ql - 0.5f));
+            out_stereo_lr[2u * i + 1u] = edge ? 0 : (int16_t)((qr >= 0.0f) ? (qr + 0.5f) : (qr - 0.5f));
         }
     }
     if (out_frames != NULL) *out_frames = emit;

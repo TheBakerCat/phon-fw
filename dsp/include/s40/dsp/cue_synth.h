@@ -53,12 +53,14 @@ typedef struct {
     size_t end_f;
     size_t atk_f;
     size_t rel_f;
-    double s_cur;
-    double c_cur;
-    double s_step;
-    double c_step;
-    double decay_cur;
-    double decay_step;
+    float  inv_atk;
+    float  inv_rel;
+    float  s_cur;
+    float  c_cur;
+    float  s_step;
+    float  c_step;
+    float  decay_cur;
+    float  decay_step;
     float  pan_l;
     float  pan_r;
 } s40_cue_osc_state_t;
@@ -70,10 +72,12 @@ typedef struct {
     size_t              total_frames;
     size_t              m_atk;
     size_t              m_rel;
-    double              harm2;
-    double              dc_kl;
-    double              dc_kr;
-    double              scale;
+    float               m_inv_atk;
+    float               m_inv_rel;
+    float               harm2;
+    float               dc_kl;
+    float               dc_kr;
+    float               scale;
     s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES];
 } s40_cue_stream_t;
 
