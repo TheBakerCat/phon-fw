@@ -2,24 +2,20 @@
  * 64-Band Independent L/R Float PEQ State, Nyquist Guard & Crossfade Snapshot
  */
 
-#include "peq_priv.h"
+#include "s40/dsp/peq_engine.h"
 #include "dsp_math.h"
+
+#if S40_PEQ_ENABLE_SW_REF
+#include "peq_priv.h"
 
 s40_peq_engine_state_t g_s40_peq;
 
-static void compile_all_curves(uint32_t sr_hz, bool clear_state)
+static void clear_df2t_state(void)
 {
-    s40_driver_curve_compile(sr_hz, g_s40_peq.driver_comp_enabled, g_s40_peq.stage1_sos);
-    for (uint32_t b = 0u; b < S40_PEQ_MAX_BANDS; b++) {
-        (void)s40_biquad_design_sos(&g_s40_peq.user_l[b], sr_hz, g_s40_peq.slots_l[b]);
-        (void)s40_biquad_design_sos(&g_s40_peq.user_r[b], sr_hz, g_s40_peq.slots_r[b]);
-    }
-    if (clear_state) {
-        memset(g_s40_peq.state1_l, 0, sizeof(g_s40_peq.state1_l));
-        memset(g_s40_peq.state1_r, 0, sizeof(g_s40_peq.state1_r));
-        memset(g_s40_peq.state2_l, 0, sizeof(g_s40_peq.state2_l));
-        memset(g_s40_peq.state2_r, 0, sizeof(g_s40_peq.state2_r));
-    }
+    memset(g_s40_peq.state1_l, 0, sizeof(g_s40_peq.state1_l));
+    memset(g_s40_peq.state1_r, 0, sizeof(g_s40_peq.state1_r));
+    memset(g_s40_peq.state2_l, 0, sizeof(g_s40_peq.state2_l));
+    memset(g_s40_peq.state2_r, 0, sizeof(g_s40_peq.state2_r));
 }
 
 static void snapshot_xfade(void)
@@ -41,6 +37,44 @@ static void snapshot_xfade(void)
     }
     g_s40_peq.xfade_pos   = 0u;
     g_s40_peq.xfade_total = S40_PEQ_XFADE_FRAMES;
+}
+
+static bool has_streamed_ref(void) { return g_s40_peq.has_streamed; }
+static void reset_xfade_ref(void) { g_s40_peq.xfade_pos = 0u; g_s40_peq.xfade_total = 0u; }
+#else
+#define S40_PEQ_ERR_ARG (-22)
+
+typedef struct {
+    bool           initialized;
+    bool           driver_comp_enabled;
+    uint32_t       sample_rate_hz;
+    float          preamp_l_db;
+    float          preamp_r_db;
+    s40_peq_band_t user_l[S40_PEQ_MAX_BANDS];
+    s40_peq_band_t user_r[S40_PEQ_MAX_BANDS];
+    float          slots_l[S40_PEQ_MAX_BANDS][5];
+    float          slots_r[S40_PEQ_MAX_BANDS][5];
+    float          stage1_sos[S40_DRIVER_COMP_BANDS][5];
+} s40_peq_core_state_t;
+
+static s40_peq_core_state_t g_s40_peq;
+
+static void clear_df2t_state(void) {}
+static void snapshot_xfade(void) {}
+static bool has_streamed_ref(void) { return false; }
+static void reset_xfade_ref(void) {}
+#endif
+
+static void compile_all_curves(uint32_t sr_hz, bool clear_state)
+{
+    s40_driver_curve_compile(sr_hz, g_s40_peq.driver_comp_enabled, g_s40_peq.stage1_sos);
+    for (uint32_t b = 0u; b < S40_PEQ_MAX_BANDS; b++) {
+        (void)s40_biquad_design_sos(&g_s40_peq.user_l[b], sr_hz, g_s40_peq.slots_l[b]);
+        (void)s40_biquad_design_sos(&g_s40_peq.user_r[b], sr_hz, g_s40_peq.slots_r[b]);
+    }
+    if (clear_state) {
+        clear_df2t_state();
+    }
 }
 
 void s40_peq_init(void)
@@ -135,11 +169,10 @@ int s40_peq_commit(uint32_t sample_rate_hz)
     if (sample_rate_hz < 8000u || sample_rate_hz > 192000u) return S40_PEQ_ERR_ARG;
     if (!profile_fits(g_s40_peq.driver_comp_enabled)) { return S40_PEQ_ERR_ARG; }
     const bool sr_changed = (sample_rate_hz != g_s40_peq.sample_rate_hz);
-    if (g_s40_peq.has_streamed && !sr_changed) {
+    if (has_streamed_ref() && !sr_changed) {
         snapshot_xfade();
     } else if (sr_changed) {
-        g_s40_peq.xfade_pos   = 0u;
-        g_s40_peq.xfade_total = 0u;
+        reset_xfade_ref();
     }
     g_s40_peq.sample_rate_hz = sample_rate_hz;
     compile_all_curves(sample_rate_hz, sr_changed);
@@ -150,7 +183,7 @@ int s40_peq_set_driver_comp_enabled(bool enabled)
 {
     s40_peq_ensure_init();
     if (g_s40_peq.driver_comp_enabled == enabled) return 0;
-    if (g_s40_peq.has_streamed) snapshot_xfade();
+    if (has_streamed_ref()) snapshot_xfade();
     g_s40_peq.driver_comp_enabled = enabled;
     s40_driver_curve_compile(g_s40_peq.sample_rate_hz, enabled, g_s40_peq.stage1_sos);
     return 0;

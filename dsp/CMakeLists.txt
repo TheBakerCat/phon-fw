@@ -1,11 +1,27 @@
-add_library(s40_dsp STATIC
+if(S40_TARGET_BR50)
+    set(_S40_SW_REF_DEFAULT OFF)
+else()
+    set(_S40_SW_REF_DEFAULT ON)
+endif()
+option(S40_PEQ_ENABLE_SW_REF "Compile host DF2T/crossfade reference state (~5.5 KiB BSS)" ${_S40_SW_REF_DEFAULT})
+
+set(_S40_DSP_SRCS
     src/biquad_sos.c
     src/s40_driver_curve.c
     src/peq_engine.c
-    src/peq_df2t_ref.c
     src/pcm.c
     src/cue_synth.c
+    src/ldac_dec.c
     src/head_gestures.c
+)
+if(S40_PEQ_ENABLE_SW_REF)
+    list(APPEND _S40_DSP_SRCS src/peq_df2t_ref.c)
+endif()
+
+add_library(s40_dsp STATIC ${_S40_DSP_SRCS})
+
+target_compile_definitions(s40_dsp PUBLIC
+    $<$<NOT:$<BOOL:${S40_PEQ_ENABLE_SW_REF}>>:S40_PEQ_ENABLE_SW_REF=0>
 )
 
 target_include_directories(s40_dsp PUBLIC

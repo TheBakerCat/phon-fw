@@ -2,8 +2,8 @@
  * Haylou S40 Clean-Slate Open Firmware — 24-Bit Audio Router & Cue Player
  *
  * Coordinates 24-bit stream scenes (A2DP, LE_CIS, AURACAST_BIS, USB_UAC, HFP),
- * syncs 64-band peq_engine SOS slots -> s40_hal_eq_push_slots(), and renders
- * zero-DC polyphonic audio cues via s40_cue_synth_render -> s40_hal_audio_write_cue_pcm.
+ * syncs 64-band peq_engine SOS slots -> s40_hal_eq_push_slots(), and streams
+ * zero-DC polyphonic audio cues in 256-frame chunks via s40_cue_synth_stream -> s40_hal_audio_write_cue_pcm.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -45,8 +45,6 @@ static s40_audio_router_state_t g_audio = {
     .cues_mask      = S40_CUE_ALL_ENABLED_MASK,
     .last_cue_id    = S40_CUE_NONE
 };
-
-static int16_t g_cue_pcm_buf[S40_CUE_MAX_FRAMES_48K * 2u];
 
 uint16_t s40_audio_router_resolve_uuid(const char *scene_name)
 {
@@ -213,13 +211,22 @@ int s40_cues_play(s40_cue_id_t id, bool blocking)
 
     int rc = s40_hal_audio_begin_cue(blocking);
     if (rc != S40_OK) { return rc; }
-    size_t frames = 0u;
-    rc = s40_cue_synth_render(id, S40_CUE_DEFAULT_SR_HZ, g_audio.cues_vol_pct,
-                             g_cue_pcm_buf, S40_CUE_MAX_FRAMES_48K, &frames);
-    if (rc == S40_OK) {
-        rc = frames == 0u ? S40_ERR_STATE :
-            s40_hal_audio_write_cue_pcm(g_cue_pcm_buf, frames, S40_CUE_DEFAULT_SR_HZ, blocking);
+
+    s40_cue_stream_t stream;
+    rc = s40_cue_synth_stream_init(&stream, id, S40_CUE_DEFAULT_SR_HZ, g_audio.cues_vol_pct);
+    bool done = false;
+    size_t total_frames = 0u;
+    int16_t chunk[S40_CUE_STREAM_CHUNK_FRAMES * 2u];
+    while (rc == S40_OK && !done) {
+        size_t frames = 0u;
+        rc = s40_cue_synth_stream(&stream, chunk, S40_CUE_STREAM_CHUNK_FRAMES, &frames, &done);
+        if (rc != S40_OK) { break; }
+        if (frames > 0u) {
+            rc = s40_hal_audio_write_cue_pcm(chunk, frames, S40_CUE_DEFAULT_SR_HZ, blocking);
+            total_frames += frames;
+        }
     }
+    if (rc == S40_OK && total_frames == 0u) { rc = S40_ERR_STATE; }
     if (rc == S40_OK) {
         g_audio.cues_played_count++;
         g_audio.last_cue_id = id;

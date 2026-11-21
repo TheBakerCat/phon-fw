@@ -72,4 +72,51 @@ int s40_pcm_decimate_2_process(s40_pcm_decimate_2_t *src,
 int s40_pcm_decimate_2_finish(s40_pcm_decimate_2_t *src, int32_t *output,
                               size_t output_capacity, size_t *produced, bool *done);
 
+/* Odd-symmetric C1 Q23 headroom soft-clipper: identity for |x| <= knee,
+ * smooth rational compression from [knee, ceiling+margin] into [knee, ceiling].
+ * out may equal in. out_clipped counts samples with |in| > knee (may be NULL). */
+int s40_pcm_soft_clip_q23(int32_t *out, const int32_t *in, size_t frames,
+                          int32_t knee, int32_t ceiling, size_t *out_clipped);
+
+/* Standalone PCM boundary queue & clock-drift accounting. */
+typedef struct {
+    uint32_t nominal_rate_hz;
+    uint32_t target_level_frames;
+    uint32_t max_level_frames;
+    uint32_t queued_frames;
+    uint32_t min_level_frames;
+    uint32_t peak_level_frames;
+    uint64_t produced_frames;
+    uint64_t consumed_frames;
+    uint32_t underruns;
+    uint32_t overruns;
+    int32_t  drift_ppm;
+} s40_pcm_drift_t;
+
+int s40_pcm_drift_init(s40_pcm_drift_t *d, uint32_t nominal_rate_hz,
+                       uint32_t target_level_frames, uint32_t max_level_frames);
+int s40_pcm_drift_account(s40_pcm_drift_t *d, size_t pushed_frames,
+                          size_t popped_frames, int32_t *out_trim_ppm);
+
+/* Unified PCM boundary pipeline: optional 96->48 kHz Q30 half-band FIR +
+ * Q23 mixing + headroom soft-clipping + queue/drift accounting. */
+typedef struct {
+    bool                 decimate_96_to_48;
+    s40_pcm_decimate_2_t decim;
+    s40_pcm_drift_t      drift;
+    int32_t              knee;
+    int32_t              ceiling;
+    uint64_t             clipped_samples;
+} s40_pcm_boundary_t;
+
+int s40_pcm_boundary_init(s40_pcm_boundary_t *b, bool decimate_96_to_48,
+                          uint32_t out_rate_hz, uint32_t target_level_frames,
+                          uint32_t max_level_frames, int32_t knee, int32_t ceiling);
+int s40_pcm_boundary_process(s40_pcm_boundary_t *b,
+                             const int32_t *a, size_t a_frames, uint32_t gain_a,
+                             const int32_t *b_aux, uint32_t gain_b,
+                             size_t *out_consumed,
+                             int32_t *out, size_t out_capacity, size_t *out_produced,
+                             size_t dac_popped_frames);
+
 #endif

@@ -159,6 +159,9 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--width", type=int, choices=(16, 24, 32), required=True)
     compare.add_argument("--channels", type=int, choices=(1, 2), required=True)
     compare.add_argument("--tolerance", type=int, default=0, help="maximum sample error in LSB")
+    decode = commands.add_parser("decode-ldac", help="decode raw LDAC frames to 24-bit LE PCM")
+    decode.add_argument("input", type=Path)
+    decode.add_argument("output", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "inspect":
@@ -167,6 +170,19 @@ def main(argv: list[str] | None = None) -> int:
             report = [dict(asdict(f), frame_bytes=f.frame_bytes,
                            samples_per_channel=f.samples_per_channel) for f in frames]
             print(json.dumps({"frame_count": len(frames), "frames": report}, indent=2))
+            return 0
+        if args.command == "decode-ldac":
+            from ldac_payload import decode_frames
+
+            header, pcm_bytes = decode_frames(args.input.read_bytes())
+            args.output.write_bytes(pcm_bytes)
+            channels = 1 if header.channel_mode == "mono" else 2
+            print(json.dumps({
+                "sample_rate_hz": header.sample_rate_hz,
+                "channels": channels,
+                "pcm_bytes": len(pcm_bytes),
+                "frames": len(pcm_bytes) // (3 * channels),
+            }, indent=2))
             return 0
         result = compare_pcm(args.reference.read_bytes(), args.candidate.read_bytes(),
                              args.width, args.channels, args.tolerance)

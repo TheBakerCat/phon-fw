@@ -71,6 +71,14 @@ static OS_MUTEX g_dac_lock;
 static struct s40_dac_trace g_dac_trace;
 static bool g_dac_trace_pending;
 static bool g_dac_shutting_down;
+static struct {
+    struct audio_dac_channel ch;
+    struct s40_dac_trace trace;
+    uint32_t phase;
+    int dac_rate;
+    bool blocking;
+    bool open;
+} g_cue;
 
 void s40_br50_audio_poll_diag(void (*log_line)(const char *, ...))
 {
@@ -166,117 +174,134 @@ int s40_hal_audio_begin_cue(bool blocking)
         os_mutex_post(&g_dac_lock);
         return S40_ERR_STATE;
     }
+    memset(&g_cue, 0, sizeof(g_cue));
+    g_cue.blocking = blocking;
     return S40_OK;
 }
 
-void s40_hal_audio_end_cue(void) { os_mutex_post(&g_dac_lock); }
-
-int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames,
-                                uint32_t sr_hz, bool blocking)
+static int cue_open_channel(uint32_t sr_hz)
 {
-    if ((stereo_lr == NULL && frames > 0u) || frames > SIZE_MAX / 2u ||
-        sr_hz < 8000u || sr_hz > 96000u) {
-        return S40_ERR_ARG;
-    }
-    if (frames == 0u) { return S40_OK; }
     s40_boot_diag_stage(14u, "cue_pcm_write");
-
     if (audio_dac_is_working(&dac_hdl) == 0) {
         (void)audio_dac_set_sample_rate(&dac_hdl, (int)sr_hz);
         (void)audio_dac_set_analog_vol(&dac_hdl, 3u);
         (void)audio_dac_set_digital_vol(&dac_hdl, 16384u);
     }
-    const int dac_rate = audio_dac_get_sample_rate(&dac_hdl);
-    if (dac_rate < 8000 || dac_rate > 96000) { return S40_ERR_STATE; }
-
+    g_cue.dac_rate = audio_dac_get_sample_rate(&dac_hdl);
+    if (g_cue.dac_rate < 8000 || g_cue.dac_rate > 96000) { return S40_ERR_STATE; }
     /* Follow SDK audio_cvp_demo.c: new_channel -> set_attr -> channel_start (no premature dac_start) */
-    struct audio_dac_channel cue_ch;
-    memset(&cue_ch, 0, sizeof(cue_ch));
-    if (audio_dac_new_channel(&dac_hdl, &cue_ch) != 0) { return S40_ERR_IO; }
+    if (audio_dac_new_channel(&dac_hdl, &g_cue.ch) != 0) { return S40_ERR_IO; }
     struct audio_dac_channel_attr attr = { .write_mode = WRITE_MODE_BLOCK, .delay_time = 50u, .protect_time = 8u };
-    audio_dac_channel_set_attr(&cue_ch, &attr);
-    /* The first channel start treats a stored volume level of zero as mute. */
+    audio_dac_channel_set_attr(&g_cue.ch, &attr);
     (void)audio_dac_set_volume(&dac_hdl, 1u);
-    audio_dac_channel_start(&cue_ch);
-    (void)audio_dac_channel_fill_slience_frames(&cue_ch, 128);
+    audio_dac_channel_start(&g_cue.ch);
+    (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 128);
+    g_cue.trace.src_rate = sr_hz;
+    g_cue.trace.dac_rate = (unsigned)g_cue.dac_rate;
+    g_cue.trace.hrp_before = JL_AUDDAC->DAC_HRP;
+    g_cue.open = true;
+    return S40_OK;
+}
 
-    struct s40_dac_trace trace = {
-        .frames = (unsigned)frames, .src_rate = sr_hz, .dac_rate = (unsigned)dac_rate,
-        .hrp_before = JL_AUDDAC->DAC_HRP,
-    };
+void s40_hal_audio_end_cue(void)
+{
+    if (g_cue.open) {
+        const bool is_24b = (g_s40_dac_pdata.bit_width == DATA_BIT_WIDE_24BIT);
+        const unsigned frame_bytes = 2u * (is_24b ? sizeof(int32_t) : sizeof(int16_t));
+        g_cue.trace.out_frames = g_cue.trace.bytes / frame_bytes;
+        g_cue.trace.queued_before = audio_dac_channel_data_len(&g_cue.ch);
+        g_cue.trace.hrp_after = JL_AUDDAC->DAC_HRP;
+        g_cue.trace.con0 = JL_AUDDAC->DAC_CON0;
+        g_cue.trace.con1 = JL_AUDDAC->DAC_CON1;
+        g_cue.trace.vol = JL_AUDDAC->DAC_VL0;
+        g_cue.trace.daa0 = JL_ADDA->DAA_CON0;
+        g_cue.trace.daa1 = JL_ADDA->DAA_CON1;
+        g_cue.trace.daa2 = JL_ADDA->DAA_CON2;
+        if (g_cue.trace.rc == S40_OK) {
+            (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 64);
+            if (g_cue.blocking) {
+                const uint32_t start = s40_hal_uptime_ms();
+                while (audio_dac_channel_data_len(&g_cue.ch) > 0 &&
+                       (s40_hal_uptime_ms() - start) < S40_CUE_DRAIN_TIMEOUT_MS) {
+                    s40_hal_delay_ms(10u);
+                }
+            } else {
+                s40_hal_delay_ms(45u);
+            }
+        }
+        g_cue.trace.queued_after = audio_dac_channel_data_len(&g_cue.ch);
+        if (g_cue.blocking && g_cue.trace.queued_after > 0) { g_cue.trace.rc = S40_ERR_IO; }
+        audio_dac_channel_close(&g_cue.ch);
+        g_dac_trace = g_cue.trace;
+        g_dac_trace_pending = true;
+        g_cue.open = false;
+    }
+    os_mutex_post(&g_dac_lock);
+}
+
+int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames,
+                                uint32_t sr_hz, bool blocking)
+{
+    (void)blocking;
+    if ((stereo_lr == NULL && frames > 0u) || frames > SIZE_MAX / 2u ||
+        sr_hz < 8000u || sr_hz > 96000u) {
+        return S40_ERR_ARG;
+    }
+    if (frames == 0u) { return S40_OK; }
+    if (g_cue.trace.rc != S40_OK) { return g_cue.trace.rc; }
+    if (!g_cue.open) {
+        const int rc = cue_open_channel(sr_hz);
+        if (rc != S40_OK) {
+            g_cue.trace.rc = rc;
+            return rc;
+        }
+    }
+
     union {
         int16_t pcm16[S40_CUE_CHUNK_FRAMES * 2u];
         int32_t q23[S40_CUE_CHUNK_FRAMES * 2u];
     } buf;
     const bool is_24b = (g_s40_dac_pdata.bit_width == DATA_BIT_WIDE_24BIT);
     const unsigned frame_bytes = 2u * (is_24b ? sizeof(int32_t) : sizeof(int16_t));
+    const uint32_t dac_rate = (uint32_t)g_cue.dac_rate;
     size_t input_frame = 0u;
-    uint32_t phase = 0u;
+    g_cue.trace.frames += (unsigned)frames;
     /* Phase is measured in 1/dac_rate input frames; keep the final sample in bounds. */
     while (input_frame < frames) {
         s40_hal_wdt_kick();
         size_t n = 0u;
         while (n < S40_CUE_CHUNK_FRAMES && input_frame < frames) {
             const size_t next = (input_frame + 1u < frames) ? input_frame + 1u : input_frame;
-            /* Q15 keeps the worst-case signed 16-bit interpolation product in int32_t. */
-            const uint32_t fraction = phase == 0u ? 0u : (phase * 32768u) / (uint32_t)dac_rate;
+            const uint32_t fraction = g_cue.phase == 0u ? 0u : (g_cue.phase * 32768u) / dac_rate;
             for (size_t ch = 0u; ch < 2u; ch++) {
                 const int32_t a = stereo_lr[input_frame * 2u + ch];
                 const int32_t b = stereo_lr[next * 2u + ch];
                 const int32_t sample = a + ((b - a) * (int32_t)fraction) / 32768;
                 const unsigned magnitude = (unsigned)(sample < 0 ? -sample : sample);
-                if (magnitude > trace.peak) { trace.peak = magnitude; }
+                if (magnitude > g_cue.trace.peak) { g_cue.trace.peak = magnitude; }
                 if (is_24b) { buf.q23[n * 2u + ch] = sample * 256; }
                 else { buf.pcm16[n * 2u + ch] = (int16_t)sample; }
             }
             n++;
-            phase += sr_hz;
-            while (phase >= (uint32_t)dac_rate) {
-                phase -= (uint32_t)dac_rate;
+            g_cue.phase += sr_hz;
+            while (g_cue.phase >= dac_rate) {
+                g_cue.phase -= dac_rate;
                 input_frame++;
             }
         }
         const uint8_t *src = is_24b ? (const uint8_t *)buf.q23 : (const uint8_t *)buf.pcm16;
         int rem = (int)(n * frame_bytes);
         for (uint8_t tries = 0u; rem > 0 && tries < 40u; tries++) {
-            const int w = audio_dac_channel_write(&cue_ch, (void *)(uintptr_t)src, rem);
-            if (w > 0) { src += w; rem -= w; trace.bytes += (unsigned)w; }
+            const int w = audio_dac_channel_write(&g_cue.ch, (void *)(uintptr_t)src, rem);
+            if (w > 0) { src += w; rem -= w; g_cue.trace.bytes += (unsigned)w; }
             if (rem > 0) { s40_hal_delay_ms(5u); }
         }
         if (rem > 0) {
-            trace.rc = S40_ERR_IO;
+            g_cue.trace.rc = S40_ERR_IO;
             break;
         }
     }
-
-    trace.out_frames = trace.bytes / frame_bytes;
-
-    trace.queued_before = audio_dac_channel_data_len(&cue_ch);
-    trace.hrp_after = JL_AUDDAC->DAC_HRP;
-    trace.con0 = JL_AUDDAC->DAC_CON0;
-    trace.con1 = JL_AUDDAC->DAC_CON1;
-    trace.vol = JL_AUDDAC->DAC_VL0;
-    trace.daa0 = JL_ADDA->DAA_CON0;
-    trace.daa1 = JL_ADDA->DAA_CON1;
-    trace.daa2 = JL_ADDA->DAA_CON2;
-    if (trace.rc == S40_OK) {
-        (void)audio_dac_channel_fill_slience_frames(&cue_ch, 64);
-        if (blocking) {
-            const uint32_t start = s40_hal_uptime_ms();
-            while (audio_dac_channel_data_len(&cue_ch) > 0 &&
-                   (s40_hal_uptime_ms() - start) < S40_CUE_DRAIN_TIMEOUT_MS) {
-                s40_hal_delay_ms(10u);
-            }
-        } else {
-            s40_hal_delay_ms(45u);
-        }
-    }
-    trace.queued_after = audio_dac_channel_data_len(&cue_ch);
-    if (blocking && trace.queued_after > 0) { trace.rc = S40_ERR_IO; }
-    audio_dac_channel_close(&cue_ch);
-    g_dac_trace = trace;
-    g_dac_trace_pending = true;
-    return trace.rc;
+    return g_cue.trace.rc;
 }
 
 int s40_br50_audio_shutdown(void)

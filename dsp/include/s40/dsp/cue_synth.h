@@ -25,6 +25,8 @@ extern "C" {
 #define S40_CUE_ALL_ENABLED_MASK        0x0000FFFFu
 #define S40_CUE_MAX_DURATION_MS         280u
 #define S40_CUE_MAX_FRAMES_48K          13440u
+#define S40_CUE_MAX_VOICES              4u
+#define S40_CUE_STREAM_CHUNK_FRAMES     256u
 
 typedef enum {
     S40_CUE_NONE             = 0,
@@ -46,9 +48,58 @@ typedef enum {
     S40_CUE_DFU_OR_OTA       = 16  /* D5-F#5-A5 service triad */
 } s40_cue_id_t;
 
+typedef struct {
+    size_t start_f;
+    size_t end_f;
+    size_t atk_f;
+    size_t rel_f;
+    double s_cur;
+    double c_cur;
+    double s_step;
+    double c_step;
+    double decay_cur;
+    double decay_step;
+    float  pan_l;
+    float  pan_r;
+} s40_cue_osc_state_t;
+
+typedef struct {
+    uint8_t             cue_id;
+    bool                muted;
+    size_t              frame_idx;
+    size_t              total_frames;
+    size_t              m_atk;
+    size_t              m_rel;
+    double              harm2;
+    double              dc_kl;
+    double              dc_kr;
+    double              scale;
+    s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES];
+} s40_cue_stream_t;
+
 const char *s40_cue_synth_name(s40_cue_id_t id);
 uint16_t    s40_cue_synth_duration_ms(s40_cue_id_t id);
 size_t      s40_cue_synth_frame_count(s40_cue_id_t id, uint32_t sr_hz);
+
+/*
+ * Initializes a streaming zero-DC cue synthesis session (zero static RAM).
+ * Computes exact DC-offset and peak normalization analytically, then emits
+ * continuous-phase chunks via s40_cue_synth_stream().
+ */
+int s40_cue_synth_stream_init(s40_cue_stream_t *stream,
+                              s40_cue_id_t id,
+                              uint32_t sr_hz,
+                              uint8_t vol_pct);
+
+/*
+ * Emits up to max_frames interleaved 16-bit stereo PCM frames into
+ * out_stereo_lr with continuous oscillator phase across chunk boundaries.
+ */
+int s40_cue_synth_stream(s40_cue_stream_t *stream,
+                         int16_t *out_stereo_lr,
+                         size_t max_frames,
+                         size_t *out_frames,
+                         bool *out_done);
 
 /*
  * Renders interleaved 16-bit stereo PCM (L, R, L, R, ...) into out_stereo_lr

@@ -27,6 +27,19 @@ extern "C" {
 #define S40_PEQ_CH_RIGHT                0x02u
 #define S40_PEQ_CH_BOTH                 0x03u
 
+/*
+ * Enable the software DF2T reference processor and its 64-frame crossfade
+ * snapshot state (~5.4 KiB static BSS). Set S40_PEQ_ENABLE_SW_REF=0 (or define
+ * S40_PEQ_OMIT_SW_REF) when biquad SOS execution runs solely in EQ hardware.
+ */
+#ifndef S40_PEQ_ENABLE_SW_REF
+#ifdef S40_PEQ_OMIT_SW_REF
+#define S40_PEQ_ENABLE_SW_REF 0
+#else
+#define S40_PEQ_ENABLE_SW_REF 1
+#endif
+#endif
+
 /* Stage-1 S40 acoustic compensation compiler (s40_driver_curve.c) */
 void s40_driver_curve_compile(uint32_t sample_rate_hz, bool enabled,
                               float out_sos[S40_DRIVER_COMP_BANDS][5]);

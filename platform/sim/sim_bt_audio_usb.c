@@ -98,8 +98,10 @@ int s40_hal_audio_init_diff_dac(void)
 
 int s40_hal_audio_begin_cue(bool blocking)
 {
-    (void)blocking;
-    return g_io.dac_inited ? S40_OK : S40_ERR_STATE;
+    if (!g_io.dac_inited) { return S40_ERR_STATE; }
+    g_io.cue_frames   = 0u;
+    g_io.cue_blocking = blocking;
+    return S40_OK;
 }
 
 void s40_hal_audio_end_cue(void) {}
@@ -112,11 +114,12 @@ int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames, uint32_
     if ((frames > 0u && stereo_lr == NULL) || sr_hz == 0u) {
         return S40_ERR_ARG;
     }
-    size_t take = (frames > SIM_CUE_MAX_FRAMES) ? SIM_CUE_MAX_FRAMES : frames;
+    size_t rem  = (g_io.cue_frames < SIM_CUE_MAX_FRAMES) ? (SIM_CUE_MAX_FRAMES - g_io.cue_frames) : 0u;
+    size_t take = (frames > rem) ? rem : frames;
     if (take > 0u) {
-        memcpy(g_io.cue_pcm, stereo_lr, take * 2u * sizeof(int16_t));
+        memcpy(&g_io.cue_pcm[g_io.cue_frames * 2u], stereo_lr, take * 2u * sizeof(int16_t));
     }
-    g_io.cue_frames   = take;
+    g_io.cue_frames  += take;
     g_io.cue_sr_hz    = sr_hz;
     g_io.cue_blocking = blocking;
     g_io.cue_writes++;

@@ -117,11 +117,66 @@ static void verify_all_16_cues_at_rate(uint32_t sr_hz)
     free(pcm);
 }
 
+static void verify_streaming_parity(uint32_t sr_hz)
+{
+    const size_t cap_frames = ((size_t)S40_CUE_MAX_DURATION_MS * (size_t)sr_hz) / 1000u + 64u;
+    int16_t *whole = (int16_t *)calloc(cap_frames * 2u, sizeof(int16_t));
+    int16_t *streamed = (int16_t *)calloc(cap_frames * 2u, sizeof(int16_t));
+    CHECK_TRUE(whole != NULL && streamed != NULL, "alloc stream parity buffers");
+    if (whole == NULL || streamed == NULL) { free(whole); free(streamed); return; }
+
+    static const size_t chunk_sizes[2] = { S40_CUE_STREAM_CHUNK_FRAMES, 73u };
+    for (uint32_t id_u = 1u; id_u <= S40_CUE_COUNT; id_u++) {
+        const s40_cue_id_t id = (s40_cue_id_t)id_u;
+        size_t whole_frames = 0u;
+        CHECK_TRUE(s40_cue_synth_render(id, sr_hz, S40_CUE_DEFAULT_VOL_PCT,
+                                        whole, cap_frames, &whole_frames) == 0,
+                   "whole render for stream parity");
+        for (size_t c = 0u; c < 2u; c++) {
+            s40_cue_stream_t st;
+            CHECK_TRUE(s40_cue_synth_stream_init(&st, id, sr_hz, S40_CUE_DEFAULT_VOL_PCT) == 0,
+                       "stream init");
+            size_t total = 0u;
+            bool done = false;
+            memset(streamed, 0xA5, cap_frames * 2u * sizeof(int16_t));
+            while (!done) {
+                size_t got = 0u;
+                CHECK_TRUE(s40_cue_synth_stream(&st, &streamed[total * 2u],
+                                                chunk_sizes[c], &got, &done) == 0,
+                           "stream step");
+                CHECK_TRUE(got <= chunk_sizes[c] && (done || got == chunk_sizes[c]),
+                           "stream chunk size invariant");
+                total += got;
+                CHECK_TRUE(total <= cap_frames, "stream within capacity");
+            }
+            CHECK_TRUE(total == whole_frames, "streamed frame count matches render");
+            CHECK_TRUE(memcmp(whole, streamed, whole_frames * 2u * sizeof(int16_t)) == 0,
+                       "streamed PCM bit-exact with render across chunk boundaries");
+        }
+    }
+    s40_cue_stream_t bad;
+    CHECK_TRUE(s40_cue_synth_stream_init(NULL, S40_CUE_POWER_ON, sr_hz, 60u) < 0, "reject NULL stream");
+    CHECK_TRUE(s40_cue_synth_stream_init(&bad, S40_CUE_NONE, sr_hz, 60u) < 0, "reject id=0 stream");
+    CHECK_TRUE(s40_cue_synth_stream_init(&bad, S40_CUE_POWER_ON, sr_hz, 0u) == 0, "muted stream init");
+    size_t got0 = 0u;
+    bool done0 = false;
+    CHECK_TRUE(s40_cue_synth_stream(&bad, whole, cap_frames, &got0, &done0) == 0 && done0,
+               "muted stream finishes");
+    for (size_t i = 0u; i < got0 * 2u; i++) {
+        if (whole[i] != 0) { CHECK_TRUE(false, "muted stream must be exact silence"); break; }
+    }
+    free(whole);
+    free(streamed);
+}
+
 int main(void)
 {
     verify_all_16_cues_at_rate(48000u);
     verify_all_16_cues_at_rate(96000u);
     verify_all_16_cues_at_rate(44100u);
+    verify_streaming_parity(48000u);
+    verify_streaming_parity(96000u);
+    verify_streaming_parity(44100u);
 
     if (g_failures != 0) {
         fprintf(stderr, "[FAILED] test_cue_synth: %d failure(s)\n", g_failures);

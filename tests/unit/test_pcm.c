@@ -75,20 +75,14 @@ static void test_src_backpressure(void)
     size_t consumed, produced;
     bool done;
     assert(s40_pcm_src_init(&src, 8000u, 192000u) == 0);
-    assert(s40_pcm_src_process(&src, samples, 2u, &consumed, result, 1u, &produced) == 0);
-    assert(consumed == 1u && produced == 0u);
-    assert(s40_pcm_src_process(&src, &samples[2], 1u, &consumed, result, 24u, &produced) == 0);
-    assert(consumed == 1u && produced == 24u);
-    assert(s40_pcm_src_finish(&src, result, 3u, &produced, &done) == 0);
-    assert(produced == 3u && !done);
+    assert(s40_pcm_src_process(&src, samples, 2u, &consumed, result, 1u, &produced) == 0 && consumed == 1u && produced == 0u);
+    assert(s40_pcm_src_process(&src, &samples[2], 1u, &consumed, result, 24u, &produced) == 0 && consumed == 1u && produced == 24u);
+    assert(s40_pcm_src_finish(&src, result, 3u, &produced, &done) == 0 && produced == 3u && !done);
     assert(s40_pcm_src_process(&src, NULL, 0u, &consumed, NULL, 0u, &produced) != 0);
-    assert(s40_pcm_src_finish(&src, result, 24u, &produced, &done) == 0);
-    assert(produced == 21u && done);
-    assert(s40_pcm_src_finish(&src, NULL, 0u, &produced, &done) == 0);
-    assert(produced == 0u && done);
+    assert(s40_pcm_src_finish(&src, result, 24u, &produced, &done) == 0 && produced == 21u && done);
+    assert(s40_pcm_src_finish(&src, NULL, 0u, &produced, &done) == 0 && produced == 0u && done);
     assert(s40_pcm_src_init(&src, 48000u, 48000u) == 0);
-    assert(s40_pcm_src_finish(&src, NULL, 0u, &produced, &done) == 0);
-    assert(produced == 0u && done);
+    assert(s40_pcm_src_finish(&src, NULL, 0u, &produced, &done) == 0 && produced == 0u && done);
 }
 
 #define DECIMATE_TEST_FRAMES 9600u
@@ -100,16 +94,14 @@ static size_t decimate_in_blocks(size_t input_frames, size_t chunk, size_t capac
 {
     s40_pcm_decimate_2_t src;
     assert(s40_pcm_decimate_2_init(&src) == 0);
-    size_t in_pos = 0u;
-    size_t out_pos = 0u;
+    size_t in_pos = 0u, out_pos = 0u;
     while (in_pos < input_frames) {
         const size_t n = input_frames - in_pos < chunk ? input_frames - in_pos : chunk;
         size_t consumed = 0u, produced = 0u;
         assert(s40_pcm_decimate_2_process(&src, &decimate_input[in_pos * 2u], n, &consumed,
                                            &out[out_pos * 2u], capacity, &produced) == 0);
         assert(consumed > 0u && consumed <= n && produced <= capacity);
-        in_pos += consumed;
-        out_pos += produced;
+        in_pos += consumed; out_pos += produced;
     }
     bool done = false;
     while (!done) {
@@ -137,64 +129,48 @@ static void test_decimate_2_boundaries(void)
     }
     s40_pcm_decimate_2_t src;
     assert(s40_pcm_decimate_2_init(&src) == 0);
-    size_t consumed, produced;
-    bool done;
-    assert(s40_pcm_decimate_2_process(&src, decimate_input, 2u, &consumed, NULL, 0u, &produced) == 0);
-    assert(consumed == 0u && produced == 0u);
-    assert(s40_pcm_decimate_2_process(&src, decimate_input, 1u, &consumed,
-                                       decimate_whole, 1u, &produced) == 0);
-    assert(consumed == 1u && produced == 1u);
-    assert(s40_pcm_decimate_2_process(&src, &decimate_input[2], 1u, &consumed, NULL, 0u, &produced) == 0);
-    assert(consumed == 1u && produced == 0u);
-    assert(s40_pcm_decimate_2_finish(&src, NULL, 0u, &produced, &done) == 0);
-    assert(produced == 0u && !done);
-    assert(s40_pcm_decimate_2_finish(&src, decimate_whole, 40u, &produced, &done) == 0);
-    assert(produced == 39u && done);
-    assert(s40_pcm_decimate_2_finish(&src, NULL, 0u, &produced, &done) == 0);
-    assert(produced == 0u && done);
+    size_t consumed, produced; bool done;
+    assert(s40_pcm_decimate_2_process(&src, decimate_input, 2u, &consumed, NULL, 0u, &produced) == 0 && consumed == 0u && produced == 0u);
+    assert(s40_pcm_decimate_2_process(&src, decimate_input, 1u, &consumed, decimate_whole, 1u, &produced) == 0 && consumed == 1u && produced == 1u);
+    assert(s40_pcm_decimate_2_process(&src, &decimate_input[2], 1u, &consumed, NULL, 0u, &produced) == 0 && consumed == 1u && produced == 0u);
+    assert(s40_pcm_decimate_2_finish(&src, NULL, 0u, &produced, &done) == 0 && produced == 0u && !done);
+    assert(s40_pcm_decimate_2_finish(&src, decimate_whole, 40u, &produced, &done) == 0 && produced == 39u && done);
+    assert(s40_pcm_decimate_2_finish(&src, NULL, 0u, &produced, &done) == 0 && produced == 0u && done);
     assert(s40_pcm_decimate_2_init(&src) == 0);
     assert(s40_pcm_decimate_2_finish(&src, NULL, 0u, &produced, &done) == 0 && done && produced == 0u);
 }
 
 static void test_decimate_2_impulse(void)
 {
-    memset(decimate_input, 0, 2u * sizeof(decimate_input[0]));
-    decimate_input[0] = 4194304;
+    memset(decimate_input, 0, 2u * sizeof(decimate_input[0])); decimate_input[0] = 4194304;
     assert(decimate_in_blocks(1u, 1u, 1u, decimate_chunked) == 40u);
     for (size_t i = 0u; i < 40u; ++i) {
-        assert(decimate_chunked[i * 2u] == decimate_chunked[(39u - i) * 2u]);
-        assert(decimate_chunked[i * 2u + 1u] == 0);
+        assert(decimate_chunked[i * 2u] == decimate_chunked[(39u - i) * 2u] && decimate_chunked[i * 2u + 1u] == 0);
     }
-    memset(decimate_input, 0, 4u * sizeof(decimate_input[0]));
-    decimate_input[3] = 4194304;
+    memset(decimate_input, 0, 4u * sizeof(decimate_input[0])); decimate_input[3] = 4194304;
     assert(decimate_in_blocks(2u, 1u, 1u, decimate_chunked) == 40u);
     for (size_t i = 0u; i < 40u; ++i) {
-        assert(decimate_chunked[i * 2u] == 0);
-        assert(decimate_chunked[i * 2u + 1u] == (i == 20u ? 2097153 : 0));
+        assert(decimate_chunked[i * 2u] == 0 && decimate_chunked[i * 2u + 1u] == (i == 20u ? 2097153 : 0));
     }
 }
 
 static void test_decimate_2_full_scale(void)
 {
     for (size_t i = 0u; i < 512u; ++i) {
-        decimate_input[i * 2u] = S40_PCM_Q23_MAX;
-        decimate_input[i * 2u + 1u] = -S40_PCM_Q23_MAX - 1;
+        decimate_input[i * 2u] = S40_PCM_Q23_MAX; decimate_input[i * 2u + 1u] = -S40_PCM_Q23_MAX - 1;
     }
     (void)decimate_in_blocks(512u, 23u, 8u, decimate_chunked);
     for (size_t i = 60u; i < 256u; ++i) {
-        assert(decimate_chunked[i * 2u] == S40_PCM_Q23_MAX);
-        assert(decimate_chunked[i * 2u + 1u] == -S40_PCM_Q23_MAX - 1);
+        assert(decimate_chunked[i * 2u] == S40_PCM_Q23_MAX && decimate_chunked[i * 2u + 1u] == -S40_PCM_Q23_MAX - 1);
     }
     for (size_t i = 0u; i < 295u * 2u; ++i) {
-        assert(decimate_chunked[i] >= -S40_PCM_Q23_MAX - 1 &&
-               decimate_chunked[i] <= S40_PCM_Q23_MAX);
+        assert(decimate_chunked[i] >= -S40_PCM_Q23_MAX - 1 && decimate_chunked[i] <= S40_PCM_Q23_MAX);
     }
 }
 
 static double decimate_tone_rms(double hz)
 {
-    const double pi = 3.14159265358979323846;
-    const double amplitude = 2000000.0;
+    const double pi = 3.14159265358979323846, amplitude = 2000000.0;
     for (size_t i = 0u; i < DECIMATE_TEST_FRAMES; ++i) {
         decimate_input[i * 2u] = (int32_t)(amplitude * sin(2.0 * pi * hz * (double)i / 96000.0));
         decimate_input[i * 2u + 1u] = 0;
@@ -211,15 +187,48 @@ static double decimate_tone_rms(double hz)
 
 static void test_decimate_2_response(void)
 {
-    const double reference = 2000000.0 / sqrt(2.0);
-    const double rms_1khz = decimate_tone_rms(1000.0);
-    const double rms_20khz = decimate_tone_rms(20000.0);
-    const double rms_28khz = decimate_tone_rms(28000.0);
-    const double rms_30khz = decimate_tone_rms(30000.0);
-    assert(fabs(rms_1khz / reference - 1.0) < 0.002);
-    assert(fabs(rms_20khz / reference - 1.0) < 0.002);
-    assert(rms_28khz / reference < 0.00032);
-    assert(rms_30khz / reference < 0.00032);
+    const double ref = 2000000.0 / sqrt(2.0);
+    assert(fabs(decimate_tone_rms(1000.0) / ref - 1.0) < 0.002);
+    assert(fabs(decimate_tone_rms(20000.0) / ref - 1.0) < 0.002);
+    assert(decimate_tone_rms(28000.0) / ref < 0.00032);
+    assert(decimate_tone_rms(30000.0) / ref < 0.00032);
+}
+
+static void test_soft_clip_and_boundary(void)
+{
+    const int32_t knee = 6000000, ceil = 8000000;
+    const int32_t x[] = { 1000000, -5999999, 6000000, -6000000, 8000000, -8000000, 12000000, -12000000 };
+    int32_t y[8];
+    size_t clipped = 0u;
+    assert(s40_pcm_soft_clip_q23(y, x, 4u, knee, ceil, &clipped) == 0 && clipped == 4u);
+    assert(y[0] == x[0] && y[1] == x[1] && y[2] == x[2] && y[3] == x[3]);
+    assert(y[4] == -y[5] && y[4] > knee && y[4] < ceil);
+    assert(y[6] == -y[7] && y[6] > y[4] && y[6] <= ceil);
+    assert(s40_pcm_soft_clip_q23(y, x, 1u, 0, ceil, NULL) != 0);
+
+    s40_pcm_drift_t d;
+    int32_t ppm = 0;
+    assert(s40_pcm_drift_init(&d, 48000u, 1024u, 4096u) == 0);
+    assert(s40_pcm_drift_account(&d, 1024u, 0u, &ppm) == 0 && ppm == 0 && d.queued_frames == 1024u);
+    assert(s40_pcm_drift_account(&d, 512u, 256u, &ppm) == 0 && ppm > 0 && d.queued_frames == 1280u);
+    assert(s40_pcm_drift_account(&d, 0u, 2000u, &ppm) == 0 && d.underruns == 1u && d.queued_frames == 0u && ppm == -2000);
+    assert(s40_pcm_drift_account(&d, 5000u, 0u, &ppm) == 0 && d.overruns == 1u && d.queued_frames == 4096u && ppm == 2000);
+
+    s40_pcm_boundary_t b;
+    assert(s40_pcm_boundary_init(&b, true, 48000u, 256u, 1024u, knee, ceil) == 0);
+    for (size_t i = 0u; i < 512u; ++i) {
+        decimate_input[i * 2u] = 5000000;
+        decimate_input[i * 2u + 1u] = -5000000;
+    }
+    int32_t aux[512];
+    for (size_t i = 0u; i < 256u; ++i) { aux[i * 2u] = 5000000; aux[i * 2u + 1u] = -5000000; }
+    size_t cons = 0u, prod = 0u;
+    assert(s40_pcm_boundary_process(&b, decimate_input, 512u, S40_PCM_GAIN_ONE, aux, S40_PCM_GAIN_ONE,
+                                    &cons, decimate_whole, 256u, &prod, 256u) == 0);
+    assert(cons == 512u && prod == 256u && b.clipped_samples > 0u);
+    for (size_t i = 0u; i < prod * 2u; ++i) {
+        assert(decimate_whole[i] >= -ceil && decimate_whole[i] <= ceil);
+    }
 }
 
 int main(void)
@@ -230,6 +239,7 @@ int main(void)
     test_decimate_2_impulse();
     test_decimate_2_full_scale();
     test_decimate_2_response();
+    test_soft_clip_and_boundary();
     for (size_t i = 0u; i < INPUT_FRAMES; ++i) {
         input[i * 2u] = (int32_t)((i * 7949u) % 600000u) - 300000;
         input[i * 2u + 1u] = 200000 - (int32_t)((i * 3571u) % 400000u);

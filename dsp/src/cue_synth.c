@@ -6,7 +6,6 @@
 #include "dsp_math.h"
 
 #define S40_CUE_ERR_ARG (-22)
-#define S40_MAX_VOICES  4u
 
 typedef struct {
     uint16_t start_ms;
@@ -23,7 +22,7 @@ typedef struct {
     uint8_t         rel_ms;
     float           harm2;
     float           decay_tau_ms;
-    s40_cue_voice_t voices[S40_MAX_VOICES];
+    s40_cue_voice_t voices[S40_CUE_MAX_VOICES];
 } s40_cue_spec_t;
 
 static const s40_cue_spec_t k_cues[S40_CUE_COUNT] = {
@@ -83,18 +82,6 @@ static const s40_cue_spec_t k_cues[S40_CUE_COUNT] = {
        {80u, 145u, 880.00f, 1.0f, 0.95f}, {0,0,0,0,0}} }
 };
 
-typedef struct {
-    size_t start_f;
-    size_t end_f;
-    size_t atk_f;
-    size_t rel_f;
-    double s_cur, c_cur, s_step, c_step;
-    double decay_cur, decay_step;
-    float  pan_l, pan_r;
-} cue_osc_t;
-
-static cue_osc_t g_cue_osc[S40_MAX_VOICES];
-
 static double raised_cos_env(size_t idx, size_t len, size_t atk_f, size_t rel_f)
 {
     if (len < 2u || idx == 0u || idx >= (len - 1u)) {
@@ -115,11 +102,12 @@ static double raised_cos_env(size_t idx, size_t len, size_t atk_f, size_t rel_f)
     return e;
 }
 
-static void init_oscs(const s40_cue_spec_t *sp, uint32_t sr_hz, size_t total_f, cue_osc_t o[S40_MAX_VOICES])
+static void init_oscs(const s40_cue_spec_t *sp, uint32_t sr_hz, size_t total_f,
+                      s40_cue_osc_state_t o[S40_CUE_MAX_VOICES])
 {
     const size_t min_atk = ((size_t)8u * sr_hz + 999u) / 1000u;
     const size_t min_rel = ((size_t)15u * sr_hz + 999u) / 1000u;
-    for (size_t v = 0u; v < S40_MAX_VOICES; v++) {
+    for (size_t v = 0u; v < S40_CUE_MAX_VOICES; v++) {
         memset(&o[v], 0, sizeof(o[v]));
         if (sp->voices[v].dur_ms == 0u || sp->voices[v].freq_hz <= 0.0f) continue;
         o[v].start_f = ((size_t)sp->voices[v].start_ms * sr_hz) / 1000u;
@@ -135,6 +123,26 @@ static void init_oscs(const s40_cue_spec_t *sp, uint32_t sr_hz, size_t total_f, 
         o[v].pan_l      = sp->voices[v].pan_l;
         o[v].pan_r      = sp->voices[v].pan_r;
     }
+}
+
+static void step_frame(s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES], double harm2,
+                       size_t n, double m_env, double *out_l, double *out_r)
+{
+    double sl = 0.0, sr = 0.0;
+    for (size_t v = 0u; v < S40_CUE_MAX_VOICES; v++) {
+        if (n < osc[v].start_f || n >= osc[v].end_f) continue;
+        const double ve = raised_cos_env(n - osc[v].start_f, osc[v].end_f - osc[v].start_f,
+                                         osc[v].atk_f, osc[v].rel_f) * osc[v].decay_cur;
+        const double s1 = osc[v].s_cur, c1 = osc[v].c_cur;
+        const double sig = (s1 + (2.0 * s1 * c1 * harm2)) * ve;
+        sl += sig * (double)osc[v].pan_l;
+        sr += sig * (double)osc[v].pan_r;
+        osc[v].s_cur = (osc[v].c_step * s1) + (osc[v].s_step * c1);
+        osc[v].c_cur = (osc[v].c_step * c1) - (osc[v].s_step * s1);
+        osc[v].decay_cur *= osc[v].decay_step;
+    }
+    *out_l = sl * m_env;
+    *out_r = sr * m_env;
 }
 
 const char *s40_cue_synth_name(s40_cue_id_t id)
@@ -153,77 +161,87 @@ size_t s40_cue_synth_frame_count(s40_cue_id_t id, uint32_t sr_hz)
     return ((size_t)k_cues[(size_t)id - 1u].total_ms * (size_t)sr_hz) / 1000u;
 }
 
-int s40_cue_synth_render(s40_cue_id_t id, uint32_t sr_hz, uint8_t vol_pct,
-                         int16_t *out_stereo_lr, size_t max_frames, size_t *out_frames)
+int s40_cue_synth_stream_init(s40_cue_stream_t *st, s40_cue_id_t id, uint32_t sr_hz, uint8_t vol_pct)
 {
-    if (out_frames != NULL) *out_frames = 0u;
-    if (id < S40_CUE_POWER_ON || id > S40_CUE_DFU_OR_OTA || out_stereo_lr == NULL ||
-        sr_hz < 8000u || sr_hz > 192000u) {
-        return S40_CUE_ERR_ARG;
-    }
+    if (st == NULL || id < S40_CUE_POWER_ON || id > S40_CUE_DFU_OR_OTA ||
+        sr_hz < 8000u || sr_hz > 192000u) return S40_CUE_ERR_ARG;
     const s40_cue_spec_t *sp = &k_cues[(size_t)id - 1u];
-    const size_t total_f     = ((size_t)sp->total_ms * (size_t)sr_hz) / 1000u;
-    if (total_f < 4u || max_frames < total_f) return S40_CUE_ERR_ARG;
-
-    if (vol_pct == 0u) {
-        memset(out_stereo_lr, 0, total_f * 2u * sizeof(int16_t));
-        if (out_frames != NULL) *out_frames = total_f;
-        return 0;
-    }
+    const size_t total_f = ((size_t)sp->total_ms * (size_t)sr_hz) / 1000u;
+    if (total_f < 4u) return S40_CUE_ERR_ARG;
+    memset(st, 0, sizeof(*st));
+    st->cue_id = (uint8_t)id; st->total_frames = total_f; st->harm2 = (double)sp->harm2;
+    if (vol_pct == 0u) { st->muted = true; return 0; }
     if (vol_pct > 100u) vol_pct = 100u;
     /* -12.00 dBFS (8230) at vol_pct=60; <= -6.04 dBFS (16340 < 16383) at vol_pct=100 */
     const double target_peak = (vol_pct <= 60u)
         ? (8230.0 * ((double)vol_pct / 60.0))
         : (8230.0 + (8110.0 * ((double)(vol_pct - 60u) / 40.0)));
-
-    const size_t m_atk = ((size_t)sp->atk_ms * sr_hz + 999u) / 1000u;
-    const size_t m_rel = ((size_t)sp->rel_ms * sr_hz + 999u) / 1000u;
+    st->m_atk = ((size_t)sp->atk_ms * sr_hz + 999u) / 1000u;
+    st->m_rel = ((size_t)sp->rel_ms * sr_hz + 999u) / 1000u;
     double dc_kl = 0.0, dc_kr = 0.0, peak = 1.0e-12;
-
-    for (int pass = 0; pass < 3; pass++) {
-        cue_osc_t *osc = g_cue_osc;
-        init_oscs(sp, sr_hz, total_f, osc);
+    for (int pass = 0; pass < 2; pass++) {
+        init_oscs(sp, sr_hz, total_f, st->osc);
         double sum_l = 0.0, sum_r = 0.0, sum_w = 0.0;
-        const double scale = (pass == 2) ? (target_peak / peak) : 1.0;
-
         for (size_t n = 0u; n < total_f; n++) {
-            const double m_env = raised_cos_env(n, total_f, m_atk, m_rel);
+            const double m_env = raised_cos_env(n, total_f, st->m_atk, st->m_rel);
             double sl = 0.0, sr = 0.0;
-            for (size_t v = 0u; v < S40_MAX_VOICES; v++) {
-                if (n < osc[v].start_f || n >= osc[v].end_f) continue;
-                const double ve = raised_cos_env(n - osc[v].start_f, osc[v].end_f - osc[v].start_f,
-                                                 osc[v].atk_f, osc[v].rel_f) * osc[v].decay_cur;
-                const double s1 = osc[v].s_cur, c1 = osc[v].c_cur;
-                const double sig = (s1 + (2.0 * s1 * c1 * (double)sp->harm2)) * ve;
-                sl += sig * (double)osc[v].pan_l;
-                sr += sig * (double)osc[v].pan_r;
-                osc[v].s_cur = (osc[v].c_step * s1) + (osc[v].s_step * c1);
-                osc[v].c_cur = (osc[v].c_step * c1) - (osc[v].s_step * s1);
-                osc[v].decay_cur *= osc[v].decay_step;
-            }
-            sl *= m_env;
-            sr *= m_env;
-            if (pass == 0) {
-                sum_l += sl; sum_r += sr; sum_w += m_env;
-            } else {
-                sl -= dc_kl * m_env;
-                sr -= dc_kr * m_env;
-                if (pass == 1) {
-                    const double al = (sl < 0.0) ? -sl : sl;
-                    const double ar = (sr < 0.0) ? -sr : sr;
-                    if (al > peak) peak = al;
-                    if (ar > peak) peak = ar;
-                } else {
-                    const double ql = sl * scale, qr = sr * scale;
-                    out_stereo_lr[2u * n]      = (n == 0u || n == total_f - 1u) ? 0
-                        : (int16_t)((ql >= 0.0) ? (ql + 0.5) : (ql - 0.5));
-                    out_stereo_lr[2u * n + 1u] = (n == 0u || n == total_f - 1u) ? 0
-                        : (int16_t)((qr >= 0.0) ? (qr + 0.5) : (qr - 0.5));
-                }
+            step_frame(st->osc, st->harm2, n, m_env, &sl, &sr);
+            if (pass == 0) { sum_l += sl; sum_r += sr; sum_w += m_env; }
+            else {
+                sl -= dc_kl * m_env; sr -= dc_kr * m_env;
+                const double al = (sl < 0.0) ? -sl : sl, ar = (sr < 0.0) ? -sr : sr;
+                if (al > peak) peak = al;
+                if (ar > peak) peak = ar;
             }
         }
         if (pass == 0 && sum_w > 1.0e-9) { dc_kl = sum_l / sum_w; dc_kr = sum_r / sum_w; }
     }
-    if (out_frames != NULL) *out_frames = total_f;
+    st->dc_kl = dc_kl; st->dc_kr = dc_kr;
+    st->scale = target_peak / peak;
+    init_oscs(sp, sr_hz, total_f, st->osc);
     return 0;
+}
+
+int s40_cue_synth_stream(s40_cue_stream_t *st, int16_t *out_stereo_lr,
+                         size_t max_frames, size_t *out_frames, bool *out_done)
+{
+    if (out_frames != NULL) *out_frames = 0u;
+    if (out_done != NULL) *out_done = false;
+    if (st == NULL || st->cue_id < S40_CUE_POWER_ON || st->cue_id > S40_CUE_DFU_OR_OTA ||
+        st->total_frames < 4u || (max_frames != 0u && out_stereo_lr == NULL)) {
+        return S40_CUE_ERR_ARG;
+    }
+    const size_t rem = (st->frame_idx < st->total_frames) ? (st->total_frames - st->frame_idx) : 0u;
+    const size_t emit = (max_frames < rem) ? max_frames : rem;
+    if (st->muted) {
+        if (emit > 0u) memset(out_stereo_lr, 0, emit * 2u * sizeof(int16_t));
+        st->frame_idx += emit;
+    } else {
+        for (size_t i = 0u; i < emit; i++) {
+            const size_t n = st->frame_idx++;
+            const double m_env = raised_cos_env(n, st->total_frames, st->m_atk, st->m_rel);
+            double sl = 0.0, sr = 0.0;
+            step_frame(st->osc, st->harm2, n, m_env, &sl, &sr);
+            const double ql = (sl - (st->dc_kl * m_env)) * st->scale;
+            const double qr = (sr - (st->dc_kr * m_env)) * st->scale;
+            const bool edge = (n == 0u || n == st->total_frames - 1u);
+            out_stereo_lr[2u * i]      = edge ? 0 : (int16_t)((ql >= 0.0) ? (ql + 0.5) : (ql - 0.5));
+            out_stereo_lr[2u * i + 1u] = edge ? 0 : (int16_t)((qr >= 0.0) ? (qr + 0.5) : (qr - 0.5));
+        }
+    }
+    if (out_frames != NULL) *out_frames = emit;
+    if (out_done != NULL) *out_done = (st->frame_idx >= st->total_frames);
+    return 0;
+}
+
+int s40_cue_synth_render(s40_cue_id_t id, uint32_t sr_hz, uint8_t vol_pct,
+                         int16_t *out_stereo_lr, size_t max_frames, size_t *out_frames)
+{
+    if (out_frames != NULL) *out_frames = 0u;
+    s40_cue_stream_t st;
+    if (out_stereo_lr == NULL || s40_cue_synth_stream_init(&st, id, sr_hz, vol_pct) != 0 ||
+        max_frames < st.total_frames) {
+        return S40_CUE_ERR_ARG;
+    }
+    return s40_cue_synth_stream(&st, out_stereo_lr, st.total_frames, out_frames, NULL);
 }
