@@ -14,7 +14,7 @@
                              AUDIO_ANC_FADE_CH_RFF | AUDIO_ANC_FADE_CH_RFB)
 #define ANC_DMA_IRQ_POINTS   512u
 #define ANC_DMA_CIC8_FRAMES  (ANC_DMA_IRQ_POINTS / 8u)
-#define ANC_DMA_RING_FRAMES  512u
+#define ANC_DMA_RING_FRAMES  2048u
 #define ANC_DMA_RING_MASK    (ANC_DMA_RING_FRAMES - 1u)
 
 extern void icsd_common_ancdma_4ch_cic8(int *r_ptr, s16 *__wptr_dma1_h, s16 *__wptr_dma1_l,

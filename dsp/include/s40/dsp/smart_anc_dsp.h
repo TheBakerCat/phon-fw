@@ -18,7 +18,9 @@ extern "C" {
 
 #define S40_SMART_ANC_FS_HZ    46875u
 #define S40_FIT_NUM_TONES      4u
-#define S40_FIT_WIN_DEC_FRAMES 1792u
+#define S40_FIT_BLK_DEC_FRAMES 256u
+#define S40_FIT_MAX_BLOCKS     7u
+#define S40_FIT_WIN_DEC_FRAMES (S40_FIT_BLK_DEC_FRAMES * S40_FIT_MAX_BLOCKS)
 
 enum {
     S40_QR_MANUAL_GEEK = 0,
@@ -109,7 +111,7 @@ typedef struct {
 typedef struct {
     s40_smart_anc_cfg_t cfg;
     float               sos[8][5];
-    float               bq_st[13][2];
+    float               bq_st[17][2];
     float               lf_ff_rms;
     float               lf_fb_rms;
     float               hf_ff_rms;
@@ -134,6 +136,8 @@ typedef struct {
     float    s1_r[S40_FIT_NUM_TONES];
     float    s2_r[S40_FIT_NUM_TONES];
     float    coeff[S40_FIT_NUM_TONES];
+    float    mag_acc_l[S40_FIT_NUM_TONES];
+    float    mag_acc_r[S40_FIT_NUM_TONES];
     float    win_c;
     float    win_s;
     float    win_dc;
@@ -142,6 +146,8 @@ typedef struct {
     uint64_t ff_sq_raw;
     int32_t  dec_lfb_acc;
     int32_t  dec_rfb_acc;
+    uint16_t blk_pos;
+    uint8_t  blk_done;
     uint8_t  dec_cnt;
     uint32_t dec_frames;
     uint32_t frame_count;

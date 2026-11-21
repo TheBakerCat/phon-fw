@@ -21,7 +21,7 @@
 #define S40_FIT_PROBE_FRAMES    43200u /* 900 ms @ 48 kHz */
 #define S40_FIT_CHUNK_FRAMES    256u
 #define S40_FIT_MIN_DMA_FRAMES  256u
-#define S40_FIT_PREFILL_FRAMES  2400u
+#define S40_FIT_PREFILL_FRAMES  1440u  /* 30 ms (> 1024 cue prefill, avoids 50 ms FIFO stall) */
 #define S40_FIT_CAPT_DELAY_MS   160u   /* Wait for ANC fade=0 + DAC prefill/fade-in */
 #define S40_FIT_DONE_MS         960u
 
@@ -55,6 +55,7 @@ static void abort_probe(uint8_t next_state)
         s40_hal_audio_end_cue();
         g_fit.cue_open = false;
     }
+    if (g_fit.active) { s40_hal_audio_set_media_duck_pct(0u); }
     g_fit.active = false;
     g_fit.fit_state = next_state;
 }
@@ -167,6 +168,7 @@ int s40_fit_calib_cmd(uint8_t action, bool comp_enabled, uint8_t max_boost_db_x1
 
     s40_fit_dsp_init(&g_fit.dsp);
     (void)s40_hal_anc_set_channel_gains_q14(0u, 0u, 0u, 0u);
+    s40_hal_audio_set_media_duck_pct(90u);
     g_fit.active      = true;
     g_fit.capture_ref = (action == S40_FIT_CMD_CAPTURE_REF);
     g_fit.cue_open    = false;
@@ -215,6 +217,7 @@ void s40_fit_calib_tick(uint32_t now_ms)
 
     if (g_fit.sent_frames >= S40_FIT_PROBE_FRAMES && elapsed_ms >= S40_FIT_DONE_MS) {
         s40_hal_audio_end_cue();
+        s40_hal_audio_set_media_duck_pct(0u);
         g_fit.cue_open = false;
         g_fit.active = false;
 

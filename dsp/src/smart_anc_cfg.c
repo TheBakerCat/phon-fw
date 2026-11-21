@@ -84,8 +84,8 @@ void s40_smart_anc_dsp_init(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *
         {1u, S40_BIQUAD_LPF, 3000.0f, 0.70710678f, 0.0f},
         {1u, S40_BIQUAD_HPF,  300.0f, 0.70710678f, 0.0f},
         {1u, S40_BIQUAD_LPF, 4000.0f, 0.70710678f, 0.0f},
-        {1u, S40_BIQUAD_HPF,  120.0f, 0.70710678f, 0.0f},
-        {1u, S40_BIQUAD_LPF,  400.0f, 0.70710678f, 0.0f}
+        {1u, S40_BIQUAD_HPF,  110.0f, 0.70710678f, 0.0f},
+        {1u, S40_BIQUAD_LPF,  550.0f, 0.70710678f, 0.0f}
     };
     for (uint32_t i = 0u; i < 8u; i++) {
         (void)s40_biquad_design_sos(&specs[i], S40_SMART_ANC_FS_HZ, st->sos[i]);

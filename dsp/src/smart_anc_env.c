@@ -34,7 +34,7 @@ static void step_sub_block(s40_smart_anc_dsp_t *st)
     const float fb_talk   = s40_dsp_sqrtf(st->acc[9] * inv_n);
     memset(st->acc, 0, sizeof(st->acc));
 
-    for (uint32_t i = 0u; i < 13u; i++) {
+    for (uint32_t i = 0u; i < 17u; i++) {
         if (s40_dsp_fabsf(st->bq_st[i][0]) < 1.0e-18f) st->bq_st[i][0] = 0.0f;
         if (s40_dsp_fabsf(st->bq_st[i][1]) < 1.0e-18f) st->bq_st[i][1] = 0.0f;
     }
@@ -88,13 +88,16 @@ static void step_sub_block(s40_smart_anc_dsp_t *st)
     }
 
     if (st->cfg.speak_to_chat_en != 0u) {
-        const float sens_s = 0.4f + (1.2f * ((float)st->cfg.speak_sens * 0.01f));
-        const bool  voiced = ((fb_talk * sens_s) > 0.012f) &&
-                             (fb_talk > (1.8f * (ff_talk + 0.002f)));
+        const float sn     = (float)st->cfg.speak_sens * 0.01f;
+        const float inv_sn = 1.0f - sn;
+        const float fb_thr = 0.0012f + (0.0068f * inv_sn * inv_sn);
+        const float ratio  = 1.50f - (0.95f * sn);
+        const bool  voiced = !st->wind_active && !st->hood_active &&
+                             (fb_talk > fb_thr) && (fb_talk > (ratio * ff_talk));
         st->speak_voiced_score = s40_dsp_clampf(
-            st->speak_voiced_score + (voiced ? (SUB_DT_S / 0.18f) : -(SUB_DT_S / 0.25f)),
+            st->speak_voiced_score + (voiced ? (SUB_DT_S / 0.14f) : -(SUB_DT_S / 0.45f)),
             0.0f, 1.0f);
-        if (st->speak_voiced_score >= 0.85f) {
+        if (st->speak_voiced_score >= 0.85f && voiced) {
             st->speak_active     = true;
             st->speak_hold_rem_s = (float)st->cfg.speak_hold_s;
         } else if (st->speak_active) {
@@ -142,8 +145,10 @@ void s40_smart_anc_dsp_process_4ch(s40_smart_anc_dsp_t *st,
         const float y_fb_hood = run_bq(st->sos[5], st->bq_st[8], run_bq(st->sos[4], st->bq_st[6], fb_mid));
         const float d_hood    = y_ff_hood - st->prev_ff_hood_lp;
         st->prev_ff_hood_lp   = y_ff_hood;
-        const float y_ff_talk = run_bq(st->sos[7], st->bq_st[11], run_bq(st->sos[6], st->bq_st[9], ff_mid));
-        const float y_fb_talk = run_bq(st->sos[7], st->bq_st[12], run_bq(st->sos[6], st->bq_st[10], fb_mid));
+        const float y_lff_tk  = run_bq(st->sos[7], st->bq_st[10], run_bq(st->sos[6], st->bq_st[9],  lf));
+        const float y_rff_tk  = run_bq(st->sos[7], st->bq_st[12], run_bq(st->sos[6], st->bq_st[11], rf));
+        const float y_lfb_tk  = run_bq(st->sos[7], st->bq_st[14], run_bq(st->sos[6], st->bq_st[13], lb));
+        const float y_rfb_tk  = run_bq(st->sos[7], st->bq_st[16], run_bq(st->sos[6], st->bq_st[15], rb));
 
         st->acc[0] += y_ff_lf * y_ff_lf;
         st->acc[1] += y_fb_lf * y_fb_lf;
@@ -153,8 +158,8 @@ void s40_smart_anc_dsp_process_4ch(s40_smart_anc_dsp_t *st,
         st->acc[5] += y_fb_hood * y_fb_hood;
         st->acc[6] += d_hood * d_hood;
         st->acc[7]  = s40_dsp_fmaxf(st->acc[7], s40_dsp_fabsf(y_ff_hood));
-        st->acc[8] += y_ff_talk * y_ff_talk;
-        st->acc[9] += y_fb_talk * y_fb_talk;
+        st->acc[8] += 0.5f * ((y_lff_tk * y_lff_tk) + (y_rff_tk * y_rff_tk));
+        st->acc[9] += 0.5f * ((y_lfb_tk * y_lfb_tk) + (y_rfb_tk * y_rfb_tk));
 
         st->sub_cnt++;
         if (st->sub_cnt >= SUB_BLOCK_N) {

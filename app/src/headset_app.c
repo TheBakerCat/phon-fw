@@ -25,10 +25,8 @@
 #include "s40/hal/pm.h"
 #include "s40/hal/types.h"
 
-#define S40_SMART_ANC_TICK_INTERVAL_MS  10u
 #define S40_IMU_TICK_INTERVAL_MS        20u
 #define S40_BATTERY_TICK_INTERVAL_MS    1000u
-static uint32_t g_last_smart_anc_ms = 0u;
 static uint32_t g_last_imu_tick_ms  = 0u;
 static uint32_t g_last_bat_tick_ms  = 0u;
 static bool     g_boot_pwr_held     = false;
@@ -158,7 +156,6 @@ int s40_app_init(void)
     g_boot_pwr_held = ((s40_adkey_read_mask() & S40_KEY_POWER_PLAY) != 0u);
 
     uint32_t now = s40_hal_uptime_ms();
-    g_last_smart_anc_ms = now;
     g_last_imu_tick_ms  = now;
     g_last_bat_tick_ms  = now;
 
@@ -177,11 +174,8 @@ void s40_app_tick_at(uint32_t now_ms)
     bool vbus = s40_hal_pm_is_vbus_present();
     s40_usb_console_poll(vbus);
 
-    if ((now_ms - g_last_smart_anc_ms) >= S40_SMART_ANC_TICK_INTERVAL_MS) {
-        g_last_smart_anc_ms = now_ms;
-        if (s40_smart_anc_tick(now_ms)) {
-            notify_smart_anc_state();
-        }
+    if (s40_smart_anc_tick(now_ms)) {
+        notify_smart_anc_state();
     }
 
     s40_adkey_event_t key_evt;
