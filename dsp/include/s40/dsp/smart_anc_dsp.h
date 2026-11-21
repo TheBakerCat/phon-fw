@@ -1,0 +1,182 @@
+#ifndef S40_DSP_SMART_ANC_DSP_H
+#define S40_DSP_SMART_ANC_DSP_H
+
+/*
+ * Smart ANC v2 & Earcup Fit/Seal Calibration Pure-C11 DSP Engine
+ *
+ * Fixed sample rate: 46,875 Hz (BR50 4-ch ANC CIC8 DMA output).
+ * Compact POD state (<= 3 KB) with zero hardware or <math.h> dependencies.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define S40_SMART_ANC_FS_HZ 46875u
+#define S40_FIT_NUM_TONES   4u
+
+enum {
+    S40_QR_MANUAL_GEEK = 0,
+    S40_QR_DEEP        = 1,
+    S40_QR_BALANCED    = 2,
+    S40_QR_QUIET_ROOM  = 3,
+    S40_QR_AUTO        = 4
+};
+
+enum {
+    S40_WIND_OFF        = 0,
+    S40_WIND_AUTO       = 1,
+    S40_WIND_MANUAL_CUT = 2
+};
+
+enum {
+    S40_HOOD_OFF  = 0,
+    S40_HOOD_AUTO = 1,
+    S40_HOOD_ON   = 2
+};
+
+enum {
+    S40_TRANS_NATURAL     = 0,
+    S40_TRANS_VOICE_BOOST = 1,
+    S40_TRANS_CUSTOM_GAIN = 2
+};
+
+typedef struct {
+    uint8_t  quiet_room_mode;      /* 0=MANUAL_GEEK..4=AUTO */
+    uint16_t manual_ff_q14;        /* 0..16384 */
+    uint16_t manual_fb_q14;        /* 0..16384 */
+    uint8_t  quiet_min_fb_pct;     /* 10..100 */
+    uint8_t  wind_mode;            /* 0=OFF, 1=AUTO, 2=MANUAL_CUT */
+    uint8_t  wind_sens;            /* 0..100 */
+    uint8_t  hood_mode;            /* 0=OFF, 1=AUTO, 2=ON */
+    uint8_t  hood_sens;            /* 0..100 */
+    uint8_t  anti_shock_en;        /* 0..1 */
+    uint8_t  anti_shock_sens;      /* 0..100 */
+    uint8_t  hum_en;               /* 0..1 */
+    uint16_t hum_interval_ms;      /* 40..2000 */
+    uint8_t  hum_max_boost_db_x10; /* 10..60 */
+    uint8_t  hum_q_x10;            /* 20..100 */
+    uint8_t  trans_profile;        /* 0=NATURAL, 1=VOICE_BOOST, 2=CUSTOM_GAIN */
+    uint16_t trans_gain_q14;       /* 0..24576 */
+    uint8_t  speak_to_chat_en;     /* 0..1 */
+    uint8_t  speak_sens;           /* 0..100 */
+    uint8_t  speak_hold_s;         /* 2..20 */
+    uint8_t  speak_duck_pct;       /* 0..90 */
+} s40_smart_anc_cfg_t;
+
+typedef struct {
+    uint16_t eff_lff_q14;
+    uint16_t eff_rff_q14;
+    uint16_t eff_lfb_q14;
+    uint16_t eff_rfb_q14;
+    int8_t   ambient_lf_db;        /* -90..0 */
+    int8_t   ambient_hf_db;        /* -90..0 */
+    uint8_t  wind_level_pct;       /* 0..100 */
+    uint8_t  hood_level_pct;       /* 0..100 */
+    uint16_t hum_freq_hz;          /* 0 or 40..600 */
+    uint8_t  hum_prominence_db_x10;
+    bool     hum_active;
+    bool     quiet_room_active;
+    bool     wind_mitigating;
+    bool     hood_mitigating;
+    bool     speak_active;
+    float    hum_boost_db;         /* Overlay gain for FB[5] */
+    float    hum_q;                /* Overlay Q for FB[5] */
+    float    hood_cut_db;          /* Overlay HF cut (<= 0 dB) for FF[0] */
+} s40_smart_anc_out_t;
+
+typedef struct {
+    float    ring[256];
+    float    dec_acc;
+    float    lock_freq_hz;
+    float    cand_freq_hz;
+    float    boost_db;
+    uint32_t dec_total;
+    uint16_t ring_pos;
+    uint16_t dec_since_fft;
+    uint8_t  dec_cnt;
+    uint8_t  lock_streak;
+    uint8_t  miss_streak;
+    uint8_t  prom_db_x10;
+    bool     active;
+} s40_smart_anc_hum_t;
+
+typedef struct {
+    s40_smart_anc_cfg_t cfg;
+    float               sos[8][5];
+    float               bq_st[13][2];
+    float               lf_ff_rms;
+    float               lf_fb_rms;
+    float               hf_ff_rms;
+    float               qr_fb_scale;
+    float               wind_env;
+    float               hood_env;
+    float               speak_voiced_score;
+    float               speak_hold_rem_s;
+    float               prev_ff_hood_lp;
+    float               acc[10];
+    uint32_t            sub_cnt;
+    bool                wind_active;
+    bool                hood_active;
+    bool                speak_active;
+    s40_smart_anc_out_t last_out;
+    s40_smart_anc_hum_t hum;
+} s40_smart_anc_dsp_t;
+
+typedef struct {
+    double   s1_l[S40_FIT_NUM_TONES];
+    double   s2_l[S40_FIT_NUM_TONES];
+    double   s1_r[S40_FIT_NUM_TONES];
+    double   s2_r[S40_FIT_NUM_TONES];
+    double   coeff[S40_FIT_NUM_TONES];
+    double   ff_sq_sum;
+    double   fb_sq_sum;
+    uint32_t frame_count;
+} s40_fit_dsp_t;
+
+typedef struct {
+    bool  valid;
+    float ref_l_mag[S40_FIT_NUM_TONES];
+    float ref_r_mag[S40_FIT_NUM_TONES];
+} s40_fit_ref_t;
+
+typedef struct {
+    uint8_t seal_score_l_pct;
+    uint8_t seal_score_r_pct;
+    int16_t leak_l_db_x10;
+    int16_t leak_r_db_x10;
+    bool    noisy_env;
+    uint8_t comp_l_db_x10;
+    uint8_t comp_r_db_x10;
+} s40_fit_eval_t;
+
+void s40_smart_anc_dsp_cfg_defaults(s40_smart_anc_cfg_t *cfg);
+void s40_smart_anc_dsp_init(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *cfg);
+void s40_smart_anc_dsp_set_cfg(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *cfg);
+void s40_smart_anc_dsp_process_4ch(s40_smart_anc_dsp_t *st,
+                                   const int16_t *lff, const int16_t *lfb,
+                                   const int16_t *rff, const int16_t *rfb,
+                                   size_t frames, bool anc_is_on, bool trans_is_on,
+                                   s40_smart_anc_out_t *out);
+
+void s40_fit_dsp_init(s40_fit_dsp_t *st);
+void s40_fit_dsp_synth_probe_stereo(uint32_t sample_index_start, uint32_t sr_hz,
+                                    int16_t *out_stereo_lr, size_t frames);
+void s40_fit_dsp_feed_4ch(s40_fit_dsp_t *st,
+                          const int16_t *lff, const int16_t *lfb,
+                          const int16_t *rff, const int16_t *rfb,
+                          size_t frames);
+int s40_fit_dsp_finish_ref(const s40_fit_dsp_t *st, s40_fit_ref_t *out_ref, bool *out_noisy);
+int s40_fit_dsp_evaluate(const s40_fit_dsp_t *st, const s40_fit_ref_t *ref,
+                         uint8_t max_boost_db_x10, bool comp_enabled,
+                         s40_fit_eval_t *out_eval);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* S40_DSP_SMART_ANC_DSP_H */

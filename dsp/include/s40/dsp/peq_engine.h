@@ -43,6 +43,9 @@ extern "C" {
 /* Stage-1 S40 acoustic compensation compiler (s40_driver_curve.c) */
 void s40_driver_curve_compile(uint32_t sample_rate_hz, bool enabled,
                               float out_sos[S40_DRIVER_COMP_BANDS][5]);
+void s40_driver_curve_set_fit_slots(uint32_t sample_rate_hz, float boost_db,
+                                    bool enabled,
+                                    float out_sos[S40_DRIVER_COMP_BANDS][5]);
 
 /* 64-band L/R PEQ engine lifecycle & controls (peq_engine.c) */
 void     s40_peq_init(void);
@@ -56,6 +59,7 @@ int      s40_peq_get_band(uint8_t channel_mask, uint8_t band_idx,
 
 int      s40_peq_set_driver_comp_enabled(bool enabled);
 bool     s40_peq_get_driver_comp_enabled(void);
+void     s40_peq_set_fit_comp(float boost_l_db, float boost_r_db, bool enabled);
 
 int      s40_peq_commit(uint32_t sample_rate_hz);
 uint32_t s40_peq_get_sample_rate(void);
@@ -64,6 +68,7 @@ uint32_t s40_peq_get_sample_rate(void);
 const float (*s40_peq_get_slots_l(void))[5];
 const float (*s40_peq_get_slots_r(void))[5];
 const float (*s40_peq_get_driver_slots(void))[5];
+const float (*s40_peq_get_driver_slots_r(void))[5];
 /* Pack factory then user sections. A NULL output counts sections without writing. */
 size_t s40_peq_pack_slots(float (*out)[5], const float (*driver)[5], size_t driver_count,
                          const float (*user)[5], size_t capacity);

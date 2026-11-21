@@ -74,3 +74,28 @@ void s40_driver_curve_compile(uint32_t sample_rate_hz, bool enabled,
         }
     }
 }
+
+void s40_driver_curve_set_fit_slots(uint32_t sample_rate_hz, float boost_db,
+                                    bool enabled,
+                                    float out_sos[S40_DRIVER_COMP_BANDS][5])
+{
+    if (out_sos == NULL) {
+        return;
+    }
+    if (!enabled || sample_rate_hz == 0u || boost_db <= 0.05f) {
+        s40_biquad_set_unity(out_sos[10]);
+        s40_biquad_set_unity(out_sos[11]);
+        return;
+    }
+    const float clamped = (boost_db > 8.0f) ? 8.0f : boost_db;
+    const s40_peq_band_t ls = {1u, S40_BIQUAD_LOW_SHELF, 95.0f, 0.70710678f, clamped};
+    const s40_peq_band_t hp = {1u, S40_BIQUAD_HPF, 28.0f, 0.70710678f, 0.0f};
+    if (s40_biquad_design_sos(&ls, sample_rate_hz, out_sos[10]) != 0 ||
+        !s40_biquad_sos_is_stable(out_sos[10])) {
+        s40_biquad_set_unity(out_sos[10]);
+    }
+    if (s40_biquad_design_sos(&hp, sample_rate_hz, out_sos[11]) != 0 ||
+        !s40_biquad_sos_is_stable(out_sos[11])) {
+        s40_biquad_set_unity(out_sos[11]);
+    }
+}

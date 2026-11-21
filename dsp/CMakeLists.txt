@@ -13,6 +13,10 @@ set(_S40_DSP_SRCS
     src/cue_synth.c
     src/ldac_dec.c
     src/head_gestures.c
+    src/smart_anc_cfg.c
+    src/smart_anc_env.c
+    src/smart_anc_hum.c
+    src/smart_anc_fit.c
 )
 if(S40_PEQ_ENABLE_SW_REF)
     list(APPEND _S40_DSP_SRCS src/peq_df2t_ref.c)

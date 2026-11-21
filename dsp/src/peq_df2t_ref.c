@@ -42,15 +42,16 @@ static float run_old_chain(bool comp_en, float preamp_lin,
 }
 
 static float run_active_chain(float preamp_lin,
+                              const float s1_sos[S40_DRIVER_COMP_BANDS][5],
                               float s1_st[S40_DRIVER_COMP_BANDS][2],
                               const float s2_sos[S40_PEQ_MAX_BANDS][5],
                               float s2_st[S40_PEQ_MAX_BANDS][2],
                               float x)
 {
     float s = flush_subnormal_f32(x) * preamp_lin;
-    if (g_s40_peq.driver_comp_enabled) {
+    if (g_s40_peq.driver_comp_enabled || g_s40_peq.fit_comp_enabled) {
         for (uint32_t i = 0u; i < S40_DRIVER_COMP_BANDS; i++) {
-            s = exec_sos_df2t(g_s40_peq.stage1_sos[i], s1_st[i], s);
+            s = exec_sos_df2t(s1_sos[i], s1_st[i], s);
         }
     }
     for (uint32_t b = 0u; b < S40_PEQ_MAX_BANDS; b++) {
@@ -80,7 +81,7 @@ int s40_peq_process_reference_f32(float *pcm_l, float *pcm_r, uint32_t frames)
 
         if (pcm_l != NULL) {
             const float xl = pcm_l[n];
-            float yl = run_active_chain(pre_l, g_s40_peq.state1_l,
+            float yl = run_active_chain(pre_l, g_s40_peq.stage1_sos_l, g_s40_peq.state1_l,
                                         g_s40_peq.slots_l, g_s40_peq.state2_l, xl);
             if (xfade) {
                 const float old_l = run_old_chain(g_s40_peq.prev_comp_en,
@@ -94,7 +95,7 @@ int s40_peq_process_reference_f32(float *pcm_l, float *pcm_r, uint32_t frames)
 
         if (pcm_r != NULL) {
             const float xr = pcm_r[n];
-            float yr = run_active_chain(pre_r, g_s40_peq.state1_r,
+            float yr = run_active_chain(pre_r, g_s40_peq.stage1_sos_r, g_s40_peq.state1_r,
                                         g_s40_peq.slots_r, g_s40_peq.state2_r, xr);
             if (xfade) {
                 const float old_r = run_old_chain(g_s40_peq.prev_comp_en,

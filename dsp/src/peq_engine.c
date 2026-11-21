@@ -20,13 +20,13 @@ static void clear_df2t_state(void)
 
 static void snapshot_xfade(void)
 {
-    g_s40_peq.prev_comp_en      = g_s40_peq.driver_comp_enabled;
+    g_s40_peq.prev_comp_en      = g_s40_peq.driver_comp_enabled || g_s40_peq.fit_comp_enabled;
     g_s40_peq.prev_preamp_l_lin = s40_dsp_db2mag(g_s40_peq.preamp_l_db);
     g_s40_peq.prev_preamp_r_lin = s40_dsp_db2mag(g_s40_peq.preamp_r_db);
     for (uint32_t i = 0u; i < S40_DRIVER_COMP_BANDS; i++) {
-        memcpy(g_s40_peq.prev_s1_l[i].coeff, g_s40_peq.stage1_sos[i], sizeof(float) * 5u);
+        memcpy(g_s40_peq.prev_s1_l[i].coeff, g_s40_peq.stage1_sos_l[i], sizeof(float) * 5u);
         memcpy(g_s40_peq.prev_s1_l[i].state, g_s40_peq.state1_l[i], sizeof(float) * 2u);
-        memcpy(g_s40_peq.prev_s1_r[i].coeff, g_s40_peq.stage1_sos[i], sizeof(float) * 5u);
+        memcpy(g_s40_peq.prev_s1_r[i].coeff, g_s40_peq.stage1_sos_r[i], sizeof(float) * 5u);
         memcpy(g_s40_peq.prev_s1_r[i].state, g_s40_peq.state1_r[i], sizeof(float) * 2u);
     }
     for (uint32_t b = 0u; b < S40_PEQ_MAX_BANDS; b++) {
@@ -47,14 +47,18 @@ static void reset_xfade_ref(void) { g_s40_peq.xfade_pos = 0u; g_s40_peq.xfade_to
 typedef struct {
     bool           initialized;
     bool           driver_comp_enabled;
+    bool           fit_comp_enabled;
     uint32_t       sample_rate_hz;
     float          preamp_l_db;
     float          preamp_r_db;
+    float          fit_boost_l_db;
+    float          fit_boost_r_db;
     s40_peq_band_t user_l[S40_PEQ_MAX_BANDS];
     s40_peq_band_t user_r[S40_PEQ_MAX_BANDS];
     float          slots_l[S40_PEQ_MAX_BANDS][5];
     float          slots_r[S40_PEQ_MAX_BANDS][5];
-    float          stage1_sos[S40_DRIVER_COMP_BANDS][5];
+    float          stage1_sos_l[S40_DRIVER_COMP_BANDS][5];
+    float          stage1_sos_r[S40_DRIVER_COMP_BANDS][5];
 } s40_peq_core_state_t;
 
 static s40_peq_core_state_t g_s40_peq;
@@ -65,9 +69,19 @@ static bool has_streamed_ref(void) { return false; }
 static void reset_xfade_ref(void) {}
 #endif
 
+static void compile_stage1(uint32_t sr_hz)
+{
+    s40_driver_curve_compile(sr_hz, g_s40_peq.driver_comp_enabled, g_s40_peq.stage1_sos_l);
+    memcpy(g_s40_peq.stage1_sos_r, g_s40_peq.stage1_sos_l, sizeof(g_s40_peq.stage1_sos_r));
+    s40_driver_curve_set_fit_slots(sr_hz, g_s40_peq.fit_boost_l_db,
+                                   g_s40_peq.fit_comp_enabled, g_s40_peq.stage1_sos_l);
+    s40_driver_curve_set_fit_slots(sr_hz, g_s40_peq.fit_boost_r_db,
+                                   g_s40_peq.fit_comp_enabled, g_s40_peq.stage1_sos_r);
+}
+
 static void compile_all_curves(uint32_t sr_hz, bool clear_state)
 {
-    s40_driver_curve_compile(sr_hz, g_s40_peq.driver_comp_enabled, g_s40_peq.stage1_sos);
+    compile_stage1(sr_hz);
     for (uint32_t b = 0u; b < S40_PEQ_MAX_BANDS; b++) {
         (void)s40_biquad_design_sos(&g_s40_peq.user_l[b], sr_hz, g_s40_peq.slots_l[b]);
         (void)s40_biquad_design_sos(&g_s40_peq.user_r[b], sr_hz, g_s40_peq.slots_r[b]);
@@ -185,15 +199,29 @@ int s40_peq_set_driver_comp_enabled(bool enabled)
     if (g_s40_peq.driver_comp_enabled == enabled) return 0;
     if (has_streamed_ref()) snapshot_xfade();
     g_s40_peq.driver_comp_enabled = enabled;
-    s40_driver_curve_compile(g_s40_peq.sample_rate_hz, enabled, g_s40_peq.stage1_sos);
+    compile_stage1(g_s40_peq.sample_rate_hz);
     return 0;
+}
+
+void s40_peq_set_fit_comp(float boost_l_db, float boost_r_db, bool enabled)
+{
+    s40_peq_ensure_init();
+    const float bl = s40_dsp_isfinite_f32(boost_l_db) ? s40_dsp_clampf(boost_l_db, 0.0f, 8.0f) : 0.0f;
+    const float br = s40_dsp_isfinite_f32(boost_r_db) ? s40_dsp_clampf(boost_r_db, 0.0f, 8.0f) : 0.0f;
+    if (has_streamed_ref()) snapshot_xfade();
+    g_s40_peq.fit_boost_l_db   = bl;
+    g_s40_peq.fit_boost_r_db   = br;
+    g_s40_peq.fit_comp_enabled = enabled;
+    s40_driver_curve_set_fit_slots(g_s40_peq.sample_rate_hz, bl, enabled, g_s40_peq.stage1_sos_l);
+    s40_driver_curve_set_fit_slots(g_s40_peq.sample_rate_hz, br, enabled, g_s40_peq.stage1_sos_r);
 }
 
 bool s40_peq_get_driver_comp_enabled(void) { s40_peq_ensure_init(); return g_s40_peq.driver_comp_enabled; }
 uint32_t s40_peq_get_sample_rate(void) { s40_peq_ensure_init(); return g_s40_peq.sample_rate_hz; }
 const float (*s40_peq_get_slots_l(void))[5] { s40_peq_ensure_init(); return g_s40_peq.slots_l; }
 const float (*s40_peq_get_slots_r(void))[5] { s40_peq_ensure_init(); return g_s40_peq.slots_r; }
-const float (*s40_peq_get_driver_slots(void))[5] { s40_peq_ensure_init(); return g_s40_peq.stage1_sos; }
+const float (*s40_peq_get_driver_slots(void))[5] { s40_peq_ensure_init(); return g_s40_peq.stage1_sos_l; }
+const float (*s40_peq_get_driver_slots_r(void))[5] { s40_peq_ensure_init(); return g_s40_peq.stage1_sos_r; }
 
 size_t s40_peq_pack_slots(float (*out)[5], const float (*driver)[5], size_t driver_count,
                          const float (*user)[5], size_t capacity)

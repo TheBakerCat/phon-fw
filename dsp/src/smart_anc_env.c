@@ -1,0 +1,171 @@
+/*
+ * Smart ANC v2 Envelope Engine: Sub-band Biquads, Quiet Room, Wind, Hood,
+ * and Speak-to-Chat Occlusion Detectors (46,875 Hz, Pure C11).
+ */
+
+#include "smart_anc_priv.h"
+#include "dsp_math.h"
+#include <string.h>
+
+#define SUB_BLOCK_N 64u
+#define SUB_DT_S    ((float)SUB_BLOCK_N / (float)S40_SMART_ANC_FS_HZ)
+
+static inline float run_bq(const float c[5], float st[2], float x)
+{
+    const float u = c[0] * x;
+    const float y = u + st[0];
+    st[0] = (c[4] * u) + (c[3] * y) + st[1];
+    st[1] = (c[2] * u) + (c[1] * y);
+    return y;
+}
+
+static void step_sub_block(s40_smart_anc_dsp_t *st)
+{
+    const float inv_n     = 1.0f / (float)SUB_BLOCK_N;
+    const float ff_lf     = (float)s40_dsp_sqrt((double)(st->acc[0] * inv_n));
+    const float fb_lf     = (float)s40_dsp_sqrt((double)(st->acc[1] * inv_n));
+    const float diff_lf   = (float)s40_dsp_sqrt((double)(st->acc[2] * inv_n));
+    const float ff_hf     = (float)s40_dsp_sqrt((double)(st->acc[3] * inv_n));
+    const float ff_hood   = (float)s40_dsp_sqrt((double)(st->acc[4] * inv_n));
+    const float fb_hood   = (float)s40_dsp_sqrt((double)(st->acc[5] * inv_n));
+    const float hood_diff = (float)s40_dsp_sqrt((double)(st->acc[6] * inv_n));
+    const float hood_pk   = st->acc[7];
+    const float ff_talk   = (float)s40_dsp_sqrt((double)(st->acc[8] * inv_n));
+    const float fb_talk   = (float)s40_dsp_sqrt((double)(st->acc[9] * inv_n));
+    memset(st->acc, 0, sizeof(st->acc));
+
+    for (uint32_t i = 0u; i < 13u; i++) {
+        if (s40_dsp_fabsf(st->bq_st[i][0]) < 1.0e-18f) st->bq_st[i][0] = 0.0f;
+        if (s40_dsp_fabsf(st->bq_st[i][1]) < 1.0e-18f) st->bq_st[i][1] = 0.0f;
+    }
+
+    st->lf_ff_rms += ((ff_lf > st->lf_ff_rms) ? 0.055f : 0.004f) * (ff_lf - st->lf_ff_rms);
+    st->lf_fb_rms += 0.05f * (fb_lf - st->lf_fb_rms);
+    st->hf_ff_rms += ((ff_hf > st->hf_ff_rms) ? 0.055f : 0.004f) * (ff_hf - st->hf_ff_rms);
+
+    const float lf_db = (float)(20.0 * s40_dsp_log10((double)st->lf_ff_rms + 1.0e-6));
+    if (st->cfg.quiet_room_mode == S40_QR_AUTO) {
+        const float min_s = (float)st->cfg.quiet_min_fb_pct * 0.01f;
+        const float t     = s40_dsp_clampf((lf_db + 55.0f) / 20.0f, 0.0f, 1.0f);
+        const float tgt   = min_s + (t * (1.0f - min_s));
+        const float alpha = (tgt > st->qr_fb_scale) ? 0.06f : 0.0025f;
+        st->qr_fb_scale += alpha * (tgt - st->qr_fb_scale);
+    } else {
+        st->qr_fb_scale = 1.0f;
+    }
+
+    if (st->cfg.wind_mode == S40_WIND_AUTO) {
+        const float sens_w = 0.4f + (1.2f * ((float)st->cfg.wind_sens * 0.01f));
+        const float ff_tot = s40_dsp_fmaxf(ff_lf, diff_lf);
+        const bool  cond   = ((diff_lf * sens_w) > 0.008f) &&
+                             (diff_lf > (0.30f * ff_lf)) &&
+                             (ff_tot > (2.2f * (fb_lf + 0.001f)));
+        const float raw_w  = cond ? s40_dsp_clampf(((diff_lf * sens_w) - 0.008f) / 0.05f, 0.0f, 1.0f)
+                                  : 0.0f;
+        st->wind_env += ((raw_w > st->wind_env) ? 0.06f : 0.0057f) * (raw_w - st->wind_env);
+        if (!st->wind_active && st->wind_env >= 0.35f) st->wind_active = true;
+        if (st->wind_active  && st->wind_env <= 0.12f) st->wind_active = false;
+    } else {
+        st->wind_active = (st->cfg.wind_mode == S40_WIND_MANUAL_CUT);
+        st->wind_env    = st->wind_active ? 1.0f : 0.0f;
+    }
+
+    if (st->cfg.hood_mode == S40_HOOD_AUTO) {
+        const float sens_h = 0.4f + (1.2f * ((float)st->cfg.hood_sens * 0.01f));
+        const float crest  = (ff_hood > 1.0e-4f) ? (hood_pk / ff_hood) : 0.0f;
+        const float dratio = (ff_hood > 1.0e-4f) ? (hood_diff / ff_hood) : 0.0f;
+        const bool  ff_ex  = (ff_hood > (2.5f * (fb_hood + 0.001f)));
+        const bool  cond   = ff_ex && ((ff_hood * sens_h) > 0.012f) &&
+                             (((crest >= 2.8f) && (dratio >= 0.18f)) || (dratio >= 0.32f));
+        const float raw_h  = cond ? s40_dsp_clampf(((ff_hood * sens_h) - 0.012f) / 0.06f, 0.0f, 1.0f)
+                                  : 0.0f;
+        st->hood_env += ((raw_h > st->hood_env) ? 0.04f : 0.0034f) * (raw_h - st->hood_env);
+        if (!st->hood_active && st->hood_env >= 0.35f) st->hood_active = true;
+        if (st->hood_active  && st->hood_env <= 0.12f) st->hood_active = false;
+    } else {
+        st->hood_active = (st->cfg.hood_mode == S40_HOOD_ON);
+        st->hood_env    = st->hood_active ? 1.0f : 0.0f;
+    }
+
+    if (st->cfg.speak_to_chat_en != 0u) {
+        const float sens_s = 0.4f + (1.2f * ((float)st->cfg.speak_sens * 0.01f));
+        const bool  voiced = ((fb_talk * sens_s) > 0.012f) &&
+                             (fb_talk > (1.8f * (ff_talk + 0.002f)));
+        st->speak_voiced_score = s40_dsp_clampf(
+            st->speak_voiced_score + (voiced ? (SUB_DT_S / 0.18f) : -(SUB_DT_S / 0.25f)),
+            0.0f, 1.0f);
+        if (st->speak_voiced_score >= 0.85f) {
+            st->speak_active     = true;
+            st->speak_hold_rem_s = (float)st->cfg.speak_hold_s;
+        } else if (st->speak_active) {
+            if (voiced) {
+                st->speak_hold_rem_s = (float)st->cfg.speak_hold_s;
+            } else {
+                st->speak_hold_rem_s -= SUB_DT_S;
+                if (st->speak_hold_rem_s <= 0.0f) {
+                    st->speak_hold_rem_s = 0.0f;
+                    st->speak_active     = false;
+                }
+            }
+        }
+    } else {
+        st->speak_active       = false;
+        st->speak_voiced_score = 0.0f;
+        st->speak_hold_rem_s   = 0.0f;
+    }
+}
+
+void s40_smart_anc_dsp_process_4ch(s40_smart_anc_dsp_t *st,
+                                   const int16_t *lff, const int16_t *lfb,
+                                   const int16_t *rff, const int16_t *rfb,
+                                   size_t frames, bool anc_is_on, bool trans_is_on,
+                                   s40_smart_anc_out_t *out)
+{
+    if (st == NULL) {
+        return;
+    }
+    const float inv_s16 = 1.0f / 32768.0f;
+    for (size_t n = 0u; n < frames; n++) {
+        const float lf = (lff != NULL) ? ((float)lff[n] * inv_s16) : 0.0f;
+        const float rf = (rff != NULL) ? ((float)rff[n] * inv_s16) : 0.0f;
+        const float lb = (lfb != NULL) ? ((float)lfb[n] * inv_s16) : 0.0f;
+        const float rb = (rfb != NULL) ? ((float)rfb[n] * inv_s16) : 0.0f;
+        const float ff_mid  = 0.5f * (lf + rf);
+        const float fb_mid  = 0.5f * (lb + rb);
+        const float ff_diff = 0.5f * (lf - rf);
+
+        const float y_ff_lf   = run_bq(st->sos[0], st->bq_st[0], ff_mid);
+        const float y_fb_lf   = run_bq(st->sos[0], st->bq_st[1], fb_mid);
+        const float y_diff_lf = run_bq(st->sos[1], st->bq_st[2], ff_diff);
+        const float y_ff_hf   = run_bq(st->sos[3], st->bq_st[4], run_bq(st->sos[2], st->bq_st[3], ff_mid));
+        const float y_ff_hood = run_bq(st->sos[5], st->bq_st[7], run_bq(st->sos[4], st->bq_st[5], ff_mid));
+        const float y_fb_hood = run_bq(st->sos[5], st->bq_st[8], run_bq(st->sos[4], st->bq_st[6], fb_mid));
+        const float d_hood    = y_ff_hood - st->prev_ff_hood_lp;
+        st->prev_ff_hood_lp   = y_ff_hood;
+        const float y_ff_talk = run_bq(st->sos[7], st->bq_st[11], run_bq(st->sos[6], st->bq_st[9], ff_mid));
+        const float y_fb_talk = run_bq(st->sos[7], st->bq_st[12], run_bq(st->sos[6], st->bq_st[10], fb_mid));
+
+        st->acc[0] += y_ff_lf * y_ff_lf;
+        st->acc[1] += y_fb_lf * y_fb_lf;
+        st->acc[2] += y_diff_lf * y_diff_lf;
+        st->acc[3] += y_ff_hf * y_ff_hf;
+        st->acc[4] += y_ff_hood * y_ff_hood;
+        st->acc[5] += y_fb_hood * y_fb_hood;
+        st->acc[6] += d_hood * d_hood;
+        st->acc[7]  = s40_dsp_fmaxf(st->acc[7], s40_dsp_fabsf(y_ff_hood));
+        st->acc[8] += y_ff_talk * y_ff_talk;
+        st->acc[9] += y_fb_talk * y_fb_talk;
+
+        st->sub_cnt++;
+        if (st->sub_cnt >= SUB_BLOCK_N) {
+            st->sub_cnt = 0u;
+            step_sub_block(st);
+        }
+        s40_smart_anc_hum_push(&st->hum, ff_mid, &st->cfg, &st->last_out);
+    }
+
+    s40_smart_anc_compute_out(st, anc_is_on, trans_is_on, &st->last_out);
+    if (out != NULL) {
+        *out = st->last_out;
+    }
+}

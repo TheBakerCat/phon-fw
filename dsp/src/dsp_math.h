@@ -121,4 +121,31 @@ static inline double s40_dsp_pow10(double x)
     return s40_dsp_exp(x * S40_DSP_LN10_D);
 }
 
+static inline double s40_dsp_log10(double x)
+{
+    if (x <= 0.0 || !s40_dsp_isfinite_f64(x)) {
+        return -300.0;
+    }
+    uint64_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    int exp2 = (int)((bits >> 52) & 0x7FFu) - 1023;
+    bits = (bits & 0x000FFFFFFFFFFFFFULL) | (0x3FFULL << 52);
+    double m = 1.0;
+    memcpy(&m, &bits, sizeof(m));
+    if (m >= 1.4142135623730951) {
+        m *= 0.5;
+        exp2 += 1;
+    }
+    const double u  = (m - 1.0) / (m + 1.0);
+    const double u2 = u * u;
+    const double ln_m = 2.0 * u * (1.0 + u2 * ((1.0 / 3.0) + u2 * ((1.0 / 5.0) +
+                        u2 * ((1.0 / 7.0) + u2 * (1.0 / 9.0)))));
+    return (((double)exp2 * S40_DSP_LN2_D) + ln_m) / S40_DSP_LN10_D;
+}
+
+static inline float s40_dsp_clampf(float x, float lo, float hi)
+{
+    return (x < lo) ? lo : ((x > hi) ? hi : x);
+}
+
 #endif /* S40_DSP_MATH_H */

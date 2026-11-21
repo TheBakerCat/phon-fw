@@ -1,0 +1,188 @@
+/*
+ * Fit / Seal Calibration DSP: 4-Tone LF Probe Synthesizer (55, 95, 155, 245 Hz)
+ * & Coherent 4-Tone Goertzel Earcup Seal / Bass Leak Analyzer (46,875 Hz).
+ */
+
+#include "s40/dsp/smart_anc_dsp.h"
+#include "dsp_math.h"
+#include <string.h>
+
+static const double k_fit_freqs_hz[S40_FIT_NUM_TONES] = { 55.0, 95.0, 155.0, 245.0 };
+static const double k_fit_weights[S40_FIT_NUM_TONES]  = { 0.35, 0.35, 0.20, 0.10 };
+
+void s40_fit_dsp_init(s40_fit_dsp_t *st)
+{
+    if (st == NULL) {
+        return;
+    }
+    memset(st, 0, sizeof(*st));
+    for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
+        double c = 1.0;
+        const double w = (2.0 * S40_DSP_PI_D * k_fit_freqs_hz[k]) / (double)S40_SMART_ANC_FS_HZ;
+        s40_dsp_sin_cos(w, NULL, &c);
+        st->coeff[k] = 2.0 * c;
+    }
+}
+
+void s40_fit_dsp_synth_probe_stereo(uint32_t sample_index_start, uint32_t sr_hz,
+                                    int16_t *out_stereo_lr, size_t frames)
+{
+    if (out_stereo_lr == NULL || sr_hz == 0u || frames == 0u) {
+        return;
+    }
+    const uint32_t total_n = (uint32_t)((0.90 * (double)sr_hz) + 0.5);
+    const uint32_t fade_n  = (uint32_t)((0.03 * (double)sr_hz) + 0.5);
+    const double   tone_amp = 0.0498 * 32767.0; /* 4 tones sum peak ~ -14 dBFS */
+
+    double sk[S40_FIT_NUM_TONES], ck[S40_FIT_NUM_TONES];
+    double dsk[S40_FIT_NUM_TONES], dck[S40_FIT_NUM_TONES];
+    for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
+        const double w  = (2.0 * S40_DSP_PI_D * k_fit_freqs_hz[k]) / (double)sr_hz;
+        const double p0 = w * (double)sample_index_start;
+        s40_dsp_sin_cos(p0, &sk[k], &ck[k]);
+        s40_dsp_sin_cos(w, &dsk[k], &dck[k]);
+    }
+
+    for (size_t i = 0u; i < frames; i++) {
+        const uint32_t idx = sample_index_start + (uint32_t)i;
+        double env = 1.0;
+        if (idx >= total_n) {
+            env = 0.0;
+        } else if (fade_n > 0u && idx < fade_n) {
+            double c = 1.0;
+            s40_dsp_sin_cos((S40_DSP_PI_D * (double)idx) / (double)fade_n, NULL, &c);
+            env = 0.5 * (1.0 - c);
+        } else if (fade_n > 0u && idx > (total_n - fade_n)) {
+            double c = 1.0;
+            const uint32_t rem = total_n - idx;
+            s40_dsp_sin_cos((S40_DSP_PI_D * (double)rem) / (double)fade_n, NULL, &c);
+            env = 0.5 * (1.0 - c);
+        }
+
+        double sum = 0.0;
+        for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
+            sum += sk[k];
+            const double ns = (sk[k] * dck[k]) + (ck[k] * dsk[k]);
+            ck[k] = (ck[k] * dck[k]) - (sk[k] * dsk[k]);
+            sk[k] = ns;
+        }
+        const double val = (env > 0.0) ? (sum * tone_amp * env) : 0.0;
+        const int32_t iv = (int32_t)(val + ((val >= 0.0) ? 0.5 : -0.5));
+        const int16_t s16 = (int16_t)((iv < -32767) ? -32767 : ((iv > 32767) ? 32767 : iv));
+        out_stereo_lr[2u * i]        = s16;
+        out_stereo_lr[(2u * i) + 1u] = s16;
+    }
+}
+
+void s40_fit_dsp_feed_4ch(s40_fit_dsp_t *st,
+                          const int16_t *lff, const int16_t *lfb,
+                          const int16_t *rff, const int16_t *rfb,
+                          size_t frames)
+{
+    if (st == NULL || frames == 0u) {
+        return;
+    }
+    const double inv_s16 = 1.0 / 32768.0;
+    for (size_t n = 0u; n < frames; n++) {
+        const double lf = (lff != NULL) ? ((double)lff[n] * inv_s16) : 0.0;
+        const double rf = (rff != NULL) ? ((double)rff[n] * inv_s16) : 0.0;
+        const double lb = (lfb != NULL) ? ((double)lfb[n] * inv_s16) : 0.0;
+        const double rb = (rfb != NULL) ? ((double)rfb[n] * inv_s16) : 0.0;
+
+        st->ff_sq_sum += 0.5 * ((lf * lf) + (rf * rf));
+        st->fb_sq_sum += 0.5 * ((lb * lb) + (rb * rb));
+
+        for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
+            const double c   = st->coeff[k];
+            const double sl0 = lb + (c * st->s1_l[k]) - st->s2_l[k];
+            st->s2_l[k]      = st->s1_l[k];
+            st->s1_l[k]      = sl0;
+
+            const double sr0 = rb + (c * st->s1_r[k]) - st->s2_r[k];
+            st->s2_r[k]      = st->s1_r[k];
+            st->s1_r[k]      = sr0;
+        }
+    }
+    st->frame_count += (uint32_t)frames;
+}
+
+static void extract_mags(const s40_fit_dsp_t *st, float out_l[4], float out_r[4])
+{
+    const double scale = 2.0 / (double)st->frame_count;
+    for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
+        const double c   = st->coeff[k];
+        const double ml2 = (st->s1_l[k] * st->s1_l[k]) + (st->s2_l[k] * st->s2_l[k]) -
+                           (c * st->s1_l[k] * st->s2_l[k]);
+        const double mr2 = (st->s1_r[k] * st->s1_r[k]) + (st->s2_r[k] * st->s2_r[k]) -
+                           (c * st->s1_r[k] * st->s2_r[k]);
+        out_l[k] = (float)(scale * s40_dsp_sqrt((ml2 > 0.0) ? ml2 : 0.0));
+        out_r[k] = (float)(scale * s40_dsp_sqrt((mr2 > 0.0) ? mr2 : 0.0));
+    }
+}
+
+static bool env_is_noisy(const s40_fit_dsp_t *st)
+{
+    const double rms2 = st->ff_sq_sum / (double)st->frame_count;
+    const double db   = 10.0 * s40_dsp_log10(rms2 + 1.0e-12);
+    return db > -32.0;
+}
+
+int s40_fit_dsp_finish_ref(const s40_fit_dsp_t *st, s40_fit_ref_t *out_ref, bool *out_noisy)
+{
+    if (st == NULL || out_ref == NULL || st->frame_count < 256u) {
+        return -22;
+    }
+    const bool noisy = env_is_noisy(st);
+    if (out_noisy != NULL) {
+        *out_noisy = noisy;
+    }
+    extract_mags(st, out_ref->ref_l_mag, out_ref->ref_r_mag);
+    out_ref->valid = !noisy;
+    return 0;
+}
+
+static void eval_ear(const float cur[4], const float ref[4], uint8_t cap_x10,
+                     bool comp_en, bool noisy,
+                     uint8_t *out_score, int16_t *out_leak_x10, uint8_t *out_comp_x10)
+{
+    double delta_db = 0.0;
+    for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
+        const double ratio = ((double)cur[k] + 1.0e-6) / ((double)ref[k] + 1.0e-6);
+        delta_db += k_fit_weights[k] * 20.0 * s40_dsp_log10(ratio);
+    }
+    if (delta_db < -24.0) delta_db = -24.0;
+    if (delta_db >  12.0) delta_db =  12.0;
+    *out_leak_x10 = (int16_t)(delta_db * 10.0 + ((delta_db >= 0.0) ? 0.5 : -0.5));
+
+    const double sc = ((delta_db + 15.0) / 14.0) * 100.0;
+    *out_score = (uint8_t)((sc <= 0.0) ? 0 : ((sc >= 100.0) ? 100 : (int)(sc + 0.5)));
+
+    uint8_t comp = 0u;
+    if (comp_en && !noisy && delta_db < -1.0) {
+        const double boost_x10 = (-delta_db) * 7.5;
+        const int    bi        = (int)(boost_x10 + 0.5);
+        comp = (uint8_t)((bi <= 0) ? 0 : ((bi >= (int)cap_x10) ? cap_x10 : (uint8_t)bi));
+    }
+    *out_comp_x10 = comp;
+}
+
+int s40_fit_dsp_evaluate(const s40_fit_dsp_t *st, const s40_fit_ref_t *ref,
+                         uint8_t max_boost_db_x10, bool comp_enabled,
+                         s40_fit_eval_t *out_eval)
+{
+    if (st == NULL || ref == NULL || !ref->valid || out_eval == NULL || st->frame_count < 256u) {
+        return -22;
+    }
+    float cur_l[S40_FIT_NUM_TONES], cur_r[S40_FIT_NUM_TONES];
+    extract_mags(st, cur_l, cur_r);
+    const bool noisy = env_is_noisy(st);
+    const uint8_t cap_x10 = (max_boost_db_x10 > 80u) ? 80u : max_boost_db_x10;
+
+    memset(out_eval, 0, sizeof(*out_eval));
+    out_eval->noisy_env = noisy;
+    eval_ear(cur_l, ref->ref_l_mag, cap_x10, comp_enabled, noisy,
+             &out_eval->seal_score_l_pct, &out_eval->leak_l_db_x10, &out_eval->comp_l_db_x10);
+    eval_ear(cur_r, ref->ref_r_mag, cap_x10, comp_enabled, noisy,
+             &out_eval->seal_score_r_pct, &out_eval->leak_r_db_x10, &out_eval->comp_r_db_x10);
+    return 0;
+}

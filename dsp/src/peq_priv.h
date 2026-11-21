@@ -13,9 +13,12 @@ typedef struct {
 typedef struct {
     bool           initialized;
     bool           driver_comp_enabled;
+    bool           fit_comp_enabled;
     uint32_t       sample_rate_hz;
     float          preamp_l_db;
     float          preamp_r_db;
+    float          fit_boost_l_db;
+    float          fit_boost_r_db;
 
     s40_peq_band_t user_l[S40_PEQ_MAX_BANDS];
     s40_peq_band_t user_r[S40_PEQ_MAX_BANDS];
@@ -25,7 +28,8 @@ typedef struct {
     float          state2_l[S40_PEQ_MAX_BANDS][2];
     float          state2_r[S40_PEQ_MAX_BANDS][2];
 
-    float          stage1_sos[S40_DRIVER_COMP_BANDS][5];
+    float          stage1_sos_l[S40_DRIVER_COMP_BANDS][5];
+    float          stage1_sos_r[S40_DRIVER_COMP_BANDS][5];
     float          state1_l[S40_DRIVER_COMP_BANDS][2];
     float          state1_r[S40_DRIVER_COMP_BANDS][2];
 

@@ -29,6 +29,7 @@ add_test(
 
 # 1. Modular Package Unit Tests (Layers 1..5 over deterministic platform/sim)
 s40_add_host_c_test(test_biquad_and_peq         "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_biquad_and_peq.c")
+s40_add_host_c_test(test_smart_anc_dsp          "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_smart_anc_dsp.c")
 s40_add_host_c_test(test_anc_coeff_layout      "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_anc_coeff_layout.c")
 s40_add_host_c_test(test_cue_synth              "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_cue_synth.c")
 s40_add_host_c_test(test_pcm                    "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_pcm.c")
