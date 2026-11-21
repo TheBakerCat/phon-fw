@@ -39,6 +39,10 @@ private func append32(_ value: UInt32, to bytes: inout [UInt8]) {
     append16(UInt16(truncatingIfNeeded: value >> 16), to: &bytes)
 }
 
+private func read64(_ bytes: [UInt8], _ offset: Int) -> UInt64 {
+    UInt64(read32(bytes, offset)) | (UInt64(read32(bytes, offset + 4)) << 32)
+}
+
 private struct Image {
     let payload: [UInt8]
     let ecrc: UInt16
@@ -129,8 +133,12 @@ private func frame(sequence: UInt8, opcode: UInt8, payload: [UInt8]) -> Data {
 }
 
 private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
-    private let image: Image
+    private let image: Image?
     private let upload: Bool
+    private let smartAncCheck: Bool
+    private var smartStep = 0
+    private var savedSmartCfg: [UInt8] = []
+    private var firstDmaFrames: UInt32 = 0
     private var manager: CBCentralManager!
     private var device: CBPeripheral?
     private var command: CBCharacteristic?
@@ -148,9 +156,10 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
     private var otaJob: (opcode: UInt8, deadline: TimeInterval)?
     private var reportedJob = false
 
-    init(image: Image, upload: Bool) {
+    init(image: Image?, upload: Bool, smartAncCheck: Bool = false) {
         self.image = image
         self.upload = upload
+        self.smartAncCheck = smartAncCheck
         super.init()
         manager = CBCentralManager(delegate: self, queue: nil)
         armTimeout(seconds: 30, stage: "waiting for Bluetooth")
@@ -218,8 +227,9 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         let opcode = pendingOpcode ?? otaJob?.opcode
         let operation = opcode.map { "0x" + String($0, radix: 16) } ?? "none"
+        let total = image?.payload.count ?? 0
         let result = opcode == 0x32 ? ". Finalization result unknown. Check the bank before retrying." : ""
-        fail("Headset disconnected, opcode \(operation), offset \(offset)/\(image.payload.count)\(result)")
+        fail("Headset disconnected, opcode \(operation), offset \(offset)/\(total)\(result)")
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
@@ -309,11 +319,119 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
         advance()
     }
 
+    private func printTelem(_ tag: String, _ r: [UInt8]) {
+        guard r.count >= 24 else { fail("Telem payload truncated: \(r.count)") }
+        let ff = read16(r, 0)
+        let fb = read16(r, 2)
+        let lf = Int8(bitPattern: r[4])
+        let hf = Int8(bitPattern: r[5])
+        let humHz = read16(r, 8)
+        let dma = read32(r, 20)
+        print("[\(tag)] ff=\(ff) fb=\(fb) lf=\(lf)dB hf=\(hf)dB wind=\(r[6])% hood=\(r[7])% hum=\(humHz)Hz(\(r[10])) flags=0x\(String(r[11], radix: 16)) seal=\(r[12])%/\(r[13])% dma=\(dma)")
+    }
+
+    private func delaySend(_ seconds: TimeInterval, opcode: UInt8, payload: [UInt8]) {
+        armTimeout(seconds: seconds + 10, stage: "smart-anc step \(smartStep)")
+        _ = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            self?.send(opcode: opcode, payload: payload)
+        }
+    }
+
+    private func advanceSmartAnc(reply: [UInt8]) {
+        switch smartStep {
+        case 0:
+            guard reply.count >= 24 else { fail("Device state is truncated") }
+            print("Device ready, bank \(reply[3]), battery \(reply[4])%, fw \(reply[0]).\(reply[1]).\(reply[2]), anc_mode=\(reply[12])")
+            smartStep = 1
+            send(opcode: 0x35, payload: [])
+        case 1:
+            print("[0x35 CrashDump] len=\(reply.count) bytes")
+            smartStep = 2
+            send(opcode: 0x05, payload: [])
+        case 2:
+            guard reply.count >= 16 else { fail("Capabilities truncated: \(reply.count)") }
+            let model = read16(reply, 0)
+            let feats = read64(reply, 8)
+            print("[0x05 Caps] model=\(model) codecs=0x\(String(reply[6], radix: 16)) feats=0x\(String(feats, radix: 16))")
+            guard (feats & (1 << 20)) != 0, (feats & (1 << 22)) != 0, (feats & (1 << 26)) != 0 else {
+                fail("Missing Smart ANC feature bits in 0x05 response")
+            }
+            smartStep = 3
+            send(opcode: 0x22, payload: [])
+        case 3:
+            guard reply.count == 24 else { fail("0x22 cfg len=\(reply.count)") }
+            savedSmartCfg = reply
+            print("[0x22 SmartCfg] qr=\(reply[0]) wind=\(reply[6]) hood=\(reply[8]) shock=\(reply[10]) hum=\(reply[12])(\(read16(reply, 13))ms) trans=\(reply[17]) speak=\(reply[20])")
+            smartStep = 4
+            send(opcode: 0x24, payload: [0, 1, 40, 0])
+        case 4:
+            guard reply.count == 12 else { fail("0x24 fit rsp len=\(reply.count)") }
+            print("[0x24 FitStatus] state=\(reply[0]) flags=0x\(String(reply[1], radix: 16)) seal=\(reply[3])%/\(reply[4])%")
+            smartStep = 5
+            send(opcode: 0x02, payload: [3, 3, 1]) // ANC_ADAPTIVE + DEEP + WIND
+        case 5:
+            print("[0x02] ANC_ADAPTIVE + WIND enabled -> waiting 650 ms settle + DMA...")
+            smartStep = 6
+            delaySend(0.65, opcode: 0x23, payload: [])
+        case 6:
+            printTelem("0x23 Adaptive #1", reply)
+            firstDmaFrames = read32(reply, 20)
+            smartStep = 7
+            delaySend(0.25, opcode: 0x23, payload: [])
+        case 7:
+            printTelem("0x23 Adaptive #2", reply)
+            let secondDma = read32(reply, 20)
+            let delta = secondDma &- firstDmaFrames
+            print("[DMA Rate Check] delta_frames=\(delta) in ~250ms")
+            guard delta > 4000 else { fail("ANC 4-ch DMA did not advance as expected (\(delta))") }
+            var geek = savedSmartCfg
+            geek[0] = 0 // MANUAL_GEEK
+            geek[1] = UInt8(14000 & 0xff); geek[2] = UInt8(14000 >> 8)
+            geek[3] = UInt8(6554 & 0xff);  geek[4] = UInt8(6554 >> 8)
+            geek[8] = 2 // HOOD_ON
+            smartStep = 8
+            send(opcode: 0x21, payload: geek)
+        case 8:
+            print("[0x21] Manual Geek (FF=14000, FB=6554) + Hood=ON applied")
+            smartStep = 9
+            delaySend(0.25, opcode: 0x23, payload: [])
+        case 9:
+            printTelem("0x23 Geek+Hood", reply)
+            guard (reply[11] & 0x04) != 0 else { fail("Expected hood_mitigating flag (0x04) active") }
+            smartStep = 10
+            send(opcode: 0x02, payload: [2, 3, 0]) // TRANSPARENCY
+        case 10:
+            var tr = savedSmartCfg
+            tr[17] = 1 // VOICE_BOOST
+            smartStep = 11
+            send(opcode: 0x21, payload: tr)
+        case 11:
+            print("[0x02/0x21] Transparency Voice Boost enabled -> waiting 550 ms...")
+            smartStep = 12
+            delaySend(0.55, opcode: 0x23, payload: [])
+        case 12:
+            printTelem("0x23 VoiceBoost", reply)
+            smartStep = 13
+            send(opcode: 0x21, payload: savedSmartCfg)
+        case 13:
+            smartStep = 14
+            send(opcode: 0x02, payload: [0, 3, 0]) // ANC_OFF restore
+        default:
+            print("[Restore] Saved Smart ANC config + ANC_OFF restored")
+            print("SMART_ANC_CHECK PASS")
+            exit(0)
+        }
+    }
+
     private func advance() {
         guard writeComplete, let reply = response, let opcode = pendingOpcode else { return }
         let status = responseStatus
         pendingOpcode = nil
         timer?.invalidate()
+        if smartAncCheck {
+            advanceSmartAnc(reply: reply)
+            return
+        }
         if status == 0x0a, let job = otaJob {
             if !reportedJob {
                 print(job.opcode == 0x30 ? "Preparing OTA on headset" : "Verifying OTA on headset")
@@ -331,7 +449,7 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
         case 0x01:
             guard reply.count >= 24 else { fail("Device state is truncated") }
             print("Device ready, bank \(reply[3]), battery \(reply[4])%")
-            if upload {
+            if upload, let image {
                 startOTAJob(opcode: 0x30, payload: image.begin)
             } else {
                 print("Preflight passed")
@@ -345,6 +463,7 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
             chunkLimit = min(chunkLimit, Int(read16(reply, 2)))
             sendNextChunk()
         case 0x31:
+            guard let image else { fail("No OTA image loaded") }
             guard reply.count == 4, Int(read32(reply, 0)) == sentUntil else {
                 fail("Unexpected OTA write offset")
             }
@@ -363,6 +482,7 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
                 }
             }
         case 0x32:
+            guard let image else { fail("No OTA image loaded") }
             guard reply.count == 4, Int(read32(reply, 0)) == image.payload.count else {
                 fail("Unexpected OTA finalize offset")
             }
@@ -380,6 +500,7 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
     }
 
     private func sendNextChunk() {
+        guard let image else { fail("No OTA image loaded") }
         if offset == image.payload.count {
             startOTAJob(opcode: 0x32, payload: [])
             return
@@ -397,6 +518,7 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
 private func run() throws {
     var upload = false
     var verifyOnly = false
+    var smartAncCheck = false
     var imagePath: String?
     var keyPath = "build-br50/s40_ota_trusted_key.h"
     var args = Array(CommandLine.arguments.dropFirst()).makeIterator()
@@ -404,19 +526,28 @@ private func run() throws {
         switch arg {
         case "--upload": upload = true
         case "--verify": verifyOnly = true
+        case "--smart-anc-check": smartAncCheck = true
         case "--public-key":
             guard let value = args.next() else { throw ToolError.invalid("Missing public key header path") }
             keyPath = value
         case "--help":
-            print("Usage: ble_ota [--verify | --upload] [--public-key HEADER] IMAGE.s40ota")
+            print("Usage: ble_ota [--verify | --upload | --smart-anc-check] [--public-key HEADER] [IMAGE.s40ota]")
             return
         default:
             guard !arg.hasPrefix("-"), imagePath == nil else { throw ToolError.invalid("Unexpected argument") }
             imagePath = arg
         }
     }
+    if smartAncCheck {
+        guard !upload, !verifyOnly else {
+            throw ToolError.invalid("Cannot combine --smart-anc-check with --upload or --verify")
+        }
+        let uploader = Uploader(image: nil, upload: false, smartAncCheck: true)
+        withExtendedLifetime(uploader) { RunLoop.main.run() }
+        return
+    }
     guard !(upload && verifyOnly), let imagePath else {
-        throw ToolError.invalid("Usage: ble_ota [--verify | --upload] [--public-key HEADER] IMAGE.s40ota")
+        throw ToolError.invalid("Usage: ble_ota [--verify | --upload | --smart-anc-check] [--public-key HEADER] [IMAGE.s40ota]")
     }
     let image = try Image(path: imagePath, publicHeader: keyPath)
     if verifyOnly { return }

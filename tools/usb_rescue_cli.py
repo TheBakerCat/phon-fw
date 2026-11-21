@@ -302,6 +302,39 @@ def resolve_tone_cdc_command(cue_spec: str) -> str:
     return f"tone {cid}"
 
 
+def _send_cdc_termios(port: str, command: str, baud: int, timeout: float) -> int:
+    import os
+    import select
+    import termios
+
+    baud_map = {9600: termios.B9600, 115200: termios.B115200}
+    if baud not in baud_map:
+        raise ValueError(f"Unsupported termios baud rate: {baud}")
+    fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        attr = termios.tcgetattr(fd)
+        attr[0] = attr[1] = attr[3] = 0
+        attr[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        attr[4] = attr[5] = baud_map[baud]
+        termios.tcsetattr(fd, termios.TCSANOW, attr)
+        while select.select([fd], [], [], 0.03)[0]:
+            if not os.read(fd, 4096):
+                break
+        os.write(fd, (command.strip() + "\r\n").encode("utf-8"))
+        out = bytearray()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if select.select([fd], [], [], 0.05)[0]:
+                chunk = os.read(fd, 4096)
+                if chunk:
+                    out.extend(chunk)
+        if out:
+            print(redact_pii(out.decode("utf-8", errors="replace")), end="")
+    finally:
+        os.close(fd)
+    return 0
+
+
 def send_cdc_command_once(port: str | None, command: str, baud: int = 115200, timeout: float = 1.0) -> int:
     resolved_port = port or auto_discover_cdc_port()
     if not resolved_port:
@@ -310,12 +343,11 @@ def send_cdc_command_once(port: str | None, command: str, baud: int = 115200, ti
     try:
         import serial  # type: ignore[import-not-found]
     except ImportError:
-        print(
-            f"Detected port {resolved_port}; install pyserial (`pip install pyserial`) "
-            f"or echo '{command}' > {resolved_port}.",
-            file=sys.stderr,
-        )
-        return 1
+        try:
+            return _send_cdc_termios(resolved_port, command, baud, timeout)
+        except OSError as exc:
+            print(f"CDC port {resolved_port} busy/unavailable ({exc}); close picocom/screen first.", file=sys.stderr)
+            return 1
 
     with serial.Serial(resolved_port, baudrate=baud, timeout=0.2) as ser:
         ser.write((command.strip() + "\n").encode("utf-8"))

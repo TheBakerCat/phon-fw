@@ -23,9 +23,11 @@ extern void icsd_common_ancdma_4ch_cic8(int *r_ptr, s16 *__wptr_dma1_h, s16 *__w
 static int g_dma_irq_buf[ANC_DMA_IRQ_POINTS * 4u / 2u * 2u] __attribute__((aligned(4)));
 static int16_t g_isr_cic[4][ANC_DMA_CIC8_FRAMES];
 static int16_t g_ring[4][ANC_DMA_RING_FRAMES];
+/* C11 __atomic_* emits lockset on pi32v2 and faults inside anc_isr. */
 static volatile uint32_t g_ring_w;
 static volatile uint32_t g_ring_r;
 static volatile bool g_dma_active;
+static bool g_dma_handler_registered;
 
 typedef struct {
     bool configured;
@@ -51,8 +53,8 @@ static void anc_dma_isr(void)
     int *cur_ptr = g_dma_irq_buf + ((1 - anc_dma_done_ppflag()) * 2 * (int)ANC_DMA_IRQ_POINTS);
     icsd_common_ancdma_4ch_cic8(cur_ptr, g_isr_cic[0], g_isr_cic[1],
                                 g_isr_cic[2], g_isr_cic[3], ANC_DMA_IRQ_POINTS);
-    const uint32_t w = __atomic_load_n(&g_ring_w, __ATOMIC_RELAXED);
-    const uint32_t r = __atomic_load_n(&g_ring_r, __ATOMIC_ACQUIRE);
+    const uint32_t w = g_ring_w;
+    const uint32_t r = g_ring_r;
     if (ANC_DMA_RING_FRAMES - (w - r) < ANC_DMA_CIC8_FRAMES) { return; }
     for (uint32_t i = 0u; i < ANC_DMA_CIC8_FRAMES; ++i) {
         const uint32_t slot = (w + i) & ANC_DMA_RING_MASK;
@@ -60,15 +62,16 @@ static void anc_dma_isr(void)
             g_ring[ch][slot] = g_isr_cic[ch][i];
         }
     }
-    __atomic_store_n(&g_ring_w, w + ANC_DMA_CIC8_FRAMES, __ATOMIC_RELEASE);
+    __asm__ volatile("csync" ::: "memory");
+    g_ring_w = w + ANC_DMA_CIC8_FRAMES;
 }
 
 void anc_dma_force_stop_hw(void)
 {
     if (!g_dma_active) { return; }
     g_dma_active = false;
+    __asm__ volatile("csync" ::: "memory");
     anc_dma_off();
-    audio_anc_dma_del_output_handler("S40_ANC");
 }
 
 int s40_hal_anc_dma_enable(bool enabled)
@@ -76,10 +79,15 @@ int s40_hal_anc_dma_enable(bool enabled)
     if (!enabled) { anc_dma_force_stop_hw(); return S40_OK; }
     if (g_dma_active) { return S40_OK; }
     if (!s40_br50_anc_can_enable_dma()) { return S40_ERR_STATE; }
-    __atomic_store_n(&g_ring_w, 0u, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_ring_r, 0u, __ATOMIC_RELAXED);
+    g_ring_w = 0u;
+    g_ring_r = 0u;
+    __asm__ volatile("csync" ::: "memory");
+    if (!g_dma_handler_registered) {
+        audio_anc_dma_add_output_handler("S40_ANC", anc_dma_isr);
+        g_dma_handler_registered = true;
+    }
     g_dma_active = true;
-    audio_anc_dma_add_output_handler("S40_ANC", anc_dma_isr);
+    __asm__ volatile("csync" ::: "memory");
     anc_dma_on_double_4ch(ANC_DMA_LREF_LERR, ANC_DMA_RREF_RERR,
                           g_dma_irq_buf, (int)ANC_DMA_IRQ_POINTS);
     return S40_OK;
@@ -88,11 +96,13 @@ int s40_hal_anc_dma_enable(bool enabled)
 size_t s40_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb,
                                 int16_t *rff, int16_t *rfb, size_t max_frames)
 {
-    if (max_frames == 0u) { return 0u; }
-    const uint32_t w = __atomic_load_n(&g_ring_w, __ATOMIC_ACQUIRE);
-    const uint32_t r = __atomic_load_n(&g_ring_r, __ATOMIC_RELAXED);
+    if (max_frames == 0u || !g_dma_active) { return 0u; }
+    const uint32_t w = g_ring_w;
+    const uint32_t r = g_ring_r;
+    __asm__ volatile("csync" ::: "memory");
     const uint32_t avail = w - r;
     const size_t take = avail < max_frames ? (size_t)avail : max_frames;
+    if (take == 0u) { return 0u; }
     int16_t *const dst[4] = { lff, lfb, rff, rfb };
     for (size_t i = 0u; i < take; ++i) {
         const uint32_t slot = (r + (uint32_t)i) & ANC_DMA_RING_MASK;
@@ -100,7 +110,8 @@ size_t s40_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb,
             if (dst[ch] != NULL) { dst[ch][i] = g_ring[ch][slot]; }
         }
     }
-    __atomic_store_n(&g_ring_r, r + (uint32_t)take, __ATOMIC_RELEASE);
+    __asm__ volatile("csync" ::: "memory");
+    g_ring_r = r + (uint32_t)take;
     return take;
 }
 
