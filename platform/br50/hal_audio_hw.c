@@ -72,7 +72,6 @@ static struct s40_dac_trace g_dac_trace;
 static bool g_dac_trace_pending;
 static bool g_dac_shutting_down;
 #define S40_CUE_PREFILL_FRAMES 1024u
-
 static struct {
     struct audio_dac_channel ch;
     struct s40_dac_trace trace;
@@ -216,10 +215,11 @@ static int cue_write_hw_pcm(const int16_t *stereo_lr, size_t frames, uint32_t sr
     } buf;
     const bool is_24b = (g_s40_dac_pdata.bit_width == DATA_BIT_WIDE_24BIT);
     const unsigned frame_bytes = 2u * (is_24b ? sizeof(int32_t) : sizeof(int16_t));
+    const int live_rate = audio_dac_get_sample_rate(&dac_hdl);
+    if (live_rate >= 8000 && live_rate <= 96000 && live_rate != g_cue.dac_rate) { g_cue.dac_rate = live_rate; g_cue.phase = 0u; }
     const uint32_t dac_rate = (uint32_t)g_cue.dac_rate;
     size_t input_frame = 0u;
     g_cue.trace.frames += (unsigned)frames;
-    /* Phase is measured in 1/dac_rate input frames; keep the final sample in bounds. */
     while (input_frame < frames) {
         s40_hal_wdt_kick();
         size_t n = 0u;

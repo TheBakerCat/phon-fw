@@ -90,8 +90,8 @@ static void step_sub_block(s40_smart_anc_dsp_t *st)
     if (st->cfg.speak_to_chat_en != 0u) {
         const float sn     = (float)st->cfg.speak_sens * 0.01f;
         const float inv_sn = 1.0f - sn;
-        const float fb_thr = 0.0012f + (0.0068f * inv_sn * inv_sn);
-        const float ratio  = 1.50f - (0.95f * sn);
+        const float fb_thr = 0.0008f + (0.0064f * inv_sn * inv_sn);
+        const float ratio  = (sn <= 0.5f) ? (1.52f - (1.00f * sn)) : (1.02f - (1.48f * (sn - 0.5f)));
         const bool  voiced = !st->wind_active && !st->hood_active &&
                              (fb_talk > fb_thr) && (fb_talk > (ratio * ff_talk));
         st->speak_voiced_score = s40_dsp_clampf(

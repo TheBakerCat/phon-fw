@@ -138,6 +138,10 @@ typedef struct {
     float    coeff[S40_FIT_NUM_TONES];
     float    mag_acc_l[S40_FIT_NUM_TONES];
     float    mag_acc_r[S40_FIT_NUM_TONES];
+    float    blk_min_l[S40_FIT_NUM_TONES];
+    float    blk_max_l[S40_FIT_NUM_TONES];
+    float    blk_min_r[S40_FIT_NUM_TONES];
+    float    blk_max_r[S40_FIT_NUM_TONES];
     float    win_c;
     float    win_s;
     float    win_dc;

@@ -21,7 +21,7 @@
 #define S40_FIT_PROBE_FRAMES    43200u /* 900 ms @ 48 kHz */
 #define S40_FIT_CHUNK_FRAMES    256u
 #define S40_FIT_MIN_DMA_FRAMES  256u
-#define S40_FIT_PREFILL_FRAMES  1440u  /* 30 ms (> 1024 cue prefill, avoids 50 ms FIFO stall) */
+#define S40_FIT_PREFILL_FRAMES  2048u  /* 42.7 ms (+256 silence = 48 ms in 50 ms DAC FIFO) */
 #define S40_FIT_CAPT_DELAY_MS   160u   /* Wait for ANC fade=0 + DAC prefill/fade-in */
 #define S40_FIT_DONE_MS         960u
 

@@ -38,19 +38,18 @@ void s40_fit_dsp_synth_probe_stereo(uint32_t sample_index_start, uint32_t sr_hz,
     if (out_stereo_lr == NULL || sr_hz == 0u || frames == 0u) {
         return;
     }
-    const uint32_t total_n  = (uint32_t)((0.90 * (double)sr_hz) + 0.5);
-    const uint32_t fade_n   = (uint32_t)((0.03 * (double)sr_hz) + 0.5);
-    const float    inv_fade = (fade_n > 0u) ? (1.0f / (float)fade_n) : 0.0f;
-    const float    tone_amp = 0.0498f * 32767.0f; /* 4 tones sum peak ~ -14 dBFS */
+    const uint32_t total_n   = (sr_hz * 9u) / 10u;
+    const uint32_t fade_n    = (sr_hz * 3u) / 100u;
+    const float    inv_fade  = (fade_n > 0u) ? (1.0f / (float)fade_n) : 0.0f;
+    const float    tone_amp  = 0.0498f * 32767.0f; /* 4 tones sum peak ~ -14 dBFS */
+    const float    two_pi_fs = (2.0f * S40_DSP_PI_F) / (float)sr_hz;
+    static const uint32_t k_f[S40_FIT_NUM_TONES] = { 55u, 95u, 155u, 245u };
 
-    float sk[S40_FIT_NUM_TONES], ck[S40_FIT_NUM_TONES];
-    float dsk[S40_FIT_NUM_TONES], dck[S40_FIT_NUM_TONES];
+    float sk[S40_FIT_NUM_TONES], ck[S40_FIT_NUM_TONES], dsk[S40_FIT_NUM_TONES], dck[S40_FIT_NUM_TONES];
     for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
-        double s0 = 0.0, c0 = 1.0, ds = 0.0, dc = 1.0;
-        const double w  = (2.0 * S40_DSP_PI_D * k_fit_freqs_hz[k]) / (double)sr_hz;
-        s40_dsp_sin_cos(w * (double)sample_index_start, &s0, &c0);
-        s40_dsp_sin_cos(w, &ds, &dc);
-        sk[k] = (float)s0; ck[k] = (float)c0; dsk[k] = (float)ds; dck[k] = (float)dc;
+        const uint32_t mod = (uint32_t)(((uint64_t)sample_index_start * k_f[k]) % (uint64_t)sr_hz);
+        s40_dsp_sin_cosf((float)mod * two_pi_fs, &sk[k], &ck[k]);
+        s40_dsp_sin_cosf((float)k_f[k] * two_pi_fs, &dsk[k], &dck[k]);
     }
 
     for (size_t i = 0u; i < frames; i++) {
@@ -148,13 +147,15 @@ void s40_fit_dsp_feed_4ch(s40_fit_dsp_t *st,
                     float bl[4], br[4];
                     block_mags(st, bl, br);
                     for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
-                        st->mag_acc_l[k] += bl[k];
-                        st->mag_acc_r[k] += br[k];
+                        st->mag_acc_l[k] += bl[k]; st->mag_acc_r[k] += br[k];
+                        if (st->blk_done == 0u || bl[k] < st->blk_min_l[k]) { st->blk_min_l[k] = bl[k]; }
+                        if (st->blk_done == 0u || bl[k] > st->blk_max_l[k]) { st->blk_max_l[k] = bl[k]; }
+                        if (st->blk_done == 0u || br[k] < st->blk_min_r[k]) { st->blk_min_r[k] = br[k]; }
+                        if (st->blk_done == 0u || br[k] > st->blk_max_r[k]) { st->blk_max_r[k] = br[k]; }
                         st->s1_l[k] = st->s2_l[k] = st->s1_r[k] = st->s2_r[k] = 0.0f;
                     }
                     st->win_c = 1.0f; st->win_s = 0.0f; st->win_sum = 0.0f;
-                    st->blk_pos = 0u;
-                    st->blk_done++;
+                    st->blk_pos = 0u; st->blk_done++;
                 }
             }
         }
@@ -164,6 +165,14 @@ void s40_fit_dsp_feed_4ch(s40_fit_dsp_t *st,
 
 static void extract_mags(const s40_fit_dsp_t *st, float out_l[4], float out_r[4])
 {
+    if (st->blk_done >= 4u) {
+        const float inv = 1.0f / (float)(st->blk_done - 2u);
+        for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {
+            out_l[k] = (st->mag_acc_l[k] - st->blk_min_l[k] - st->blk_max_l[k]) * inv;
+            out_r[k] = (st->mag_acc_r[k] - st->blk_min_r[k] - st->blk_max_r[k]) * inv;
+        }
+        return;
+    }
     if (st->blk_done > 0u) {
         const float inv = 1.0f / (float)st->blk_done;
         for (uint32_t k = 0u; k < S40_FIT_NUM_TONES; k++) {

@@ -30,6 +30,7 @@ extern void s40_ota_set_public_key(const uint8_t pubkey_xy[64]);
 extern void s40_early_boot(void);
 extern int  s40_app_init(void);
 extern void s40_app_tick(void);
+extern bool s40_fit_calib_is_running(void);
 
 extern void board_power_init(void);
 extern void s40_br50_usb_early_attach(void);
@@ -153,12 +154,14 @@ static void s40_app_core_task(void *priv)
     uint32_t last_sram_ms = s40_hal_uptime_ms() - 100u;
     while (1) {
         int message[12];
-        for (unsigned i = 0; i < 8u &&
-             os_taskq_accept(ARRAY_SIZE(message), message) == OS_TASKQ; ++i) {
-            s40_br50_a2dp_handle_message(message);
-        }
         const uint32_t now_ms = s40_hal_uptime_ms();
-        s40_br50_a2dp_poll(now_ms);
+        if (!s40_fit_calib_is_running()) {
+            for (unsigned i = 0; i < 8u &&
+                 os_taskq_accept(ARRAY_SIZE(message), message) == OS_TASKQ; ++i) {
+                s40_br50_a2dp_handle_message(message);
+            }
+            s40_br50_a2dp_poll(now_ms);
+        }
         s40_br50_hfp_poll(now_ms);
         s40_br50_anc_poll(now_ms);
         s40_br50_ble_poll(now_ms);
