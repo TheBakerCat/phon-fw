@@ -24,6 +24,8 @@ void s40_br50_anc_fade_reset_override(void);
 void s40_br50_anc_fade_zero(bool send_hw);
 uint16_t s40_br50_anc_fade_max_gain(void);
 void s40_br50_anc_fade_apply(uint8_t applied_mode, uint16_t default_gain);
+void s40_br50_anc_fade_begin(bool fade_in, uint32_t now_ms);
+bool s40_br50_anc_fade_step(uint8_t applied_mode, uint16_t default_gain, uint32_t now_ms);
 
 int s40_br50_anc_overlay_load_factory(void *param_void, const uint8_t sample_rate[4],
                                       const s40_anc_coeff_layout_t *layout);

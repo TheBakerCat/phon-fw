@@ -192,7 +192,6 @@ static int cue_open_channel(uint32_t sr_hz)
     if (audio_dac_new_channel(&dac_hdl, &g_cue.ch) != 0) { return S40_ERR_IO; }
     struct audio_dac_channel_attr attr = { .write_mode = WRITE_MODE_BLOCK, .delay_time = 75u, .protect_time = 8u };
     audio_dac_channel_set_attr(&g_cue.ch, &attr);
-    (void)audio_dac_set_volume(&dac_hdl, 1u);
     audio_dac_channel_start(&g_cue.ch);
     (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 256);
     g_cue.trace.src_rate = sr_hz;
@@ -273,15 +272,12 @@ void s40_hal_audio_end_cue(void)
         g_cue.trace.daa1 = JL_ADDA->DAA_CON1;
         g_cue.trace.daa2 = JL_ADDA->DAA_CON2;
         if (g_cue.trace.rc == S40_OK) {
-            (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 64);
-            if (g_cue.blocking) {
-                const uint32_t start = s40_hal_uptime_ms();
-                while (audio_dac_channel_data_len(&g_cue.ch) > 0 &&
-                       (s40_hal_uptime_ms() - start) < S40_CUE_DRAIN_TIMEOUT_MS) {
-                    s40_hal_delay_ms(10u);
-                }
-            } else {
-                s40_hal_delay_ms(45u);
+            (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 256);
+            const uint32_t limit = g_cue.blocking ? S40_CUE_DRAIN_TIMEOUT_MS : 110u;
+            const uint32_t start = s40_hal_uptime_ms();
+            while (audio_dac_channel_data_len(&g_cue.ch) > 0 &&
+                   (s40_hal_uptime_ms() - start) < limit) {
+                s40_hal_delay_ms(5u);
             }
         }
         g_cue.trace.queued_after = audio_dac_channel_data_len(&g_cue.ch);

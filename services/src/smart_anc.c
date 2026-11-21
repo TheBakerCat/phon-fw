@@ -19,7 +19,7 @@
 
 #define S40_SMART_DMA_CHUNK   64u
 #define S40_SMART_MAX_CHUNKS  32u
-#define S40_SMART_OVL_MIN_MS  100u
+#define S40_SMART_OVL_MIN_MS  110u
 #define S40_SMART_EVT_MIN_MS  250u
 
 typedef struct {

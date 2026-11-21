@@ -14,7 +14,7 @@
 #define ANC_FULL_GAIN       16384u
 #define ANC_TRANS_MAX_GAIN  24576u
 #define ANC_ADC_SETTLE_MS   400u
-#define ANC_WARM_SETTLE_MS  60u
+#define ANC_WARM_SETTLE_MS  20u
 
 extern struct audio_adc_hdl adc_hdl;
 extern const struct adc_platform_cfg adc_platform_cfg_table[AUDIO_ADC_MAX_NUM];
@@ -95,7 +95,7 @@ int s40_hal_anc_load_factory(const uint8_t *gains, size_t gains_size,
     g_param.dut_audio_enablebit = ANC_DUT_CLOSE;
     g_param.anc_fade_en = g_param.fade_time_lvl = 1u;
     g_param.anc_fade_gain = ANC_FULL_GAIN;
-    g_param.ff_filter_fade_slow = g_param.fb_filter_fade_slow = 3u;
+    g_param.ff_filter_fade_slow = g_param.fb_filter_fade_slow = 1u;
     const int rc = s40_br50_anc_overlay_load_factory(&g_param, sample_rate, layout);
     if (rc != S40_OK) { return g_anc.setup_result = rc; }
 
@@ -159,12 +159,8 @@ static bool adc_idle(void) { return !audio_adc_is_active() && adc_hdl.hw_buf == 
 
 static void anc_fade_out(uint32_t now_ms)
 {
-    anc_dma_force_stop_hw();
-    const int fade_ms = audio_anc_fade_dly_get(s40_br50_anc_fade_max_gain(), ANC_SR_375K);
-    s40_br50_anc_fade_zero(true);
-    g_anc.fading_out = true;
-    g_anc.settling = false;
-    g_anc.deadline_ms = now_ms + (uint32_t)fade_ms + 10u;
+    anc_dma_force_stop_hw(); s40_br50_anc_fade_begin(false, now_ms);
+    g_anc.fading_out = true; g_anc.settling = false; g_anc.deadline_ms = now_ms + 60u;
 }
 
 static void anc_close(void)
@@ -218,15 +214,23 @@ void s40_br50_anc_poll(uint32_t now_ms)
         if (target != ANC_OFF && request != g_anc.failed_request && adc_idle()) { anc_open(target, now_ms, request, false); }
         return;
     }
-    if (g_anc.fading_out) { if ((int32_t)(now_ms - g_anc.deadline_ms) >= 0) { anc_close(); } return; }
-    if (target != g_anc.applied) {
-        if (target != ANC_OFF) { anc_open(target, now_ms, request, true); } else { anc_fade_out(now_ms); }
+    if (g_anc.fading_out) {
+        if (s40_br50_anc_fade_step(g_anc.applied, 0u, now_ms)) { return; }
+        g_anc.fading_out = false;
+        if (target == ANC_OFF) { anc_close(); }
+        else if (target != g_anc.applied) { anc_open(target, now_ms, request, true); }
+        else { s40_br50_anc_fade_begin(true, now_ms); }
         return;
     }
-    if (g_anc.settling && (int32_t)(now_ms - g_anc.deadline_ms) < 0) { return; }
-    g_anc.settling = false;
-    if (s40_br50_anc_drc_needs_reopen()) { anc_open(g_anc.applied, now_ms, request, true); return; }
-    s40_br50_anc_fade_apply(g_anc.applied, (uint16_t)(request >> 8u));
+    if (target != g_anc.applied) { anc_fade_out(now_ms); return; }
+    if (g_anc.settling) {
+        if ((int32_t)(now_ms - g_anc.deadline_ms) < 0) { return; }
+        g_anc.settling = false; s40_br50_anc_fade_begin(true, now_ms);
+    }
+    if (s40_br50_anc_drc_needs_reopen()) { anc_fade_out(now_ms); return; }
+    if (!s40_br50_anc_fade_step(g_anc.applied, (uint16_t)(request >> 8u), now_ms)) {
+        s40_br50_anc_fade_apply(g_anc.applied, (uint16_t)(request >> 8u));
+    }
     s40_br50_anc_overlay_poll(g_anc.applied);
 }
 
@@ -246,7 +250,7 @@ void s40_br50_anc_shutdown(void)
     g_anc.shut_down = true;
     if (g_anc.applied == ANC_OFF) { return; }
     const uint32_t now_ms = s40_hal_uptime_ms();
-    if (!g_anc.fading_out) { anc_fade_out(now_ms); }
+    if (!g_anc.fading_out) { s40_br50_anc_fade_zero(true); g_anc.deadline_ms = now_ms + 50u; g_anc.fading_out = true; }
     const int32_t remaining_ms = (int32_t)(g_anc.deadline_ms - now_ms);
     if (remaining_ms > 0) { s40_hal_delay_ms((uint32_t)remaining_ms + 9u); }
     anc_close();

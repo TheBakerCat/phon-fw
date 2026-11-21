@@ -76,9 +76,6 @@ static void sync_node_volume(const char *node, u8 state)
     cfg.bypass = VOLUME_NODE_CMD_SET_VOL;
     cfg.cur_vol = level;
     (void)jlstream_set_node_param(NODE_UUID_VOLUME_CTRLER, node, &cfg, sizeof(cfg));
-    cfg.bypass = VOLUME_NODE_CMD_SET_MUTE;
-    cfg.cur_vol = (level == 0);
-    (void)jlstream_set_node_param(NODE_UUID_VOLUME_CTRLER, node, &cfg, sizeof(cfg));
 }
 
 void s40_hal_audio_set_media_duck_pct(uint8_t duck_pct)

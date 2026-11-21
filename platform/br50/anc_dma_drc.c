@@ -43,13 +43,23 @@ typedef struct {
 static anc_drc_cfg_t g_drc_req;
 static anc_drc_cfg_t g_drc_applied;
 
-static uint16_t g_ch_req[4];
-static uint16_t g_ch_applied[4];
+static uint16_t g_ch_req[4], g_ch_applied[4], g_ch_start[4];
+static uint32_t g_curve_ms;
+static uint8_t g_curve_dir; /* 0=idle, 1=out, 2=in */
 static bool g_ch_override;
+static const uint16_t k_scurve_q14[9] = { 0u, 624u, 2400u, 5058u, 8192u, 11326u, 13984u, 15760u, 16384u };
 static const u8 g_fade_ch[4] = {
     AUDIO_ANC_FADE_CH_LFF, AUDIO_ANC_FADE_CH_LFB,
     AUDIO_ANC_FADE_CH_RFF, AUDIO_ANC_FADE_CH_RFB,
 };
+
+static uint16_t scurve_q14(uint32_t dt, uint32_t dur)
+{
+    if (dt >= dur) { return 16384u; }
+    uint32_t p = (dt * 8u << 8u) / dur, i = p >> 8u, f = p & 255u;
+    if (i >= 8u) { return 16384u; }
+    return (uint16_t)(k_scurve_q14[i] + ((((int32_t)k_scurve_q14[i + 1u] - (int32_t)k_scurve_q14[i]) * (int32_t)f) >> 8));
+}
 
 static void anc_dma_isr(void)
 {
@@ -142,15 +152,40 @@ void s40_br50_anc_fade_reset_override(void) { g_ch_override = false; }
 void s40_br50_anc_fade_zero(bool send_hw)
 {
     if (send_hw) { audio_anc_fade(ANC_FADE_ALL, 0u); }
-    memset(g_ch_applied, 0, sizeof(g_ch_applied));
+    memset(g_ch_applied, 0, sizeof(g_ch_applied)); g_curve_dir = 0u;
+}
+void s40_br50_anc_fade_begin(bool fade_in, uint32_t now_ms)
+{
+    audio_anc_fade_cfg_set(1u, 2u, 0u);
+    memcpy(g_ch_start, g_ch_applied, sizeof(g_ch_start));
+    g_curve_ms = now_ms; g_curve_dir = fade_in ? 2u : 1u;
+}
+
+bool s40_br50_anc_fade_step(uint8_t applied_mode, uint16_t default_gain, uint32_t now_ms)
+{
+    if (g_curve_dir == 0u) { return false; }
+    const uint32_t dt = now_ms - g_curve_ms;
+    const uint16_t cap = (applied_mode == ANC_TRANSPARENCY) ? ANC_TRANS_MAX_GAIN : ANC_FULL_GAIN;
+    const uint32_t s = (g_curve_dir == 1u) ? ((dt >= 45u) ? 0u : (16384u - scurve_q14(dt, 45u)))
+                                           : scurve_q14(dt, 85u);
+    for (unsigned i = 0u; i < 4u; ++i) {
+        uint16_t base = (g_curve_dir == 1u) ? g_ch_start[i] : (g_ch_override ? g_ch_req[i] : default_gain);
+        if (g_curve_dir == 2u && base > cap) { base = cap; }
+        uint16_t g = (uint16_t)(((uint32_t)base * s) >> 14u);
+        if (g != g_ch_applied[i]) { audio_anc_fade(g_fade_ch[i], g); g_ch_applied[i] = g; }
+    }
+    if ((g_curve_dir == 1u && dt >= 60u) || (g_curve_dir == 2u && dt >= 85u)) {
+        if (g_curve_dir == 2u) { audio_anc_fade_cfg_set(1u, 1u, 0u); }
+        g_curve_dir = 0u;
+        return false;
+    }
+    return true;
 }
 
 uint16_t s40_br50_anc_fade_max_gain(void)
 {
     uint16_t max_g = 0u;
-    for (unsigned i = 0u; i < 4u; ++i) {
-        if (g_ch_applied[i] > max_g) { max_g = g_ch_applied[i]; }
-    }
+    for (unsigned i = 0u; i < 4u; ++i) { if (g_ch_applied[i] > max_g) { max_g = g_ch_applied[i]; } }
     return max_g;
 }
 
@@ -160,32 +195,22 @@ void s40_br50_anc_fade_apply(uint8_t applied_mode, uint16_t default_gain)
     for (unsigned i = 0u; i < 4u; ++i) {
         uint16_t want = g_ch_override ? g_ch_req[i] : default_gain;
         if (want > cap) { want = cap; }
-        if (want != g_ch_applied[i]) {
-            audio_anc_fade(g_fade_ch[i], want);
-            g_ch_applied[i] = want;
-        }
+        if (want > (uint16_t)(g_ch_applied[i] + 2732u)) { want = (uint16_t)(g_ch_applied[i] + 2732u); }
+        else if ((uint16_t)(want + 2732u) < g_ch_applied[i]) { want = (uint16_t)(g_ch_applied[i] - 2732u); }
+        if (want != g_ch_applied[i]) { audio_anc_fade(g_fade_ch[i], want); g_ch_applied[i] = want; }
     }
 }
 
 static void drc_fill(anc_core_drc_t *drc, const anc_drc_cfg_t *cfg)
 {
-    drc->bypass = cfg->enabled ? 0u : 1u;
-    drc->threshold = cfg->threshold;
-    drc->ratio = cfg->ratio;
-    drc->mkg = 0u;
-    drc->knee = 64u;
-    drc->att_time = 2u;
-    drc->rls_time = 14u;
+    drc->bypass = cfg->enabled ? 0u : 1u; drc->threshold = cfg->threshold;
+    drc->ratio = cfg->ratio; drc->mkg = 0u; drc->knee = 64u; drc->att_time = 2u; drc->rls_time = 14u;
 }
 
 int s40_hal_anc_set_anti_shock_drc(bool enabled, uint16_t threshold_10b, uint8_t ratio)
 {
-    if (threshold_10b > 1023u) { threshold_10b = 1023u; }
-    if (ratio < 4u) { ratio = 4u; }
-    g_drc_req.configured = true;
-    g_drc_req.enabled = enabled;
-    g_drc_req.threshold = threshold_10b;
-    g_drc_req.ratio = ratio;
+    if (threshold_10b > 1023u) { threshold_10b = 1023u; } if (ratio < 4u) { ratio = 4u; }
+    g_drc_req = (anc_drc_cfg_t){ true, enabled, threshold_10b, ratio };
     return S40_OK;
 }
 

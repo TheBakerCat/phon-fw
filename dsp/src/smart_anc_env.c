@@ -99,9 +99,9 @@ static void step_sub_block(s40_smart_anc_dsp_t *st, bool trans_is_on)
         const bool  voiced_hold = trans_is_on && !st->wind_active && !st->hood_active &&
                                   (ff_talk > ff_hold_thr);
         st->speak_voiced_score = s40_dsp_clampf(
-            st->speak_voiced_score + (voiced ? (SUB_DT_S / 0.105f) : -(SUB_DT_S / 0.45f)),
+            st->speak_voiced_score + (voiced ? (SUB_DT_S / 0.065f) : -(SUB_DT_S / 0.45f)),
             0.0f, 1.0f);
-        if (st->speak_voiced_score >= 0.85f && voiced) {
+        if (st->speak_voiced_score >= 0.78f && voiced) {
             st->speak_active     = true;
             st->speak_hold_rem_s = (float)st->cfg.speak_hold_s;
         } else if (st->speak_active) {

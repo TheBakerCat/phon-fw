@@ -27,13 +27,8 @@
 #define S40_FIT_DONE_MS         960u
 
 typedef struct {
-    bool           initialized;
-    bool           active;
-    bool           capture_ref;
-    bool           cue_open;
-    uint8_t        fit_state;
-    bool           comp_enabled;
-    uint8_t        max_boost_db_x10;
+    bool           initialized, active, capture_ref, cue_open, cmp_muted, comp_enabled;
+    uint8_t        fit_state, max_boost_db_x10;
     s40_fit_dsp_t  dsp;
     s40_fit_ref_t  ref;
     s40_fit_eval_t last_eval;
@@ -57,7 +52,7 @@ static void abort_probe(uint8_t next_state)
         g_fit.cue_open = false;
     }
     if (g_fit.active) {
-        s40_hal_anc_set_dac_cmp_enabled(true);
+        if (g_fit.cmp_muted) { s40_hal_anc_set_dac_cmp_enabled(true); g_fit.cmp_muted = false; }
         s40_hal_audio_set_media_duck_pct(0u);
     }
     g_fit.active = false;
@@ -172,7 +167,7 @@ int s40_fit_calib_cmd(uint8_t action, bool comp_enabled, uint8_t max_boost_db_x1
 
     s40_fit_dsp_init(&g_fit.dsp);
     (void)s40_hal_anc_set_channel_gains_q14(0u, 0u, 0u, 0u);
-    s40_hal_anc_set_dac_cmp_enabled(false);
+    g_fit.cmp_muted = false;
     s40_hal_audio_set_media_duck_pct(90u);
     g_fit.active      = true;
     g_fit.capture_ref = (action == S40_FIT_CMD_CAPTURE_REF);
@@ -205,6 +200,10 @@ void s40_fit_calib_tick(uint32_t now_ms)
     }
 
     uint32_t elapsed_ms = now_ms - g_fit.start_ms;
+    if (!g_fit.cmp_muted && elapsed_ms >= 55u) {
+        s40_hal_anc_set_dac_cmp_enabled(false);
+        g_fit.cmp_muted = true;
+    }
     int queued = s40_hal_audio_cue_queued_frames();
     uint32_t target = g_fit.sent_frames;
     if (queued >= 0) {
@@ -228,7 +227,7 @@ void s40_fit_calib_tick(uint32_t now_ms)
 
     if (g_fit.sent_frames >= S40_FIT_PROBE_FRAMES && elapsed_ms >= S40_FIT_DONE_MS) {
         s40_hal_audio_end_cue();
-        s40_hal_anc_set_dac_cmp_enabled(true);
+        if (g_fit.cmp_muted) { s40_hal_anc_set_dac_cmp_enabled(true); g_fit.cmp_muted = false; }
         s40_hal_audio_set_media_duck_pct(0u);
         g_fit.cue_open = false;
         g_fit.active = false;
