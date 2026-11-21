@@ -59,6 +59,7 @@ bool s40_sim_icm_is_vdd_powered(void);
 
 /* 3. Simulated 2 MB SPI NOR Flash (1->0 Physics + Dual-Bank UBoot Selector) */
 void s40_sim_flash_reset_with_bank1(uint16_t initial_seq);
+void s40_sim_flash_ignore_next_write(uint32_t addr);
 uint8_t *s40_sim_flash_raw_ptr(void);
 void s40_sim_flash_set_active_bank(uint32_t bank_base);
 uint32_t s40_sim_flash_get_erase_count(uint32_t sector_addr);
@@ -72,6 +73,8 @@ bool s40_sim_audio_last_cue_was_blocking(void);
 void s40_sim_audio_clear_cues(void);
 
 size_t s40_sim_eq_get_pushed_count(float *out_preamp_l_db, float *out_preamp_r_db);
+void s40_sim_eq_set_unavailable(bool unavailable);
+void s40_sim_eq_set_output_rate(uint32_t sample_rate_hz);
 int s40_sim_eq_get_slot(size_t idx, float out_l[5], float out_r[5]);
 uint8_t s40_sim_anc_get_sdk_mode(uint16_t *out_fade_q14, uint16_t *out_wind_q14, bool *out_adaptive);
 

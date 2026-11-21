@@ -201,11 +201,47 @@ static void test_nyquist_guard_and_64band_lr_and_xfade(void)
     CHECK_NEAR(measure_streaming_gain_db(30000.0, 96000u, false), 3.0, 0.03, "30k re-activated @ 96k");
 }
 
+static void test_factory_sections_share_hardware_budget(void)
+{
+    const s40_peq_band_t cut = {1u, S40_BIQUAD_PEAKING, 1500.0f, 1.0f, -1.0f};
+    const unsigned user_count = S40_PEQ_MAX_BANDS - S40_DRIVER_COMP_ACTIVE_BANDS;
+    float packed[S40_PEQ_MAX_BANDS][5];
+    s40_peq_init();
+    for (unsigned i = 0u; i < user_count; ++i) {
+        CHECK_TRUE(s40_peq_set_band(S40_PEQ_CH_LEFT, i, &cut) == 0, "stage user filter");
+    }
+    CHECK_TRUE(s40_peq_commit(48000u) == 0, "factory and 54 user sections fit");
+    const float (*driver)[5] = s40_peq_get_driver_slots();
+    CHECK_TRUE(s40_peq_pack_slots(packed, driver, S40_DRIVER_COMP_BANDS,
+                                  s40_peq_get_slots_l(), S40_PEQ_MAX_BANDS) == S40_PEQ_MAX_BANDS,
+               "hardware fills all 64 sections on left");
+    CHECK_TRUE(memcmp(packed[0], driver[0], sizeof(packed[0])) == 0 &&
+               packed[0][0] < 0.52f &&
+               memcmp(packed[S40_DRIVER_COMP_ACTIVE_BANDS], s40_peq_get_slots_l()[0],
+                      sizeof(packed[0])) == 0, "factory and gain precede first user section");
+    CHECK_TRUE(s40_peq_pack_slots(NULL, driver, S40_DRIVER_COMP_BANDS,
+                                  s40_peq_get_slots_r(), S40_PEQ_MAX_BANDS) == S40_DRIVER_COMP_ACTIVE_BANDS,
+               "right channel has only factory sections");
+    CHECK_TRUE(s40_peq_set_band(S40_PEQ_CH_LEFT, user_count, &cut) == 0, "stage overflow");
+    CHECK_TRUE(s40_peq_commit(48000u) != 0 &&
+               s40_peq_get_slots_l()[user_count][0] == 1.0f,
+               "reject overflow before changing current SOS");
+    CHECK_TRUE(s40_peq_set_driver_comp_enabled(false) == 0, "disable factory");
+    for (unsigned i = user_count + 1u; i < S40_PEQ_MAX_BANDS; ++i) {
+        CHECK_TRUE(s40_peq_set_band(S40_PEQ_CH_LEFT, i, &cut) == 0, "use released factory slot");
+    }
+    CHECK_TRUE(s40_peq_commit(48000u) == 0 &&
+               s40_peq_pack_slots(NULL, driver, S40_DRIVER_COMP_BANDS,
+                                  s40_peq_get_slots_l(), S40_PEQ_MAX_BANDS) == S40_PEQ_MAX_BANDS,
+               "all 64 sections available to user with factory off");
+}
+
 int main(void)
 {
     test_sos_algebra_and_stability();
     test_all_eight_filter_types();
     test_nyquist_guard_and_64band_lr_and_xfade();
+    test_factory_sections_share_hardware_budget();
     if (g_failures != 0) {
         fprintf(stderr, "[FAILED] test_biquad_and_peq: %d failure(s)\n", g_failures);
         return 1;

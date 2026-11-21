@@ -5,6 +5,8 @@
  */
 
 #include "s40/bsp/board.h"
+#include "s40/hal/types.h"
+#include "s40/hal/flash_layout.h"
 #include "s40/proto/gatt_router.h"
 #include "s40/services/anc_mgr.h"
 #include "s40/services/audio_router.h"
@@ -12,6 +14,7 @@
 #include "s40/services/crash_store.h"
 #include "s40/services/ota_dualbank.h"
 #include "s40/services/smart_sleep.h"
+#include "s40/services/usb_console.h"
 #include "s40/sim/sim_harness.h"
 
 #include <stdio.h>
@@ -142,7 +145,16 @@ static void test_state_anc_audio_auracast_peq_and_cues(void)
     batch[0] = 1u; batch[1] = 0u; batch[2] = S40_PEQ_CH_BOTH; batch[3] = 1u; batch[4] = S40_BIQUAD_PEAKING;
     wr_f32_le(&batch[5], 2000.0f); wr_f32_le(&batch[9], 1.0f); wr_f32_le(&batch[13], 4.5f);
     CHECK(exec_cmd(8u, S40_OP_PEQ_SET_BANDS_BATCH, batch, sizeof(batch), rsp, &rlen) == 0, "PEQ_BATCH");
-    CHECK(exec_cmd(9u, S40_OP_PEQ_COMMIT, NULL, 0u, rsp, &rlen) == 0, "PEQ_COMMIT");
+    uint8_t requested_rate[4];
+    s40_sim_eq_set_output_rate(48000u);
+    s40_wire_wr_le32(requested_rate, 96000u);
+    CHECK(exec_cmd(9u, S40_OP_PEQ_COMMIT, requested_rate, sizeof(requested_rate), rsp, &rlen) == 0 &&
+          s40_wire_rd_le32(&rsp[8]) == 48000u && s40_peq_get_sample_rate() == 48000u,
+          "PEQ coefficients and response use the negotiated render rate");
+    s40_wire_wr_le32(requested_rate, 1000u);
+    CHECK(exec_cmd(9u, S40_OP_PEQ_COMMIT, requested_rate, sizeof(requested_rate), rsp, &rlen) != 0 &&
+          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "PEQ rejects an out-of-range requested rate");
+    s40_sim_eq_set_output_rate(0u);
     float pl = 0.0f, pr = 0.0f;
     CHECK(s40_sim_eq_get_pushed_count(&pl, &pr) == 64u && pl < -3.4f, "Pushed 64 SOS slots + preamp");
 
@@ -182,7 +194,55 @@ static void test_sliding_window_ota_and_crash_read(void)
     begin_pl[6] = 0u;
     s40_sha256_compute(img, sizeof(img), &begin_pl[7]);
 
-    CHECK(exec_cmd(21u, S40_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen) == 0, "OTA_BEGIN");
+    uint8_t *flash = s40_sim_flash_raw_ptr();
+    memset(&flash[S40_FLASH_BANK2_BASE], 0xA5, S40_FLASH_BANK_HDR_SIZE);
+    uint8_t old_header[S40_FLASH_BANK_HDR_SIZE];
+    memcpy(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header));
+    const uint32_t erase_before = s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE);
+    (void)exec_cmd(21u, S40_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
+    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING,
+          "Unsigned OTA is queued for signature validation");
+    uint8_t early_data[5] = {0u, 0u, 0u, 0u, 0x5Au};
+    CHECK(exec_cmd(22u, S40_OP_OTA_DATA, early_data, sizeof(early_data), rsp, &rlen) != 0 &&
+          rsp[7] == S40_GATT_STATUS_ERR_STATE, "OTA data rejected before preparation");
+    (void)exec_cmd(23u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen);
+    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING &&
+          s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before &&
+          memcmp(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header)) == 0,
+          "Pending preparation leaves the passive header intact");
+    s40_gatt_ota_prepare_poll();
+    CHECK(exec_cmd(24u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) != 0 &&
+          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG &&
+          s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before &&
+          memcmp(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header)) == 0,
+          "Unsigned OTA rejected before erasing the passive bank");
+    uint8_t signed_pl[103];
+    memcpy(signed_pl, begin_pl, sizeof(begin_pl));
+    signed_pl[6] = 1u;
+    memset(&signed_pl[39], 0x5A, 64u);
+    (void)exec_cmd(25u, S40_OP_OTA_BEGIN, signed_pl, sizeof(signed_pl), rsp, &rlen);
+    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING,
+          "Signed manifest is queued for signature validation");
+    s40_gatt_ota_prepare_poll();
+    CHECK(exec_cmd(26u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) != 0 &&
+          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG &&
+          s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before &&
+          memcmp(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header)) == 0,
+          "Invalid signed manifest rejected before erasing the passive bank");
+    /* Explicit simulator-only opt-out while exercising the transport. */
+    s40_ota_set_require_signature(false);
+    (void)exec_cmd(27u, S40_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
+    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING &&
+          s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before &&
+          memcmp(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header)) == 0,
+          "Valid OTA is queued without erasing");
+    s40_gatt_ota_prepare_poll();
+    CHECK(exec_cmd(28u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == S40_GATT_STATUS_OK && rlen == S40_GATT_OVERHEAD_SIZE + 5u &&
+          s40_wire_rd_le16(&rsp[8]) == S40_GATT_OTA_WINDOW_BYTES &&
+          s40_wire_rd_le16(&rsp[10]) == S40_GATT_OTA_MAX_CHUNK_BYTES &&
+          s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before + 1u,
+          "Prepared OTA reports its transport limits");
     uint32_t n0 = 0u, n1 = 0u;
     (void)s40_gatt_get_last_notification(NULL, 0u, &n0);
     for (size_t off = 0u; off < sizeof(img); off += 500u) {
@@ -192,7 +252,114 @@ static void test_sliding_window_ota_and_crash_read(void)
     (void)s40_gatt_get_last_notification(nbuf, sizeof(nbuf), &n1);
     CHECK((n1 - n0) == 2u && nbuf[7] == S40_EVT_OTA_WINDOW_ACK && nbuf[13] == 100u,
           "Emitted 4KB window ACK + final 100% ACK");
-    CHECK(exec_cmd(22u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0, "OTA_FINALIZE");
+    (void)exec_cmd(29u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
+    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 29u &&
+          rsp[7] == S40_GATT_STATUS_PENDING, "OTA_FINALIZE starts asynchronously");
+    CHECK(!s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, NULL),
+          "Pending finalize has not committed the passive bank");
+    (void)exec_cmd(30u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
+    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 30u &&
+          rsp[7] == S40_GATT_STATUS_PENDING, "Repeated finalize remains pending");
+    s40_ota_finalize_poll();
+    CHECK(s40_ota_finalize_status() == S40_ERR_BUSY &&
+          !s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, NULL),
+          "Partial readback leaves the passive bank uncommitted");
+    for (unsigned i = 0u; i < 1024u && s40_ota_finalize_status() == S40_ERR_BUSY; ++i) {
+        s40_ota_finalize_poll();
+    }
+    CHECK(s40_ota_finalize_status() == S40_OK, "Finalize completes within the poll bound");
+    CHECK(exec_cmd(31u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0 &&
+          rlen == S40_GATT_OVERHEAD_SIZE + 5u && rsp[3] == 31u &&
+          rsp[7] == S40_GATT_STATUS_OK && s40_wire_rd_le32(&rsp[8]) == sizeof(img),
+          "Completed finalize reports the written offset");
+    CHECK(s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, NULL),
+          "Finalize commits the passive bank after polling");
+}
+
+static void test_peq_unavailable_does_not_break_audio(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    s40_sim_eq_set_unavailable(true);
+    CHECK(s40_bsp_init() == S40_OK, "BSP init without PEQ backend");
+    CHECK(s40_audio_router_init() == S40_OK, "Audio starts without PEQ backend");
+    CHECK(s40_audio_router_open_stream(S40_STREAM_A2DP, 48000u, 24u) == S40_OK,
+          "A2DP route remains available without PEQ backend");
+    s40_gatt_router_reset();
+    CHECK(s40_bt_audio_mgr_init(s40_gatt_handle_packet, s40_gatt_handle_ota_stream) == S40_OK,
+          "Bluetooth manager initialized for idle PEQ diagnostic");
+
+    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen;
+    CHECK(exec_cmd(1u, S40_OP_PEQ_COMMIT, NULL, 0u, rsp, &rlen) != S40_OK &&
+          rsp[7] == S40_GATT_STATUS_ERR_HW_FAIL, "Unsupported PEQ commit reports failure");
+    const bool original = s40_peq_get_driver_comp_enabled();
+    const uint8_t toggle = original ? 0u : 1u;
+    CHECK(exec_cmd(2u, S40_OP_PEQ_DRIVER_COMP_TOGGLE, &toggle, 1u, rsp, &rlen) != S40_OK &&
+          rsp[7] == S40_GATT_STATUS_ERR_HW_FAIL &&
+          s40_peq_get_driver_comp_enabled() == original,
+          "Unsupported compensation change leaves the previous staged state");
+    CHECK(s40_cues_play(S40_CUE_POWER_ON, false) == S40_OK, "Cues work without PEQ backend");
+
+    char response[512];
+    CHECK(s40_usb_console_handle_command("peq selftest", response, sizeof(response)) == S40_ERR_NOSUP &&
+          strstr(response, "PEQ selftest unavailable") != NULL,
+          "Simulator does not claim a physical EQ test passed");
+}
+
+static void test_anc_factory_diagnostics(void)
+{
+    s40_sim_flash_reset_with_bank1(1u);
+    CHECK(s40_anc_mgr_init() == S40_OK, "ANC manager initialized");
+
+    /* A 988-byte factory record crosses multiple diagnostic read chunks. */
+    uint8_t *coeff = s40_sim_flash_raw_ptr() + S40_FLASH_ANCIF1_ADDR;
+    memset(coeff, 0, 988u);
+    s40_wire_wr_le32(coeff, 984u);
+    s40_wire_wr_le16(coeff + 6, 0x98c1u);
+    s40_wire_wr_le16(coeff + 8, 978u);
+    memcpy(coeff + 10, "ANCCOEF01\0", 10u);
+    s40_wire_wr_le16(coeff + 20, 0x00a4u);
+    s40_wire_wr_le16(coeff + 22, 1u);
+    for (size_t i = 24u; i < 988u; ++i) {
+        coeff[i] = (uint8_t)i;
+    }
+    s40_wire_wr_le16(coeff + 4, s40_crc16_xmodem(coeff + 6, 982u));
+    CHECK(s40_anc_verify_coeff_partition(coeff, 988u) == S40_OK, "Whole-record coefficient oracle");
+
+    s40_anc_diag_t diag;
+    s40_anc_get_diagnostics(&diag);
+    CHECK(diag.gains_result == S40_OK && diag.coefficients_result == S40_OK &&
+          !diag.backend_ready, "ANC diagnostics show valid factory data and unavailable hardware");
+    CHECK(diag.gains_vfs.result == S40_ERR_NOSUP &&
+          diag.coefficients_vfs.result == S40_ERR_NOSUP,
+          "Host simulation reports that the SDK resource mapping is unavailable");
+    CHECK(diag.gains_db.result == S40_ERR_NOSUP &&
+          diag.coefficients_db.result == S40_ERR_NOSUP,
+          "Host simulation reports that the SDK ANC database is unavailable");
+    char response[512];
+    CHECK(s40_usb_console_handle_command("anc diag", response, sizeof(response)) == S40_OK &&
+          strstr(response, "ANC vfs gain rc=-95") != NULL &&
+          strstr(response, "ANC vfs coeff rc=-95") != NULL &&
+          strstr(response, "ANC db gain rc=-95") != NULL &&
+          strstr(response, "coeff rc=-95") != NULL,
+          "ANC console diagnostic reports both SDK resource and database results");
+    coeff[987] ^= 1u;
+    s40_anc_get_diagnostics(&diag);
+    CHECK(diag.coefficients_result == S40_ERR_CRC,
+          "ANC diagnostics detect corruption after multiple read chunks");
+    CHECK(diag.coefficients_db.result == S40_ERR_CRC,
+          "ANC database is not entered after coefficient CRC failure");
+    coeff[987] ^= 1u;
+    s40_wire_wr_le32(coeff, UINT32_MAX);
+    CHECK(s40_anc_verify_coeff_partition(coeff, 988u) == S40_ERR_ARG,
+          "Reject wrapped coefficient length before reading the payload");
+    s40_wire_wr_le32(coeff, 984u);
+    uint8_t *gains = s40_sim_flash_raw_ptr() + S40_FLASH_ANCIF_ADDR;
+    gains[25] ^= 1u;
+    s40_anc_get_diagnostics(&diag);
+    CHECK(diag.gains_result == S40_ERR_CRC && diag.gains_db.result == S40_ERR_CRC,
+          "ANC database rechecks factory gains after manager initialization");
 }
 
 int main(void)
@@ -200,6 +367,8 @@ int main(void)
     test_crc_and_error_framing();
     test_state_anc_audio_auracast_peq_and_cues();
     test_sliding_window_ota_and_crash_read();
+    test_anc_factory_diagnostics();
+    test_peq_unavailable_does_not_break_audio();
     printf("PASS: test_gatt_proto\n");
     return 0;
 }

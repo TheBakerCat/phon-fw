@@ -10,6 +10,7 @@ target_include_directories(s40_platform_sim PUBLIC
 
 target_link_libraries(s40_platform_sim PUBLIC
     s40_hal
+    PRIVATE s40_dsp
 )
 
 target_compile_features(s40_platform_sim PUBLIC c_std_11)

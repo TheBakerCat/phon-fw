@@ -73,8 +73,15 @@ static void test_bsp_adkey_rescue_and_led_probe_safety(void)
     CHECK_TRUE(s40_sim_gpio_get_pc07_touch_count() == 0u, "PC07 never touched by led_probe");
 
     /* 3. ADKEY decoder, 3s Power long-press & [ANC]+VBUS pre-OS DFU escape */
+    CHECK_TRUE(s40_adkey_decode_raw(215u) == S40_KEY_VOL_UP, "measured Vol+");
+    CHECK_TRUE(s40_adkey_decode_raw(252u) == S40_CHORD_ANC_PLUS_VOLDOWN, "measured rollback chord");
+    CHECK_TRUE(s40_adkey_decode_raw(362u) == S40_KEY_VOL_DOWN, "measured Vol-");
+    CHECK_TRUE(s40_adkey_decode_raw(455u) == S40_KEY_ANC, "measured ANC");
+    CHECK_TRUE(s40_adkey_decode_raw(170u) == S40_KEY_NONE, "other parallel key pair is ignored");
+    CHECK_TRUE(s40_adkey_decode_raw(235u) == S40_KEY_NONE, "guard between Vol+ and rollback");
+    CHECK_TRUE(s40_adkey_decode_raw(408u) == S40_KEY_NONE, "guard between Vol- and ANC");
     s40_adkey_event_t evt;
-    s40_sim_adc_set_adkey_raw(10u); /* Power 0 Ohm */
+    s40_sim_adc_set_adkey_raw(2u); /* Measured Power button */
     s40_adkey_scan(100u, &evt);
     CHECK_TRUE(evt.pressed_edges == S40_KEY_POWER_PLAY && !evt.power_long_3s, "Power down edge");
     s40_adkey_scan(3150u, &evt);
@@ -83,8 +90,14 @@ static void test_bsp_adkey_rescue_and_led_probe_safety(void)
     s40_adkey_scan(3200u, &evt);
     CHECK_TRUE(evt.short_clicks == 0u, "no spurious short-click after 3s long-press");
 
-    s40_sim_adc_set_adkey_raw(250u); /* [ANC] */
     s40_sim_set_vbus(true);
+    s40_sim_adc_set_adkey_raw(215u);
+    CHECK_TRUE(s40_bsp_early_rescue_check() == S40_KEY_VOL_UP &&
+               !s40_sim_did_enter_maskrom_dfu(), "Vol+ cannot trigger USB DFU");
+    s40_sim_adc_set_adkey_raw(252u);
+    CHECK_TRUE(s40_bsp_early_rescue_check() == S40_CHORD_ANC_PLUS_VOLDOWN &&
+               !s40_sim_did_enter_maskrom_dfu(), "rollback chord takes precedence over USB DFU");
+    s40_sim_adc_set_adkey_raw(455u);
     CHECK_TRUE(s40_bsp_early_rescue_check() == S40_KEY_ANC, "early check returns ANC");
     CHECK_TRUE(s40_sim_is_wdt_hw_reset_armed(), "P11_WDT 8s HW reset armed");
     CHECK_TRUE(s40_sim_did_enter_maskrom_dfu(), "[ANC]+VBUS jumped to MaskROM DFU");

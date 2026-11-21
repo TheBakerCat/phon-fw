@@ -4,6 +4,11 @@
  */
 
 #include "s40/sim/sim_harness.h"
+#include "s40/dsp/peq_engine.h"
+#include "s40/hal/audio_profile.h"
+#include "s40/hal/audio_balance.h"
+#include "s40/hal/graph_trace.h"
+#include "s40/hal/sram.h"
 
 #include <string.h>
 
@@ -22,6 +27,8 @@ static struct {
     float                   eq_l[SIM_EQ_MAX_SLOTS][5];
     float                   eq_r[SIM_EQ_MAX_SLOTS][5];
     size_t                  eq_count;
+    bool                    eq_unavailable;
+    uint32_t                eq_output_rate;
     float                   eq_preamp_l;
     float                   eq_preamp_r;
 
@@ -57,6 +64,11 @@ static struct {
     uint16_t                telem_len;
     uint8_t                 telem_payload[512];
     uint32_t                telem_count;
+    uint32_t                media_control_count;
+    s40_media_control_t     last_media_control;
+    uint32_t                media_volume_count;
+    bool                    last_volume_increase;
+    uint32_t                prepare_poweroff_count;
 } g_io;
 
 void s40_sim_bt_audio_usb_reset(void)
@@ -64,11 +76,33 @@ void s40_sim_bt_audio_usb_reset(void)
     memset(&g_io, 0, sizeof(g_io));
 }
 
+void s40_hal_sram_poll(void) {}
+
+void s40_hal_sram_get(s40_sram_stats_t *out)
+{
+    if (out != NULL) { *out = (s40_sram_stats_t){0}; }
+}
+
+unsigned s40_hal_sram_get_stacks(s40_sram_stack_t *out, unsigned capacity)
+{
+    (void)out;
+    (void)capacity;
+    return 0u;
+}
+
 int s40_hal_audio_init_diff_dac(void)
 {
     g_io.dac_inited = true;
     return S40_OK;
 }
+
+int s40_hal_audio_begin_cue(bool blocking)
+{
+    (void)blocking;
+    return g_io.dac_inited ? S40_OK : S40_ERR_STATE;
+}
+
+void s40_hal_audio_end_cue(void) {}
 
 int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames, uint32_t sr_hz, bool blocking)
 {
@@ -92,20 +126,164 @@ int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames, uint32_
     return S40_OK;
 }
 
-int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5], size_t count,
-                          float preamp_l_db, float preamp_r_db)
+uint32_t s40_hal_eq_output_rate(void) { return g_io.eq_output_rate; }
+
+bool s40_hal_eq_diagnostics(s40_eq_diag_t *out)
 {
-    if (count > SIM_EQ_MAX_SLOTS || (count > 0u && (slots_l == NULL || slots_r == NULL))) {
+    if (out == NULL) { return false; }
+    memset(out, 0, sizeof(*out));
+    return true;
+}
+
+int s40_hal_audio_profile_set_enabled(bool enabled) { (void)enabled; return S40_ERR_NOSUP; }
+bool s40_hal_audio_profile_enabled(void) { return false; }
+uint32_t s40_hal_audio_profile_counter(void) { return 0u; }
+
+bool s40_hal_graph_trace_status(s40_graph_trace_status_t *out)
+{
+    (void)out;
+    return false;
+}
+
+bool s40_hal_graph_trace_read(unsigned index, s40_graph_trace_point_t *out)
+{
+    (void)index;
+    (void)out;
+    return false;
+}
+
+const char *s40_hal_graph_task_name(uint32_t peer)
+{
+    (void)peer;
+    return "?";
+}
+bool s40_hal_eq_profile(unsigned bands, s40_eq_profile_t *out)
+{
+    (void)bands;
+    (void)out;
+    return false;
+}
+int s40_hal_eq_bench(unsigned bands, s40_eq_profile_t *out)
+{
+    (void)bands;
+    (void)out;
+    return S40_ERR_NOSUP;
+}
+bool s40_hal_ldac_profile(s40_ldac_profile_t *out) { (void)out; return false; }
+bool s40_hal_eq_clock_diag(s40_eq_clock_diag_t *out) { (void)out; return false; }
+bool s40_hal_eq_dac_event(s40_peq_dac_event_t *out) { (void)out; return false; }
+int s40_hal_eq_worker_set(bool enabled) { return enabled ? S40_ERR_NOSUP : S40_OK; }
+void s40_hal_eq_worker_diag(s40_eq_worker_diag_t *out)
+{
+    if (out != NULL) { memset(out, 0, sizeof(*out)); }
+}
+
+uint32_t s40_hal_audio_balance_run(unsigned *points)
+{
+    if (points != NULL) { *points = 0u; }
+    return 0u;
+}
+
+bool s40_hal_audio_balance_read(unsigned index, s40_audio_balance_sample_t *out)
+{
+    (void)index;
+    (void)out;
+    return false;
+}
+bool s40_hal_eq_dac_first(s40_peq_dac_event_t *out) { (void)out; return false; }
+bool s40_hal_dac_profile(s40_dac_profile_t *out) { (void)out; return false; }
+bool s40_hal_dac_trace(bool startup, unsigned index, s40_dac_trace_point_t *out)
+{
+    (void)startup;
+    (void)index;
+    (void)out;
+    return false;
+}
+
+void s40_sim_eq_set_output_rate(uint32_t sample_rate_hz)
+{
+    g_io.eq_output_rate = sample_rate_hz;
+}
+
+int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5], size_t count,
+                          uint32_t sample_rate_hz, float preamp_l_db, float preamp_r_db,
+                          const float (*driver_slots)[5], size_t driver_count)
+{
+    (void)sample_rate_hz;
+    if (count > SIM_EQ_MAX_SLOTS || driver_count > count ||
+        (driver_count > 0u && driver_slots == NULL) ||
+        (count > 0u && (slots_l == NULL || slots_r == NULL))) {
         return S40_ERR_ARG;
     }
-    if (count > 0u) {
-        memcpy(g_io.eq_l, slots_l, count * sizeof(g_io.eq_l[0]));
-        memcpy(g_io.eq_r, slots_r, count * sizeof(g_io.eq_r[0]));
+    if (g_io.eq_unavailable) {
+        return S40_ERR_NOSUP;
     }
+    if (s40_peq_pack_slots(NULL, driver_slots, driver_count, slots_l, count) > count ||
+        s40_peq_pack_slots(NULL, driver_slots, driver_count, slots_r, count) > count) {
+        return S40_ERR_ARG;
+    }
+    (void)s40_peq_pack_slots(g_io.eq_l, driver_slots, driver_count, slots_l, count);
+    (void)s40_peq_pack_slots(g_io.eq_r, driver_slots, driver_count, slots_r, count);
     g_io.eq_count    = count;
     g_io.eq_preamp_l = preamp_l_db;
     g_io.eq_preamp_r = preamp_r_db;
     return S40_OK;
+}
+
+void s40_sim_eq_set_unavailable(bool unavailable)
+{
+    g_io.eq_unavailable = unavailable;
+}
+
+int s40_hal_eq_selftest(s40_eq_selftest_t *result)
+{
+    if (result == NULL) { return S40_ERR_ARG; }
+    memset(result, 0, sizeof(*result));
+    return S40_ERR_NOSUP;
+}
+
+int s40_hal_eq_selftest64(s40_eq_selftest_t *result)
+{
+    return s40_hal_eq_selftest(result);
+}
+
+bool s40_hal_anc_backend_ready(void)
+{
+    return false;
+}
+
+int s40_hal_anc_load_factory(const uint8_t *gains, size_t gains_size,
+                             const s40_anc_coeff_layout_t *layout)
+{
+    (void)gains;
+    (void)gains_size;
+    (void)layout;
+    return S40_ERR_NOSUP;
+}
+
+void s40_hal_anc_hw_diag(s40_anc_hw_diag_t *diag)
+{
+    *diag = (s40_anc_hw_diag_t){ .setup_result = S40_ERR_NOSUP };
+}
+
+void s40_hal_anc_vfs_probe(bool coefficients, s40_anc_vfs_record_t *record)
+{
+    (void)coefficients;
+    if (record != NULL) {
+        memset(record, 0, sizeof(*record));
+        record->result = S40_ERR_NOSUP;
+    }
+}
+
+const uint8_t *s40_hal_anc_db_probe(bool coefficients, const s40_anc_vfs_record_t *vfs,
+                                    s40_anc_db_record_t *record)
+{
+    (void)coefficients;
+    (void)vfs;
+    if (record != NULL) {
+        *record = (s40_anc_db_record_t){ .result = S40_ERR_NOSUP };
+    }
+    return NULL;
 }
 
 int s40_hal_anc_apply(uint8_t sdk_mode, uint16_t fade_q14, uint16_t wind_q14, bool adaptive_en)
@@ -126,6 +304,11 @@ int s40_hal_usb_init(s40_hal_usb_hid_rx_cb_t hid_cb)
 void s40_hal_usb_poll_vbus(bool vbus_present)
 {
     g_io.usb_enumerated = vbus_present;
+}
+
+bool s40_hal_usb_cdc_is_open(void)
+{
+    return g_io.usb_enumerated;
 }
 
 size_t s40_hal_usb_cdc_read(uint8_t *out, size_t max_len)
@@ -181,6 +364,24 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
 
 int s40_hal_bt_set_ldac_enabled(bool en) { g_io.ldac_en = en; return S40_OK; }
 void s40_hal_bt_pause_a2dp(void) {}
+bool s40_hal_bt_a2dp_snapshot(s40_a2dp_snapshot_t *out) { (void)out; return false; }
+bool s40_hal_ble_diag(s40_ble_diag_t *out) { (void)out; return false; }
+void s40_hal_bt_prepare_poweroff(void) { g_io.prepare_poweroff_count++; }
+void s40_hal_bt_media_control(s40_media_control_t control)
+{
+    g_io.last_media_control = control;
+    g_io.media_control_count++;
+}
+void s40_hal_bt_step_media_volume(bool increase)
+{
+    g_io.last_volume_increase = increase;
+    g_io.media_volume_count++;
+}
+uint32_t s40_sim_media_control_count(void) { return g_io.media_control_count; }
+s40_media_control_t s40_sim_last_media_control(void) { return g_io.last_media_control; }
+uint32_t s40_sim_media_volume_count(void) { return g_io.media_volume_count; }
+bool s40_sim_last_volume_increase(void) { return g_io.last_volume_increase; }
+uint32_t s40_sim_prepare_poweroff_count(void) { return g_io.prepare_poweroff_count; }
 int s40_hal_bt_set_lea_cis_enabled(bool en) { g_io.lea_cis_en = en; return S40_OK; }
 int s40_hal_bt_auracast_scan(bool en) { g_io.auracast_scan = en; return S40_OK; }
 

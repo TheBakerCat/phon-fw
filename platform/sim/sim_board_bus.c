@@ -228,7 +228,11 @@ int s40_hal_i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *out, size_t len)
 }
 
 void s40_hal_adc_enable_pin(uint8_t pin) { (void)pin; }
-uint16_t s40_hal_adc_read_adkey_raw(void) { return g_bus.adkey_raw; }
+uint16_t s40_hal_adc_read_adkey_raw(bool fresh)
+{
+    (void)fresh;
+    return g_bus.adkey_raw;
+}
 uint16_t s40_hal_adc_read_vbat_raw(void) { return g_bus.vbat_raw; }
 uint16_t s40_hal_adc_read_vbg_raw(void) { return g_bus.vbg_raw; }
 uint16_t s40_hal_adc_read_hpvdd_mv(void) { return g_bus.hpvdd_mv; }

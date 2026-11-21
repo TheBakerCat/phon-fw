@@ -19,6 +19,8 @@ static uint8_t  g_nor[SIM_FLASH_BYTES];
 static uint32_t g_erase_cnt[SIM_FLASH_BYTES / SIM_SECTOR_BYTES];
 static uint32_t g_active_bank = SIM_BANK1_BASE;
 static bool     g_flash_ready = false;
+static bool     g_ignore_write_armed = false;
+static uint32_t g_ignore_write_addr;
 static uint8_t  g_maskrom[65536];
 
 static uint16_t sim_crc16_xmodem(const uint8_t *d, size_t n)
@@ -73,6 +75,7 @@ void s40_sim_flash_reset_with_bank1(uint16_t initial_seq)
     g_flash_ready = true;
     memset(g_nor, 0xFF, sizeof(g_nor));
     memset(g_erase_cnt, 0, sizeof(g_erase_cnt));
+    g_ignore_write_armed = false;
     memset(g_maskrom, 0x5Au, sizeof(g_maskrom));
     g_active_bank = SIM_BANK1_BASE;
 
@@ -138,6 +141,12 @@ void s40_sim_flash_select_bank_like_uboot(void)
 }
 
 uint8_t *s40_sim_flash_raw_ptr(void) { sim_ensure_flash(); return g_nor; }
+void s40_sim_flash_ignore_next_write(uint32_t addr)
+{
+    sim_ensure_flash();
+    g_ignore_write_addr = addr;
+    g_ignore_write_armed = true;
+}
 void s40_sim_flash_set_active_bank(uint32_t b)
 {
     sim_ensure_flash();
@@ -150,6 +159,11 @@ uint32_t s40_sim_flash_get_erase_count(uint32_t addr)
 }
 
 uint32_t s40_hal_flash_active_bank_base(void) { sim_ensure_flash(); return g_active_bank; }
+
+/* The simulator runs command dispatch and the app tick on one thread. */
+void s40_hal_ota_job_init(void) {}
+bool s40_hal_ota_job_lock(void) { return true; }
+void s40_hal_ota_job_unlock(void) {}
 
 int s40_hal_flash_read(uint32_t addr, uint8_t *out, size_t len)
 {
@@ -181,6 +195,10 @@ int s40_hal_flash_write(uint32_t addr, const uint8_t *data, size_t len)
     sim_ensure_flash();
     if (data == NULL || addr >= SIM_PROTECTED_ADDR || len > (SIM_PROTECTED_ADDR - addr)) {
         return S40_ERR_IO;
+    }
+    if (g_ignore_write_armed && addr == g_ignore_write_addr) {
+        g_ignore_write_armed = false;
+        return S40_OK;
     }
     for (size_t i = 0u; i < len; i++) {
         g_nor[addr + i] &= data[i];
