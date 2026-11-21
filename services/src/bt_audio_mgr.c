@@ -3,7 +3,7 @@
  *
  * Implements zero-reboot runtime mode switching (CLASSIC_LDAC, CLASSIC_AAC_SBC,
  * LE_UNICAST_CIS, AURACAST_BIS), triggers BT/mode audio cues, and confirms the
- * tentative OTA bank once s40_hal_bt_init() succeeds.
+ * tentative OTA bank after Classic startup and GATT registration.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -17,10 +17,9 @@
 #include "s40/hal/pm.h"
 #include "s40/hal/types.h"
 
+#include <stdatomic.h>
 #include <string.h>
 
-#define S40_CODEC_ID_AAC        2u
-#define S40_CODEC_ID_LDAC       3u
 #define S40_CODEC_ID_LC3_CIS    4u
 #define S40_CODEC_ID_LC3_BIS    5u
 #define S40_AURA_STATE_SYNCED   4u
@@ -31,15 +30,16 @@ extern void s40_auracast_mgr_reset(bool initialized);
 typedef struct {
     bool     initialized;
     bool     ota_confirmed;
-    bool     streaming;
+    _Atomic bool streaming;
+    _Atomic bool in_call;
     uint8_t  mode;
-    uint8_t  codec;
-    uint32_t sample_rate_hz;
+    _Atomic uint8_t codec;
+    _Atomic uint32_t sample_rate_hz;
 } s40_bt_core_t;
 
 static s40_bt_core_t g_bt = {
     .mode           = S40_BT_MODE_CLASSIC_LDAC,
-    .codec          = S40_CODEC_ID_LDAC,
+    .codec          = S40_BT_A2DP_CODEC_LDAC,
     .sample_rate_hz = 96000u
 };
 
@@ -55,12 +55,21 @@ static void s40_bt_on_hal_event(s40_bt_event_id_t evt, uint32_t arg)
     } else if (evt == S40_BT_EVT_CONNECTED) {
         (void)s40_cues_play(S40_CUE_BT_CONNECTED, false);
     } else if (evt == S40_BT_EVT_DISCONNECTED) {
-        g_bt.streaming = false;
         (void)s40_cues_play(S40_CUE_BT_DISCONNECTED, false);
-    } else if (evt == S40_BT_EVT_A2DP_SR_CHANGED && arg >= 8000u && arg <= 192000u) {
-        g_bt.streaming      = true;
-        g_bt.sample_rate_hz = arg;
-        (void)s40_audio_router_sync_peq(arg);
+    } else if (evt == S40_BT_EVT_A2DP_STREAMING) {
+        g_bt.streaming = arg != 0u;
+    } else if (evt == S40_BT_EVT_HFP_AUDIO) {
+        g_bt.in_call = arg != 0u;
+        s40_smart_sleep_notify_activity(s40_hal_uptime_ms(), true, g_bt.in_call);
+    } else if (evt == S40_BT_EVT_READY) {
+        g_bt.ota_confirmed = s40_tentative_confirm_running_bank() == S40_OK;
+        s40_log("[BT] Classic and GATT ready bank_ok=%u\n", (unsigned)g_bt.ota_confirmed);
+    } else if (evt == S40_BT_EVT_A2DP_FORMAT) {
+        const uint32_t rate = arg & 0xffffffu;
+        if (rate >= 8000u && rate <= 192000u) {
+            g_bt.codec          = (uint8_t)(arg >> 24u);
+            g_bt.sample_rate_hz = rate;
+        }
     }
 }
 
@@ -69,7 +78,7 @@ int s40_bt_audio_mgr_init(s40_hal_gatt_cmd_cb_t gatt_cmd_cb,
 {
     memset(&g_bt, 0, sizeof(g_bt));
     g_bt.mode           = S40_BT_MODE_CLASSIC_LDAC;
-    g_bt.codec          = S40_CODEC_ID_LDAC;
+    g_bt.codec          = S40_BT_A2DP_CODEC_LDAC;
     g_bt.sample_rate_hz = 96000u;
     s40_auracast_mgr_reset(false);
 
@@ -85,11 +94,6 @@ int s40_bt_audio_mgr_init(s40_hal_gatt_cmd_cb_t gatt_cmd_cb,
 
     g_bt.initialized = true;
     s40_auracast_mgr_reset(true);
-    if (s40_tentative_confirm_running_bank() == S40_OK) {
-        g_bt.ota_confirmed = true;
-    }
-    s40_log("[BT] Ready (LDAC 96k + 2-CIS + Auracast, bank_ok=%u)\n",
-            (unsigned)g_bt.ota_confirmed);
     return S40_OK;
 }
 
@@ -109,14 +113,14 @@ int s40_bt_audio_set_mode(uint8_t mode)
     if (mode == S40_BT_MODE_CLASSIC_LDAC) {
         (void)s40_hal_bt_set_ldac_enabled(true);
         (void)s40_hal_bt_set_lea_cis_enabled(true);
-        g_bt.codec          = S40_CODEC_ID_LDAC;
+        g_bt.codec          = S40_BT_A2DP_CODEC_LDAC;
         g_bt.sample_rate_hz = 96000u;
         (void)s40_audio_router_open_stream(S40_STREAM_A2DP, 96000u, 24u);
         if (mode != prev) { (void)s40_cues_play(S40_CUE_MODE_LDAC, false); }
     } else if (mode == S40_BT_MODE_CLASSIC_AAC_SBC) {
         (void)s40_hal_bt_set_ldac_enabled(false);
         (void)s40_hal_bt_set_lea_cis_enabled(true);
-        g_bt.codec          = S40_CODEC_ID_AAC;
+        g_bt.codec          = S40_BT_A2DP_CODEC_AAC;
         g_bt.sample_rate_hz = 48000u;
         (void)s40_audio_router_open_stream(S40_STREAM_A2DP, 48000u, 24u);
     } else if (mode == S40_BT_MODE_LE_UNICAST_CIS) {
@@ -153,6 +157,7 @@ uint8_t s40_bt_audio_get_mode(void) { return g_bt.mode; }
 uint8_t s40_bt_audio_get_active_codec(void) { return g_bt.codec; }
 uint32_t s40_bt_audio_get_sample_rate_hz(void) { return g_bt.sample_rate_hz; }
 bool s40_bt_audio_is_ota_confirmed(void) { return g_bt.ota_confirmed; }
+bool s40_bt_audio_is_in_call(void) { return g_bt.in_call; }
 bool s40_bt_audio_is_streaming(void)
 {
     return g_bt.streaming || (s40_bt_auracast_get_state(NULL) == S40_AURA_STATE_SYNCED);

@@ -13,13 +13,11 @@ Architectural improvements over stock S40 v1.0.3.0 stream.bin:
      Replaces legacy WDRC[12] (0xDEFE, port width 01->00 32b->16b) with
      32-bit NODE_UUID_LIMITER (0x4E5B, port width 01->01 32b->32b, -0.50 dBFS
      ceiling), preserving 24-bit Q23 Hi-Res audio end-to-end into JL_AUDDAC.
-  3. Splits EQ into Stage 1 (TargetEq: S40's 12-band factory acoustic driver
-     correction curve) + Stage 2 (MusicEq / UserPEQ: float Parametric EQ)
-     placed AFTER the shared 32-bit MIXER2 so A2DP, USB-C UAC, and Line-In all
-     receive acoustic driver correction and user PEQ.
+  3. Places the shared S40 PEQ after MIXER2 for A2DP, USB-C UAC and Line-In.
+     This node processes factory and user filters within the same 64-section budget.
   4. Adds full 24-bit LE Audio Unicast CIS ("LE_Audio_Media") and Auracast
      Broadcast BIS ("LE_Audio_Sink0") pipelines (0x99AA) alongside HFP/CCP
-     Dual-Mic AI DNS Voice Call (0xBA11), USB-C UAC (0xDC8D), and Tone (0x7674).
+     Voice Call (0xBA11), USB-C UAC (0xDC8D), and Tone (0x7674).
 """
 
 from __future__ import annotations
@@ -51,8 +49,8 @@ NODE_UUID_CONVERT           = 0x1AA6
 NODE_UUID_DECODER           = 0x1A85
 NODE_UUID_SRC               = 0x1ECD
 NODE_UUID_LE_AUDIO_SINK     = 0x2DFB
-NODE_UUID_CVP_DMS_DNS       = 0x420E
 NODE_UUID_LIMITER           = 0x4E5B
+NODE_UUID_S40_PEQ           = 0x5346
 NODE_UUID_SOURCE_TAG        = 0x603A
 NODE_UUID_EQ                = 0x737B
 NODE_UUID_VOLUME_CTRLER     = 0x74E3
@@ -229,23 +227,13 @@ BLOB_MIXER2      = bytes.fromhex("01010101010101010101010100000000")
 BLOB_A2DP_RX     = bytes.fromhex("00")
 BLOB_LEA_SINK    = bytes.fromhex("01")          # ble_to_local_time = 1
 BLOB_ESCO_ENC    = bytes.fromhex("0100640000000000803e000000000000")
-BLOB_ESCO_ADC    = bytes.fromhex("06000000050005000600050005000400")  # ADC2 Talk + ADC1 FF
+BLOB_ESCO_ADC    = bytes.fromhex("04000000050005000600050005000400")  # ADC2 talk mic
 BLOB_USB_MIC_ADC = bytes.fromhex("04000000060106010601060106000400")
 BLOB_PC_MIC      = bytes.fromhex("320008000000")
 
-# Calibrated Haylou S40 Dual-Mic AI DNS ENC parameters (MICDNS420E1, 156 bytes)
-BLOB_CVP_DMS_DNS = bytes.fromhex(
-    "04020004010000c0400000c04000401f0000000000008000"
-    "000001401f0000000000000000803f01401f000000000000"
-    "b80b00000000b841295c0fc000008040ec51b83d01000080"
-    "3fcdcccc3d000096c20ad7233d010000803f0000003f0000"
-    "803f0000003f0000804100008041000048c2000080410000"
-    "8041000048c200008cc2000000803f0000c04000005cc240"
-    "1f0000900100000000000000"
-)
-
 BLOB_ESCO_UL_EQ = build_eq_blob(
-    0.0,
+    # Restore voice level in the mono uplink without changing ADC2 bias or gain.
+    18.0,
     [
         (0, 130, 0.0, 0.70),
         (0, 130, 0.0, 0.70),
@@ -329,7 +317,7 @@ def define_s40_graph() -> Tuple[
     ]
 
     # 2. Pipeline 0xD96F: Clean 24-Bit Media Sink (A2DP SBC/AAC/LDAC 96k + LineIn + UAC Sink)
-    #    Zero Spatial Audio! Shared MIXER2 -> TargetEq -> MusicEq -> 32-bit MusicLimiter -> DAC2
+    #    Shared MIXER2 -> MusicEq -> 32-bit MusicLimiter -> DAC2
     edges_a2dp: List[Edge] = [
         # Branch A: A2DP Sink (SBC / AAC / LDAC 96 kHz 24-bit)
         (NODE_UUID_A2DP_RX, 8, 0, NODE_UUID_DECODER, 21, 0),
@@ -351,9 +339,8 @@ def define_s40_graph() -> Tuple[
         (NODE_UUID_CONVERT, 9, 1, NODE_UUID_MIXER, 7, 5),
 
         # Unified 32-bit Q23 Hardware Float DSP Chain -> 24-bit JL_AUDDAC
-        (NODE_UUID_MIXER, 7, 0, NODE_UUID_EQ, 46, 0),                 # Stage 1: TargetEq (12-band S40 driver)
-        (NODE_UUID_EQ, 46, 0, NODE_UUID_EQ, 48, 0),                   # Stage 2: MusicEq (UserPEQ float)
-        (NODE_UUID_EQ, 48, 0, NODE_UUID_LIMITER, 12, 0),              # Stage 3: 32-bit LIMITER (-0.50 dBFS)
+        (NODE_UUID_MIXER, 7, 0, NODE_UUID_S40_PEQ, 48, 0),
+        (NODE_UUID_S40_PEQ, 48, 0, NODE_UUID_LIMITER, 12, 0),
         (NODE_UUID_LIMITER, 12, 0, NODE_UUID_BIT_WIDTH_CONVERT, 28, 0),
         (NODE_UUID_BIT_WIDTH_CONVERT, 28, 1, NODE_UUID_DAC, 31, 0),
     ]
@@ -385,7 +372,7 @@ def define_s40_graph() -> Tuple[
         (NODE_UUID_BIT_WIDTH_CONVERT, 31, 1, NODE_UUID_DAC, 33, 0),
     ]
 
-    # 4. Pipeline 0xBA11: HFP / CCP Dual-Mic AI DNS Voice Call (ADC2 Talk + ADC1 FF ENC)
+    # 4. Pipeline 0xBA11: HFP / CCP Voice Call
     edges_esco: List[Edge] = [
         # HFP eSCO Downlink
         (NODE_UUID_ESCO_RX, 4, 0, NODE_UUID_DECODER, 14, 0),
@@ -403,9 +390,8 @@ def define_s40_graph() -> Tuple[
         (NODE_UUID_BT_AUDIO_SYNC, 32, 0, NODE_UUID_VOLUME_CTRLER, 52, 0),
         (NODE_UUID_VOLUME_CTRLER, 52, 0, NODE_UUID_EQ, 18, 0),
 
-        # Dual-Mic ENC Uplink (ADC2 Talk + ADC1 FF -> CVP_DMS_DNS -> EscoUlEq -> Encoder -> ESCO_TX)
-        (NODE_UUID_ADC, 3, 0, NODE_UUID_CVP_DMS_DNS, 1, 0),
-        (NODE_UUID_CVP_DMS_DNS, 1, 0, NODE_UUID_PLAY_SYNC, 2, 1),
+        # Mono uplink uses the factory talk ADC and synchronizes to the eSCO clock.
+        (NODE_UUID_ADC, 3, 0, NODE_UUID_PLAY_SYNC, 2, 1),
         (NODE_UUID_PLAY_SYNC, 2, 1, NODE_UUID_EQ, 17, 0),
         (NODE_UUID_EQ, 17, 0, NODE_UUID_ENCODER, 3, 0),
         (NODE_UUID_ENCODER, 3, 0, NODE_UUID_ESCO_TX, 3, 0),
@@ -457,8 +443,7 @@ def define_s40_graph() -> Tuple[
         NamedNode(NODE_UUID_VOLUME_CTRLER, 40, "Vol_LinMusic", CFG_TYPE_FORM, "arg0", BLOB_VOL_LINEIN),
         NamedNode(NODE_UUID_SOURCE_TAG, 5, "pcspk"),
         NamedNode(NODE_UUID_MIXER, 7, "MIXER2", CFG_TYPE_FORM, "arg0", BLOB_MIXER2),
-        NamedNode(NODE_UUID_EQ, 46, "TargetEq", CFG_TYPE_EQ, "NARMAL", target_eq_blob),
-        NamedNode(NODE_UUID_EQ, 48, "MusicEq", CFG_TYPE_EQ, "custom", user_peq_blob),
+        NamedNode(NODE_UUID_S40_PEQ, 48, "MusicEq"),
         NamedNode(NODE_UUID_LIMITER, 12, "MusicLimiter", CFG_TYPE_FORM, "arg0", limiter_blob),
         NamedNode(NODE_UUID_DAC, 31, "DAC2", CFG_TYPE_FORM, "arg0", BLOB_DAC_LR),
 
@@ -479,7 +464,7 @@ def define_s40_graph() -> Tuple[
         NamedNode(NODE_UUID_LIMITER, 14, "BisLimiter", CFG_TYPE_FORM, "arg0", limiter_blob),
         NamedNode(NODE_UUID_DAC, 33, "DAC5", CFG_TYPE_FORM, "arg0", BLOB_DAC_LR),
 
-        # HFP / CCP Dual-Mic ENC Voice Call pipeline nodes
+        # HFP / CCP Voice Call pipeline nodes
         NamedNode(NODE_UUID_BT_AUDIO_SYNC, 11, "Sync_BtcCall", CFG_TYPE_FORM, "arg0", BLOB_BT_SYNC),
         NamedNode(NODE_UUID_VOLUME_CTRLER, 14, "Vol_BtcCall", CFG_TYPE_FORM, "arg0", BLOB_VOL_CALL),
         NamedNode(NODE_UUID_LE_AUDIO_SINK, 3, "LE_Audio_Call", CFG_TYPE_FORM, "arg0", BLOB_LEA_SINK),
@@ -488,7 +473,6 @@ def define_s40_graph() -> Tuple[
         NamedNode(NODE_UUID_EQ, 18, "EscoDlEq", CFG_TYPE_EQ, "arg0", BLOB_ESCO_DL_EQ),
         NamedNode(NODE_UUID_DAC, 10, "DAC3", CFG_TYPE_FORM, "arg0", BLOB_DAC_LR),
         NamedNode(NODE_UUID_ADC, 3, "esco_adc", CFG_TYPE_FORM, "arg0", BLOB_ESCO_ADC),
-        NamedNode(NODE_UUID_CVP_DMS_DNS, 1, "MICDNS420E1", CFG_TYPE_FORM, "arg0", BLOB_CVP_DMS_DNS),
         NamedNode(NODE_UUID_PLAY_SYNC, 2, "Sync_EscoUl", CFG_TYPE_FORM, "arg0", BLOB_CALL_SYNC),
         NamedNode(NODE_UUID_EQ, 17, "EscoUlEq", CFG_TYPE_EQ, "arg0", BLOB_ESCO_UL_EQ),
         NamedNode(NODE_UUID_ENCODER, 3, "EscoEncoder", CFG_TYPE_FORM, "arg0", BLOB_ESCO_ENC),
@@ -515,8 +499,7 @@ def define_s40_graph() -> Tuple[
 
         # Shared Media 32-bit DSP chain (fixes stock S40 WDRC 32b->16b truncation bug!)
         (NODE_UUID_MIXER, 7, 1, 1),
-        (NODE_UUID_EQ, 46, 1, 1),
-        (NODE_UUID_EQ, 48, 1, 1),
+        (NODE_UUID_S40_PEQ, 48, 1, 1),
         (NODE_UUID_LIMITER, 12, 1, 1),
 
         # LE Audio CIS & Auracast BIS 32-bit DSP chains
@@ -760,6 +743,11 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
     missing_pipes = required_pipelines - set(pipelines_parsed.keys())
     if missing_pipes:
         raise AssertionError(f"Missing required pipelines: {[hex(x) for x in sorted(missing_pipes)]}")
+    media_edges = pipelines_parsed[PIPELINE_A2DP]
+    if (NODE_UUID_MIXER, 7, 0, NODE_UUID_S40_PEQ, 48, 0) not in media_edges or \
+            any((e[0], e[1]) == (NODE_UUID_EQ, 46) or
+                (e[3], e[4]) == (NODE_UUID_EQ, 46) for e in media_edges):
+        raise AssertionError("MIXER2 must feed S40 PEQ directly")
 
     # Verify LE Audio Unicast CIS ("LE_Audio_Media") and Auracast BIS ("LE_Audio_Sink0") exist
     if nodes_by_key.get((NODE_UUID_LE_AUDIO_SINK, 1)) != "LE_Audio_Media":
@@ -767,9 +755,9 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
     if nodes_by_key.get((NODE_UUID_LE_AUDIO_SINK, 2)) != "LE_Audio_Sink0":
         raise AssertionError("Missing LE_Audio_Sink0 (Auracast BIS) source node")
 
-    # Verify Dual-Mic ENC Voice Call nodes exist in 0xBA11
+    # Verify the HFP uplink and downlink nodes exist in 0xBA11
     esco_uuids = {e[0] for e in pipelines_parsed[PIPELINE_ESCO]} | {e[3] for e in pipelines_parsed[PIPELINE_ESCO]}
-    for req_call_uuid in (NODE_UUID_ESCO_RX, NODE_UUID_ESCO_TX, NODE_UUID_CVP_DMS_DNS, NODE_UUID_ADC):
+    for req_call_uuid in (NODE_UUID_ESCO_RX, NODE_UUID_ESCO_TX, NODE_UUID_PLAY_SYNC, NODE_UUID_ADC, NODE_UUID_ENCODER):
         if req_call_uuid not in esco_uuids:
             raise AssertionError(f"Missing voice call node 0x{req_call_uuid:04X} in 0xBA11")
 
@@ -790,9 +778,13 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
         if port_map.get((NODE_UUID_LIMITER, lim_sub)) != (1, 1):
             raise AssertionError(f"LIMITER[{lim_sub}] must have 32b->32b port width (1, 1)")
 
-    for eq_sub in (46, 48, 50, 51, 52, 53):
+    if (NODE_UUID_EQ, 46) in port_map or (NODE_UUID_EQ, 46) in nodes_by_key:
+        raise AssertionError("Separate TargetEq[46] remains in the shared media graph")
+    for eq_sub in (50, 51, 52, 53):
         if port_map.get((NODE_UUID_EQ, eq_sub)) != (1, 1):
             raise AssertionError(f"EQ[{eq_sub}] must have 32b->32b port width (1, 1)")
+    if port_map.get((NODE_UUID_S40_PEQ, 48)) != (1, 1):
+        raise AssertionError("S40 PEQ[48] must have 32b->32b port width (1, 1)")
 
     # 5. Parse Chunk 5 (Directory, _JBHash integrity, Limiter 60B struct, S40 TargetEq curve)
     p5 = chunks[5]
@@ -801,7 +793,7 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
         raise AssertionError(f"Unexpected Chunk 5 node_file_head version 0x{ver:04X}")
 
     off = 16
-    found_target_eq = False
+    found_target_eq = set()
     found_limiter = False
     cfg_count = 0
     while off < len(p5):
@@ -823,15 +815,10 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
                     f"_JBHash mismatch for {expected_name!r}: got 0x{nhash:04X}, expected 0x{jbhash16(expected_name):04X}"
                 )
         blob = p5[doff : doff + dsize]
-        if (uuid, subid) == (NODE_UUID_EQ, 46):
-            gg, bp, sn, _ = struct.unpack_from("<fbbh", blob, 0)
-            if sn != 12 or bp != 0 or abs(gg - (-6.0)) > 1e-5:
-                raise AssertionError("TargetEq[46] header does not match S40 12-band -6.0 dB curve")
-            # Check band[7]: 6200 Hz, -7.0 dB, Q=3.30
-            b7 = struct.unpack_from("<HHiff", blob, 8 + 7 * 16)
-            if b7[1] != 2 or b7[2] != 6200 or abs(b7[3] - (-7.0)) > 1e-5 or abs(b7[4] - 3.30) > 1e-4:
-                raise AssertionError(f"TargetEq[46] band[7] mismatch: {b7}")
-            found_target_eq = True
+        if uuid == NODE_UUID_EQ and subid in (50, 52):
+            if blob != build_s40_factory_target_eq_blob():
+                raise AssertionError(f"TargetEq[{subid}] curve mismatch")
+            found_target_eq.add(subid)
         if (uuid, subid) == (NODE_UUID_LIMITER, 12):
             if dsize != 60:
                 raise AssertionError(f"LIMITER[12] blob must be 60 bytes, got {dsize}")
@@ -842,8 +829,8 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
         cfg_count += 1
         off += 32
 
-    if not found_target_eq or not found_limiter:
-        raise AssertionError("Missing TargetEq[46] or MusicLimiter[12] parameter entry in Chunk 5")
+    if found_target_eq != {50, 52} or not found_limiter:
+        raise AssertionError("Missing LE Audio/LE Broadcast TargetEq or MusicLimiter[12] parameters")
 
     # 6. Verify Chunk 7 (UAC bridge) & Chunk 8 (24-bit Hi-Res flags)
     p7 = chunks[7]

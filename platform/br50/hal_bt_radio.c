@@ -8,30 +8,36 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #include "s40/hal/types.h"
 #include "s40/hal/bt_radio.h"
+#include "s40/hal/usb.h"
 
 #include "app_config.h"
+#include "a2dp_player.h"
 #include "system/includes.h"
 #include "syscfg_id.h"
 #include "btctrler/btctrler_task.h"
 #include "btctrler/classic/hci_lmp.h"
 #include "btstack/avctp_user.h"
+#include "btstack/bluetooth.h"
 #include "btstack/btstack_task.h"
 #include "btstack/le/ble_api.h"
 #include "btstack/le/auracast_sink_api.h"
 
 #define S40_SYS_BT_EVT_CON_STATUS (('C' << 24) | ('O' << 16) | ('N' << 8) | 0)
 #define S40_SYS_BT_EVT_HCI_STATUS (('H' << 24) | ('C' << 16) | ('I' << 8) | 0)
-#define S40_HCI_USER_CONFIRM_REQ  0x33u
+#define S40_HCI_AUTH_FAILURE      0x05u
+#define S40_HCI_PIN_OR_KEY_MISSING 0x06u
 
 extern void s40_br50_bt_cfg_anchor(void);
+extern void s40_log(const char *fmt, ...);
 extern void s40_br50_ble_bind_callbacks(s40_hal_gatt_cmd_cb_t cmd_cb,
                                         s40_hal_gatt_ota_cb_t ota_cb,
                                         s40_hal_bat_pct_cb_t bat_cb);
-extern void s40_br50_ble_start_stack(void);
+extern int s40_br50_ble_start_stack(uint8_t address[6]);
 
 extern void bt_pll_para(u32 osc, u32 sys, u8 low_power, u8 xosc);
 extern int bt_fre_offset_storage_init(void) __attribute__((weak));
@@ -65,6 +71,29 @@ static bool                  g_lea_cis_en     = true;
 static uint32_t              g_target_bcast   = 0u;
 static uint8_t               g_bcast_code[16] = {0};
 static bool                  g_bcast_enc      = false;
+static _Atomic uint32_t g_pairing_status;
+
+void s40_br50_bt_emit_event(s40_bt_event_id_t event, uint32_t value)
+{
+    if (g_bt_evt_cb != NULL) { g_bt_evt_cb(event, value); }
+}
+
+void s40_br50_bt_note_hci_status(bool le, uint8_t event, uint16_t status)
+{
+    const uint32_t sample = ((uint32_t)le << 24u) | ((uint32_t)event << 16u) | status;
+    atomic_store_explicit(&g_pairing_status, sample, memory_order_relaxed);
+}
+
+void s40_br50_bt_poll_hci_status(void (*log_line)(const char *, ...))
+{
+    static uint32_t last_sent;
+    const uint32_t sample = atomic_load_explicit(&g_pairing_status, memory_order_relaxed);
+    if (sample == last_sent || !s40_hal_usb_cdc_is_open()) { return; }
+    log_line("[S40:HCI %s event=0x%02x status=0x%04x]\n",
+             (sample >> 24u) != 0u ? "LE" : "BR", (unsigned)((sample >> 16u) & 0xffu),
+             (unsigned)(sample & 0xffffu));
+    last_sent = sample;
+}
 
 static int s40_hfp_get_battery_val(void)
 {
@@ -118,42 +147,66 @@ static void s40_enable_classic_discoverable(void)
 /* Direct event entrypoint invoked by btstack.a for Classic + HCI link transitions */
 void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
 {
-    (void)addr;
     if (type == S40_SYS_BT_EVT_CON_STATUS) {
         switch (event) {
         case BT_STATUS_INIT_OK:
             lmp_hci_write_local_name("S40-OpenFW");
-            s40_br50_ble_start_stack();
+            if (s40_br50_ble_start_stack(g_s40_edr_mac) == S40_OK) {
+                s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_READY);
+            } else {
+                s40_log("[S40:BLE gatt_init_failed]\n");
+            }
             (void)auracast_sink_init(AURACAST_SINK_API_VERSION);
             auracast_sink_event_callback_register(s40_auracast_sink_evt_cb);
             if (le_audio_bass_event_callback_register != NULL) {
                 le_audio_bass_event_callback_register(s40_bass_server_evt_cb);
             }
             s40_enable_classic_discoverable();
-            if (g_bt_evt_cb != NULL) {
-                g_bt_evt_cb(S40_BT_EVT_PAIRING_STARTED, 0u);
-            }
+            s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_PAIRING_STARTED);
             break;
         case BT_STATUS_FIRST_CONNECTED:
         case BT_STATUS_SECOND_CONNECTED:
-            if (g_bt_evt_cb != NULL) {
-                g_bt_evt_cb(S40_BT_EVT_CONNECTED, value);
-            }
+            s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_CONNECTED);
             break;
         case BT_STATUS_FIRST_DISCONNECT:
         case BT_STATUS_SECOND_DISCONNECT:
+            s40_br50_a2dp_post(S40_A2DP_DISCONNECT, addr, value);
             s40_enable_classic_discoverable();
-            if (g_bt_evt_cb != NULL) {
-                g_bt_evt_cb(S40_BT_EVT_DISCONNECTED, value);
-            }
+            break;
+        case BT_STATUS_A2DP_MEDIA_START:
+            if (addr == NULL && bt_get_total_connect_dev() == 1u) { addr = bt_get_current_remote_addr(); }
+            s40_br50_a2dp_post(S40_A2DP_START, addr, 0u);
+            break;
+        case BT_STATUS_A2DP_MEDIA_STOP:
+            s40_br50_a2dp_post(S40_A2DP_STOP, addr, 0u);
+            break;
+        case BT_STATUS_AVRCP_VOL_CHANGE:
+            if (addr != NULL) { s40_br50_a2dp_post(S40_A2DP_VOLUME, addr, value); }
+            break;
+        case BT_STATUS_SCO_STATUS_CHANGE:
+            if (addr == NULL && value != 0xffu) { addr = lmp_get_esco_link_addr(); }
+            s40_br50_a2dp_post(S40_HFP_SCO, addr, value);
+            break;
+        case BT_STATUS_CALL_VOL_CHANGE:
+            s40_br50_a2dp_post(S40_HFP_VOLUME, addr, value);
             break;
         default:
             break;
         }
     } else if (type == S40_SYS_BT_EVT_HCI_STATUS) {
-        if (event == S40_HCI_USER_CONFIRM_REQ) {
-            u8 pair_en = 1u;
-            (void)bt_cmd_prepare(USER_CTRL_PAIR, 1, &pair_en); /* SSP Just-Works auto-confirm */
+        if (event == HCI_EVENT_USER_CONFIRMATION_REQUEST) {
+            if (addr != NULL) {
+                /* Address this SSP reply to the peer from the confirmation event. */
+                lmp_hci_user_confirmation_request_reply(addr);
+            }
+            s40_br50_bt_note_hci_status(false, event, addr != NULL ? 0u : 0xffffu);
+        } else if (event == HCI_EVENT_CONNECTION_COMPLETE || event == HCI_EVENT_DISCONNECTION_COMPLETE ||
+                   event == HCI_EVENT_AUTHENTICATION_COMPLETE || event == HCI_EVENT_SIMPLE_PAIRING_COMPLETE) {
+            s40_br50_bt_note_hci_status(false, event, (uint16_t)value);
+            if ((value == S40_HCI_AUTH_FAILURE || value == S40_HCI_PIN_OR_KEY_MISSING) &&
+                bt_get_total_connect_dev() < 2u) {
+                s40_enable_classic_discoverable();
+            }
         }
     }
 }
@@ -206,10 +259,7 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
     bt_get_battery_value_handle_register(s40_hfp_get_battery_val);
     bt_get_battery_percent_handle_register(s40_hfp_get_battery_pct);
 
-    u8 ble_mac[6];
-    memcpy(ble_mac, g_s40_edr_mac, 6u);
-    ble_mac[0] ^= 0x55u;
-    (void)le_controller_set_mac(ble_mac);
+    (void)le_controller_set_mac(g_s40_edr_mac);
 
     (void)btstack_init();
     s40_boot_diag_stage(13u, "bt_init_ok");

@@ -28,6 +28,8 @@ size_t s40_usb_console_read_log_ring(char *out_buf, size_t max_len);
 size_t s40_log_peek_tail(char *out_buf, size_t max_len);
 
 int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t resp_max);
+void s40_usb_console_status_poll(void);
+void s40_usb_console_status_cancel(void);
 void s40_usb_console_rx_bytes(const uint8_t *data, size_t len);
 int s40_usb_custom_hid_rx(const uint8_t *report, size_t len, uint8_t *tx_resp, size_t tx_max);
 

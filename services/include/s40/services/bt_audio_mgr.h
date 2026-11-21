@@ -38,6 +38,7 @@ uint8_t s40_bt_audio_get_active_codec(void);
 uint32_t s40_bt_audio_get_sample_rate_hz(void);
 bool s40_bt_audio_is_ota_confirmed(void);
 bool s40_bt_audio_is_streaming(void);
+bool s40_bt_audio_is_in_call(void);
 void s40_bt_audio_set_streaming(bool streaming);
 
 /* Auracast 2-BIS & BASS 0x184F control */

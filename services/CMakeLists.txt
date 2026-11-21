@@ -4,6 +4,7 @@ add_library(s40_services STATIC
     src/tentative_boot.c
     src/crash_store.c
     src/battery.c
+    src/anc_coeff_layout.c
     src/anc_mgr.c
     src/audio_router.c
     src/bt_audio_mgr.c
@@ -12,6 +13,10 @@ add_library(s40_services STATIC
     src/usb_console.c
     src/usb_cli_cmds.c
 )
+if(S40_AUDIO_TRACE)
+    target_sources(s40_services PRIVATE src/usb_profile_cmds.c)
+    target_compile_definitions(s40_services PRIVATE S40_AUDIO_TRACE=1)
+endif()
 
 target_include_directories(s40_services PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"

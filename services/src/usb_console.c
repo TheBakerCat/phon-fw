@@ -21,6 +21,9 @@
 
 #define S40_LOG_RING_CAPACITY   2048u
 #define S40_CMD_LINE_MAX        128u
+#define S40_LOG_LINE_MAX        256u
+
+static const char k_prompt[] = "s40> ";
 
 static char     g_log_ring[S40_LOG_RING_CAPACITY];
 static uint32_t g_log_write_pos     = 0u;
@@ -29,10 +32,25 @@ static uint32_t g_log_total_written = 0u;
 static char     g_rx_line[S40_CMD_LINE_MAX];
 static size_t   g_rx_line_len       = 0u;
 static bool     g_usb_inited        = false;
+static bool     g_console_open      = false;
+static bool     g_prompt_visible    = false;
+static bool     g_skip_lf           = false;
+
+static size_t console_write(const char *data, size_t len)
+{
+    return s40_hal_usb_cdc_write((const uint8_t *)data, len);
+}
+
+static void console_prompt(void)
+{
+    if (!g_console_open) { return; }
+    g_prompt_visible = console_write(k_prompt, sizeof(k_prompt) - 1u) == sizeof(k_prompt) - 1u;
+    if (g_prompt_visible) { (void)console_write(g_rx_line, g_rx_line_len); }
+}
 
 void s40_log(const char *fmt, ...)
 {
-    static char s_fmt_line[256];
+    static char s_fmt_line[S40_LOG_LINE_MAX];
     if (fmt == NULL) { return; }
     va_list ap;
     va_start(ap, fmt);
@@ -50,7 +68,20 @@ void s40_log(const char *fmt, ...)
         g_log_total_written++;
     }
     if (g_usb_inited) {
-        (void)s40_hal_usb_cdc_write((const uint8_t *)s_fmt_line, len);
+        static char s_terminal_line[S40_LOG_LINE_MAX * 2u];
+        size_t count = 0u;
+        for (size_t i = 0u; i < len; i++) {
+            if (s_fmt_line[i] == '\n' && (i == 0u || s_fmt_line[i - 1u] != '\r')) {
+                s_terminal_line[count++] = '\r';
+            }
+            s_terminal_line[count++] = s_fmt_line[i];
+        }
+        if (g_prompt_visible) { console_write("\r\x1b[2K", 5u); }
+        console_write(s_terminal_line, count);
+        if (g_prompt_visible) {
+            if (s_fmt_line[len - 1u] != '\n') { console_write("\r\n", 2u); }
+            console_prompt();
+        }
     }
 }
 
@@ -85,18 +116,42 @@ size_t s40_log_peek_tail(char *out_buf, size_t max_len)
 
 void s40_usb_console_rx_bytes(const uint8_t *data, size_t len)
 {
-    static char s_cli_resp[384];
+    static char s_cli_resp[768];
     for (size_t i = 0u; data != NULL && i < len; i++) {
         char ch = (char)data[i];
+        if (ch == '\n' && g_skip_lf) { g_skip_lf = false; continue; }
+        g_skip_lf = ch == '\r';
         if (ch == '\r' || ch == '\n') {
+            if (g_console_open) { console_write("\r\n", 2u); }
+            g_prompt_visible = false;
             if (g_rx_line_len > 0u) {
                 g_rx_line[g_rx_line_len] = '\0';
-                (void)s40_usb_console_handle_command(g_rx_line, s_cli_resp, sizeof(s_cli_resp));
-                if (s_cli_resp[0] != '\0') { s40_log("%s", s_cli_resp); }
                 g_rx_line_len = 0u;
+                (void)s40_usb_console_handle_command(g_rx_line, s_cli_resp, sizeof(s_cli_resp));
+                for (char *line = s_cli_resp; *line != '\0'; ) {
+                    char *end = strchr(line, '\n');
+                    if (end == NULL) {
+                        s40_log("%s", line);
+                        break;
+                    }
+                    /* Pass a terminated string to the target formatter. */
+                    ++end;
+                    const char saved = *end;
+                    *end = '\0';
+                    s40_log("%s", line);
+                    *end = saved;
+                    line = end;
+                }
             }
-        } else if (g_rx_line_len + 1u < sizeof(g_rx_line)) {
+            console_prompt();
+        } else if (ch == '\b' || ch == '\x7f') {
+            if (g_rx_line_len > 0u) {
+                g_rx_line_len--;
+                if (g_console_open) { console_write("\b \b", 3u); }
+            }
+        } else if (ch >= ' ' && ch <= '~' && g_rx_line_len + 1u < sizeof(g_rx_line)) {
             g_rx_line[g_rx_line_len++] = ch;
+            if (g_console_open) { console_write(&ch, 1u); }
         }
     }
 }
@@ -148,6 +203,8 @@ static void on_hal_hid_rx(const uint8_t *data, size_t len)
 int s40_usb_console_init(void)
 {
     g_log_write_pos = 0u; g_log_read_pos = 0u; g_log_total_written = 0u; g_rx_line_len = 0u;
+    g_console_open = false; g_prompt_visible = false; g_skip_lf = false;
+    s40_usb_console_status_cancel();
     s40_led_probe_reset();
     int rc = s40_hal_usb_init(on_hal_hid_rx);
     g_usb_inited = (rc == 0);
@@ -157,7 +214,17 @@ int s40_usb_console_init(void)
 void s40_usb_console_poll(bool vbus_present)
 {
     s40_hal_usb_poll_vbus(vbus_present);
+    const bool open = g_usb_inited && s40_hal_usb_cdc_is_open();
+    if (open != g_console_open) {
+        g_console_open = open;
+        g_prompt_visible = false;
+        g_rx_line_len = 0u;
+        g_skip_lf = false;
+        if (!open) { s40_usb_console_status_cancel(); }
+    }
+    if (open && !g_prompt_visible) { console_prompt(); }
     uint8_t rx[64];
     size_t got = s40_hal_usb_cdc_read(rx, sizeof(rx));
     if (got > 0u) { s40_usb_console_rx_bytes(rx, got); }
+    if (open) { s40_usb_console_status_poll(); }
 }

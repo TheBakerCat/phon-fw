@@ -19,14 +19,12 @@
 #include "s40/services/smart_sleep.h"
 #include "s40/services/usb_console.h"
 #include "s40/hal/adc.h"
+#include "s40/hal/flash.h"
 #include "s40/hal/pm.h"
 #include "s40/hal/types.h"
 
 #define S40_IMU_TICK_INTERVAL_MS        20u
 #define S40_BATTERY_TICK_INTERVAL_MS    1000u
-#define S40_CODEC_ID_HFP_MSBC           6u
-
-static uint32_t g_boot_origin_ms   = 0u;
 static uint32_t g_last_imu_tick_ms = 0u;
 static uint32_t g_last_bat_tick_ms = 0u;
 static bool     g_boot_pwr_held    = false;
@@ -55,8 +53,8 @@ static void cycle_anc_with_cue(void)
         next = S40_ANC_TRANSPARENCY;
         cue  = S40_CUE_ANC_TRANSPARENCY;
     } else if (cur == S40_ANC_TRANSPARENCY) {
-        next = S40_ANC_ADAPTIVE;
-        cue  = S40_CUE_ANC_ADAPTIVE;
+        next = S40_ANC_OFF;
+        cue  = S40_CUE_ANC_OFF;
     } else {
         next = S40_ANC_OFF;
         cue  = S40_CUE_ANC_OFF;
@@ -81,6 +79,7 @@ void s40_app_enter_maskrom_dfu(void)
 
 void s40_early_boot(void)
 {
+    s40_hal_ota_job_init();
     uint32_t keys = s40_bsp_early_rescue_check();
     if (keys == S40_CHORD_ANC_PLUS_VOLDOWN) {
         (void)s40_ota_force_rollback();
@@ -124,7 +123,6 @@ int s40_app_init(void)
     g_boot_pwr_held = ((s40_adkey_read_mask() & S40_KEY_POWER_PLAY) != 0u);
 
     uint32_t now = s40_hal_uptime_ms();
-    g_boot_origin_ms   = now;
     g_last_imu_tick_ms = now;
     g_last_bat_tick_ms = now;
 
@@ -136,7 +134,9 @@ int s40_app_init(void)
 void s40_app_tick_at(uint32_t now_ms)
 {
     s40_hal_wdt_kick();
-    (void)s40_tentative_check_timeout(now_ms - g_boot_origin_ms);
+    s40_gatt_ota_prepare_poll();
+    s40_ota_finalize_poll();
+    (void)s40_tentative_check_timeout(now_ms);
 
     bool vbus = s40_hal_pm_is_vbus_present();
     s40_usb_console_poll(vbus);
@@ -144,6 +144,7 @@ void s40_app_tick_at(uint32_t now_ms)
     s40_adkey_event_t key_evt;
     s40_adkey_scan(now_ms, &key_evt);
     if (g_boot_pwr_held) {
+        key_evt.short_clicks &= ~(uint32_t)S40_KEY_POWER_PLAY;
         if ((key_evt.held_mask & S40_KEY_POWER_PLAY) == 0u) {
             g_boot_pwr_held = false;
         }
@@ -152,12 +153,22 @@ void s40_app_tick_at(uint32_t now_ms)
 
     if (key_evt.power_long_3s) {
         s40_log("[APP] Power 3s hold -> POWER_OFF cue + hard poweroff\n");
+        s40_hal_bt_prepare_poweroff();
         (void)s40_cues_play(S40_CUE_POWER_OFF, true);
         s40_smart_sleep_hard_poweroff();
         return;
     }
-    if ((key_evt.pressed_edges & S40_KEY_ANC) != 0u && !key_evt.rescue_chord) {
-        cycle_anc_with_cue();
+    if (!key_evt.rescue_chord) {
+        if ((key_evt.short_clicks & S40_KEY_ANC) != 0u) {
+            cycle_anc_with_cue();
+        } else if ((key_evt.short_clicks & S40_KEY_POWER_PLAY) != 0u) {
+            s40_hal_bt_media_control(S40_MEDIA_PLAY_PAUSE);
+        } else if ((key_evt.short_clicks & (S40_KEY_VOL_UP | S40_KEY_VOL_DOWN)) != 0u) {
+            s40_hal_bt_step_media_volume((key_evt.short_clicks & S40_KEY_VOL_UP) != 0u);
+        } else if ((key_evt.volume_long_presses & (S40_KEY_VOL_UP | S40_KEY_VOL_DOWN)) != 0u) {
+            s40_hal_bt_media_control((key_evt.volume_long_presses & S40_KEY_VOL_UP) != 0u
+                                     ? S40_MEDIA_NEXT : S40_MEDIA_PREVIOUS);
+        }
     }
 
     if ((now_ms - g_last_imu_tick_ms) >= S40_IMU_TICK_INTERVAL_MS) {
@@ -168,9 +179,9 @@ void s40_app_tick_at(uint32_t now_ms)
     if ((now_ms - g_last_bat_tick_ms) >= S40_BATTERY_TICK_INTERVAL_MS) {
         g_last_bat_tick_ms = now_ms;
         bool streaming = s40_bt_audio_is_streaming();
-        bool in_call   = (s40_bt_audio_get_active_codec() == S40_CODEC_ID_HFP_MSBC);
+        bool in_call   = s40_bt_audio_is_in_call();
         s40_battery_alert_t alert = s40_battery_feed_adc_sample(
-            s40_hal_adc_read_vbat_raw(), s40_hal_adc_read_vbg_raw(), vbus, streaming);
+            s40_hal_adc_read_vbat_raw(), s40_hal_adc_read_vbg_raw(), vbus, streaming || in_call);
         if (alert != S40_BAT_ALERT_NONE) {
             (void)s40_cues_play(S40_CUE_LOW_BATTERY, false);
         }

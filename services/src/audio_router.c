@@ -75,8 +75,10 @@ uint16_t s40_audio_router_resolve_uuid(const char *scene_name)
 
 int s40_audio_router_sync_peq(uint32_t sample_rate_hz)
 {
+    const uint32_t output_rate = s40_hal_eq_output_rate();
+    if (output_rate != 0u) { sample_rate_hz = output_rate; }
     int rc = s40_peq_commit(sample_rate_hz);
-    if (rc != 0) {
+    if (rc != S40_OK) {
         return rc;
     }
     float pre_l = 0.0f;
@@ -85,8 +87,11 @@ int s40_audio_router_sync_peq(uint32_t sample_rate_hz)
     return s40_hal_eq_push_slots(s40_peq_get_slots_l(),
                                  s40_peq_get_slots_r(),
                                  S40_PEQ_MAX_BANDS,
+                                 sample_rate_hz,
                                  pre_l,
-                                 pre_r);
+                                 pre_r,
+                                 s40_peq_get_driver_slots(),
+                                 s40_peq_get_driver_comp_enabled() ? S40_DRIVER_COMP_BANDS : 0u);
 }
 
 int s40_audio_router_init(void)
@@ -112,7 +117,7 @@ int s40_audio_router_init(void)
     g_audio.last_cue_id       = S40_CUE_NONE;
 
     rc = s40_audio_router_sync_peq(g_audio.sample_rate_hz);
-    if (rc != 0) {
+    if (rc != S40_OK && rc != S40_ERR_NOSUP) {
         return rc;
     }
     g_audio.initialized = true;
@@ -152,7 +157,7 @@ int s40_audio_router_open_stream(s40_audio_stream_t stream,
 
     if (media_peq) {
         int rc = s40_audio_router_sync_peq(sample_rate_hz);
-        if (rc != 0) {
+        if (rc != S40_OK && rc != S40_ERR_NOSUP) {
             return rc;
         }
     }
@@ -206,19 +211,21 @@ int s40_cues_play(s40_cue_id_t id, bool blocking)
         return S40_OK;
     }
 
+    int rc = s40_hal_audio_begin_cue(blocking);
+    if (rc != S40_OK) { return rc; }
     size_t frames = 0u;
-    int rc = s40_cue_synth_render(id, S40_CUE_DEFAULT_SR_HZ, g_audio.cues_vol_pct,
-                                  g_cue_pcm_buf, S40_CUE_MAX_FRAMES_48K, &frames);
-    if (rc != 0 || frames == 0u) {
-        return (rc != 0) ? rc : S40_ERR_STATE;
+    rc = s40_cue_synth_render(id, S40_CUE_DEFAULT_SR_HZ, g_audio.cues_vol_pct,
+                             g_cue_pcm_buf, S40_CUE_MAX_FRAMES_48K, &frames);
+    if (rc == S40_OK) {
+        rc = frames == 0u ? S40_ERR_STATE :
+            s40_hal_audio_write_cue_pcm(g_cue_pcm_buf, frames, S40_CUE_DEFAULT_SR_HZ, blocking);
     }
-    rc = s40_hal_audio_write_cue_pcm(g_cue_pcm_buf, frames, S40_CUE_DEFAULT_SR_HZ, blocking);
-    if (rc != 0) {
-        return rc;
+    if (rc == S40_OK) {
+        g_audio.cues_played_count++;
+        g_audio.last_cue_id = id;
     }
-    g_audio.cues_played_count++;
-    g_audio.last_cue_id = id;
-    return S40_OK;
+    s40_hal_audio_end_cue();
+    return rc;
 }
 
 uint32_t s40_cues_get_played_count(void) { return g_audio.cues_played_count; }
