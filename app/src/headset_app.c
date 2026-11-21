@@ -32,6 +32,7 @@ static uint32_t g_last_smart_anc_ms = 0u;
 static uint32_t g_last_imu_tick_ms  = 0u;
 static uint32_t g_last_bat_tick_ms  = 0u;
 static bool     g_boot_pwr_held     = false;
+static bool     g_bat_seeded        = false;
 
 static void notify_smart_anc_state(void)
 {
@@ -143,10 +144,16 @@ int s40_app_init(void)
         s40_log("[APP] bt_audio_mgr_init warn=%d\n", bt_rc);
     }
 
+    g_bat_seeded = false;
+    uint16_t init_vbg = s40_hal_adc_read_vbg_raw();
     (void)s40_battery_feed_adc_sample(s40_hal_adc_read_vbat_raw(),
-                                      s40_hal_adc_read_vbg_raw(),
+                                      init_vbg,
                                       s40_hal_pm_is_vbus_present(),
                                       false);
+    if (init_vbg != 0u) {
+        g_bat_seeded = true;
+        s40_hal_bt_notify_battery_1pct(s40_battery_get_percent_1pct(NULL, NULL));
+    }
     s40_adkey_reset();
     g_boot_pwr_held = ((s40_adkey_read_mask() & S40_KEY_POWER_PLAY) != 0u);
 
@@ -212,12 +219,18 @@ void s40_app_tick_at(uint32_t now_ms)
         s40_smart_sleep_tick(now_ms);
     }
 
-    if ((now_ms - g_last_bat_tick_ms) >= S40_BATTERY_TICK_INTERVAL_MS) {
+    uint32_t bat_iv = g_bat_seeded ? S40_BATTERY_TICK_INTERVAL_MS : 200u;
+    if ((now_ms - g_last_bat_tick_ms) >= bat_iv) {
         g_last_bat_tick_ms = now_ms;
         bool streaming = s40_bt_audio_is_streaming();
         bool in_call   = s40_bt_audio_is_in_call();
+        uint16_t vbg   = s40_hal_adc_read_vbg_raw();
         s40_battery_alert_t alert = s40_battery_feed_adc_sample(
-            s40_hal_adc_read_vbat_raw(), s40_hal_adc_read_vbg_raw(), vbus, streaming || in_call);
+            s40_hal_adc_read_vbat_raw(), vbg, vbus, streaming || in_call);
+        if (vbg != 0u) {
+            g_bat_seeded = true;
+            s40_hal_bt_notify_battery_1pct(s40_battery_get_percent_1pct(NULL, NULL));
+        }
         if (alert != S40_BAT_ALERT_NONE) {
             (void)s40_cues_play(S40_CUE_LOW_BATTERY, false);
         }

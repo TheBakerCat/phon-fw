@@ -56,8 +56,10 @@ extern void bt_set_simple_pair_param(u8 io_cap, u8 oob_data, u8 mitm) __attribut
 extern void bt_set_sbc_cap_bitpool(u8 pool) __attribute__((weak));
 extern void set_bt_enhanced_power_control(u8 en) __attribute__((weak));
 extern void get_random_number(u8 *ptr, u8 len);
+extern void bt_make_ble_address(u8 *ble_address, u8 *edr_address);
 
 static u8 g_s40_edr_mac[6] = {0x02u, 'S', '4', '0', 0x00u, 0x01u};
+static u8 g_s40_ble_mac[6] = {0xC2u, 'S', '4', '0', 0x00u, 0x01u};
 static const struct lp_ws_t k_s40_lp_winsize = {400u, 400u, 400u, 400u, 1u};
 
 const u8 *bt_get_mac_addr(void)     { return g_s40_edr_mac; }
@@ -116,13 +118,11 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
         switch (event) {
         case BT_STATUS_INIT_OK:
             lmp_hci_write_local_name("S40-OpenFW");
-            if (s40_br50_ble_start_stack(g_s40_edr_mac) == S40_OK) {
+            if (s40_br50_ble_start_stack(g_s40_ble_mac) == S40_OK) {
                 s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_READY);
             } else {
                 s40_log("[S40:BLE gatt_init_failed]\n");
             }
-            s40_br50_lea_unicast_init();
-            s40_br50_lea_auracast_init();
             s40_enable_classic_discoverable();
             s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_PAIRING_STARTED);
             break;
@@ -216,7 +216,9 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
     bt_get_battery_value_handle_register(s40_hfp_get_battery_val);
     bt_get_battery_percent_handle_register(s40_hfp_get_battery_pct);
 
-    (void)le_controller_set_mac(g_s40_edr_mac);
+    bt_make_ble_address(g_s40_ble_mac, g_s40_edr_mac);
+    if (memcmp(g_s40_ble_mac, g_s40_edr_mac, 6u) == 0) { g_s40_ble_mac[5] ^= 0x01u; }
+    (void)le_controller_set_mac(g_s40_ble_mac);
     (void)btstack_init();
     s40_boot_diag_stage(13u, "bt_init_ok");
     return S40_OK;

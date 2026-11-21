@@ -17,21 +17,19 @@
 #define S40_HCI_LE_ENH_CONN_V2 0x29u
 
 static const uint8_t k_service_adv[] = {
-    0x02, 0x01, 0x02,
-    0x03, 0x02, 0x0F, 0x18,
+    0x02, 0x01, 0x06,
     0x11, 0x07,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
     0x30, 0x34, 0x53, 0x4F, 0x4C, 0x59, 0x55, 0x48,
 };
 
 #define S40_OF_FEATURE_HINT_LO 0xFDu /* S40_S40_FEATURE_FLAGS & 0xFF */
-#define S40_OF_FEATURE_HINT_HI 0xBFu /* (S40_S40_FEATURE_FLAGS >> 8) & 0xFF */
-#define S40_OF_FLAGS_OFFSET    20u
-#define S40_OF_BATTERY_OFFSET  21u
+#define S40_OF_FEATURE_HINT_HI 0xA7u /* (S40_S40_FEATURE_FLAGS >> 8) & 0xFF */
+#define S40_OF_FLAGS_OFFSET    8u
+#define S40_OF_BATTERY_OFFSET  9u
 
-/* 12B Complete Local Name ("S40-OpenFW") + 13B 0x464F ("OF") Manufacturer Beacon = 25B <= 31B */
+/* 13B 0x464F ("OF") Manufacturer Beacon only so OS BT list shows Classic A2DP only */
 static uint8_t g_scan_rsp[] = {
-    11, 0x09, 'S', '4', '0', '-', 'O', 'p', 'e', 'n', 'F', 'W',
     12, 0xFF, 0x4F, 0x46,
     0x01, 0x12, 0x00, 0x01,
     S40_OF_BEACON_FLAG_CONNECTABLE, 0xFFu,
