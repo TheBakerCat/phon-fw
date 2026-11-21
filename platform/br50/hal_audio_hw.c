@@ -161,6 +161,7 @@ int s40_hal_audio_init_diff_dac(void)
     (void)audio_dac_set_sample_rate(&dac_hdl, S40_A2DP_RENDER_RATE_HZ);
     (void)audio_dac_set_analog_vol(&dac_hdl, 3u);
     (void)audio_dac_set_digital_vol(&dac_hdl, 16384u);
+    (void)audio_dac_set_volume(&dac_hdl, 1u);
     g_dac_ready = true;
     s40_boot_diag_stage(11u, "audio_dac_ok");
     return S40_OK;
@@ -185,6 +186,7 @@ static int cue_open_channel(uint32_t sr_hz)
         (void)audio_dac_set_sample_rate(&dac_hdl, (int)sr_hz);
         (void)audio_dac_set_analog_vol(&dac_hdl, 3u);
         (void)audio_dac_set_digital_vol(&dac_hdl, 16384u);
+        (void)audio_dac_set_volume(&dac_hdl, 1u);
     }
     g_cue.dac_rate = audio_dac_get_sample_rate(&dac_hdl);
     if (g_cue.dac_rate < 8000 || g_cue.dac_rate > 96000) { return S40_ERR_STATE; }
