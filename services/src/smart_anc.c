@@ -24,6 +24,7 @@
 
 typedef struct {
     bool                initialized, has_ovl, dma_on, drc_dirty, has_gains, speak_holding;
+    volatile bool       cfg_dirty, mode_changed;
     s40_smart_anc_cfg_t cfg;
     s40_smart_anc_dsp_t dsp;
     s40_smart_anc_out_t last_out;
@@ -148,16 +149,8 @@ int s40_smart_anc_set_cfg(const s40_smart_anc_cfg_t *cfg)
     g_smart.cfg.anti_shock_en = (cfg->anti_shock_en != 0u) ? 1u : 0u;
     g_smart.cfg.hum_en = (cfg->hum_en != 0u) ? 1u : 0u;
     g_smart.cfg.speak_to_chat_en = (cfg->speak_to_chat_en != 0u) ? 1u : 0u;
-    s40_smart_anc_dsp_set_cfg(&g_smart.dsp, &g_smart.cfg);
     g_smart.drc_dirty = true;
-    apply_drc_hw();
-    if (g_smart.cfg.speak_to_chat_en == 0u) { end_speak_hold(true); }
-
-    s40_anc_mode_t mode = s40_anc_get_mode();
-    s40_smart_anc_dsp_process_4ch(&g_smart.dsp, NULL, NULL, NULL, NULL, 0u,
-                                  mode == S40_ANC_ON || mode == S40_ANC_ADAPTIVE,
-                                  mode == S40_ANC_TRANSPARENCY, &g_smart.last_out);
-    push_hw_controls(mode, s40_hal_uptime_ms(), true);
+    g_smart.cfg_dirty = true;
     return S40_OK;
 }
 
@@ -166,19 +159,25 @@ void s40_smart_anc_get_cfg(s40_smart_anc_cfg_t *out_cfg) { ensure_init(); if (ou
 void s40_smart_anc_on_anc_mode_changed(uint8_t anc_mode, bool wind_noise_cancel)
 {
     ensure_init();
-    end_speak_hold(false);
     if (anc_mode == (uint8_t)S40_ANC_ADAPTIVE) { g_smart.cfg.quiet_room_mode = S40_QR_AUTO; }
     if (anc_mode != (uint8_t)S40_ANC_OFF) {
         if (wind_noise_cancel && g_smart.cfg.wind_mode == S40_WIND_OFF) { g_smart.cfg.wind_mode = S40_WIND_AUTO; }
         else if (!wind_noise_cancel && g_smart.cfg.wind_mode != S40_WIND_OFF) { g_smart.cfg.wind_mode = S40_WIND_OFF; }
     }
-    s40_smart_anc_dsp_set_cfg(&g_smart.dsp, &g_smart.cfg);
-    g_smart.has_gains = false; g_smart.has_ovl = false; g_smart.drc_dirty = true;
+    g_smart.mode_changed = true; g_smart.cfg_dirty = true; g_smart.drc_dirty = true;
 }
 
 bool s40_smart_anc_tick(uint32_t now_ms)
 {
     ensure_init();
+    bool force_hw = false;
+    if (g_smart.mode_changed) { g_smart.mode_changed = false; end_speak_hold(false); }
+    if (g_smart.cfg_dirty) {
+        g_smart.cfg_dirty = false;
+        s40_smart_anc_dsp_set_cfg(&g_smart.dsp, &g_smart.cfg);
+        if (g_smart.cfg.speak_to_chat_en == 0u) { end_speak_hold(true); }
+        g_smart.has_gains = false; g_smart.has_ovl = false; force_hw = true;
+    }
     s40_anc_mode_t mode = s40_anc_get_mode();
     bool in_call = s40_bt_audio_is_in_call();
     if (in_call && g_smart.speak_holding) { end_speak_hold(true); mode = s40_anc_get_mode(); }
@@ -216,7 +215,7 @@ bool s40_smart_anc_tick(uint32_t now_ms)
     } else if (g_smart.speak_holding && (!g_smart.last_out.speak_active || g_smart.cfg.speak_to_chat_en == 0u)) {
         end_speak_hold(true); mode = s40_anc_get_mode();
     }
-    push_hw_controls(mode, now_ms, false);
+    push_hw_controls(mode, now_ms, force_hw);
 
     s40_smart_anc_telem_t t; s40_fit_calib_status_t fit;
     s40_smart_anc_get_telem(&t); s40_fit_calib_get_status(&fit);
