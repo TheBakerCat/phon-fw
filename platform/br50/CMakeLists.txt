@@ -103,6 +103,8 @@ add_library(s40_platform_br50 STATIC
     hal_bt_radio.c
     hal_ble_gatt.c
     ble_advertising.c
+    lea_unicast.c
+    lea_auracast.c
     $<TARGET_OBJECTS:s40_br50_sdk_usb>
 )
 if(S40_AUDIO_TRACE)

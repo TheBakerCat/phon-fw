@@ -54,6 +54,7 @@ source_node_adapter
 a2dp_file_plug
 esco_file_plug
 s40_hfp_adc_plug
+s40_lea_source_plug
 esco_tx_adapter
 dac_node_adapter
 decoder_node_adapter

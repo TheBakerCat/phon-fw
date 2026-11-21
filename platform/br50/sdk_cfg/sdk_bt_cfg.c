@@ -21,7 +21,7 @@
     (UINT64_C(1) << 8)  | (UINT64_C(1) << 12) | \
     (UINT64_C(1) << 13) | (UINT64_C(1) << 14) | (UINT64_C(1) << 25) | \
     (UINT64_C(1) << 29) | (UINT64_C(1) << 31) | (UINT64_C(1) << 32) | \
-    (UINT64_C(1) << 39) )
+    (UINT64_C(1) << 36) | (UINT64_C(1) << 39) )
 
 /* 1. Controller & Stack Modules: Full Classic + LE active with ZERO RCSP/SPP */
 const int config_btctler_modules                        = 0x03; /* CLASSIC | LE */
@@ -130,7 +130,8 @@ const int config_btctler_le_slave_multilink             = 1;
 const int config_btctler_le_master_multilink            = 0;
 const int config_btctler_le_hw_nums                     = 8;
 const int CONFIG_JL_UNICAST_ENABLE                      = 1;
-const int CONFIG_JL_AURACAST_ENABLE                     = 0;
+const int CONFIG_JL_AURACAST_ENABLE                     = 1;
+const u8  lea_auracast_sink_en                          = 1;
 const int config_btctler_le_slave_conn_update_winden    = 2500;
 const int config_bb_optimized_ctrl                      = (1 << 21) | (1 << 11) | (1 << 12) | (1 << 13);
 const bool config_le_high_priority                      = true;

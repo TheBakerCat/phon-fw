@@ -3,23 +3,22 @@
  *
  * Manages Auracast broadcast source discovery, 2-BIS encrypted/open sync, call
  * preemption recovery, and Bluetooth SIG BASS Scan Delegator events over HAL.
+ * S40_AURA_STATE_BIG_SYNCED is published strictly on real BIG_SYNC_CREATE +
+ * 0x99AA LE_Audio_Sink0 stream open.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "s40/services/auracast_mgr.h"
 #include "s40/services/bt_audio_mgr.h"
 #include "s40/hal/types.h"
 
 #include <string.h>
 
-#define S40_AURA_STATE_IDLE         0u
-#define S40_AURA_STATE_SCANNING     1u
-#define S40_AURA_STATE_CODE_REQ     3u
-#define S40_AURA_STATE_BIG_SYNCED   4u
-
-#define S40_BROADCAST_ID_MAX        0x00FFFFFFu
-#define S40_AURA_MAX_DISCOVERED     8u
-#define S40_EVT_ID_AURACAST_STATE   0x05u
+#define S40_BROADCAST_ID_MAX      0x00FFFFFFu
+#define S40_AURA_MAX_DISCOVERED   8u
+#define S40_EVT_ID_AURACAST_STATE 0x05u
+#define S40_BIS_ERR_BAD_CODE      0x3Du
 
 typedef struct {
     bool                initialized;
@@ -89,17 +88,19 @@ int s40_bt_auracast_join(uint32_t broadcast_id, const uint8_t code16[16], bool e
     g_aura.active_bcast_id = broadcast_id;
     g_aura.encrypted       = encrypted;
     g_aura.has_code        = encrypted;
-    g_aura.bass_enc_state  = encrypted ? 2u : 0u;
+    g_aura.bass_enc_state  = encrypted ? S40_BASS_BIG_ENC_DECRYPTING : S40_BASS_BIG_ENC_NOT_ENCRYPTED;
     if (encrypted) { memcpy(g_aura.bcast_code, code16, 16u); }
     else { memset(g_aura.bcast_code, 0, 16u); }
-    g_aura.state = S40_AURA_STATE_BIG_SYNCED;
+    /* Gate BIG_SYNCED strictly on AURACAST_SINK_BIG_SYNC_CREATE_EVENT + LE_Audio_Sink0 open. */
+    g_aura.state = S40_AURA_STATE_PA_SYNCED;
     emit_aura_notify();
     return S40_OK;
 }
 
 int s40_bt_auracast_stop(bool recover_after_call)
 {
-    if (recover_after_call && g_aura.state == S40_AURA_STATE_BIG_SYNCED) {
+    if (recover_after_call &&
+        (g_aura.state == S40_AURA_STATE_BIG_SYNCED || g_aura.state == S40_AURA_STATE_PA_SYNCED)) {
         g_aura.recover_pending   = true;
         g_aura.recover_bcast_id  = g_aura.active_bcast_id;
         g_aura.recover_encrypted = g_aura.encrypted;
@@ -108,11 +109,12 @@ int s40_bt_auracast_stop(bool recover_after_call)
         g_aura.recover_pending = false;
     }
     (void)s40_hal_bt_auracast_leave();
+    s40_bt_audio_set_streaming(false);
     g_aura.state           = S40_AURA_STATE_IDLE;
     g_aura.active_bcast_id = 0u;
     g_aura.encrypted       = false;
     g_aura.has_code        = false;
-    g_aura.bass_enc_state  = 0u;
+    g_aura.bass_enc_state  = S40_BASS_BIG_ENC_NOT_ENCRYPTED;
     memset(g_aura.bcast_code, 0, 16u);
     emit_aura_notify();
     return S40_OK;
@@ -133,6 +135,54 @@ uint8_t s40_bt_auracast_get_state(uint32_t *out_broadcast_id)
 {
     if (out_broadcast_id != NULL) { *out_broadcast_id = g_aura.active_bcast_id; }
     return g_aura.state;
+}
+
+bool s40_bt_auracast_has_broadcast_code(uint8_t out_code16[16])
+{
+    if (!g_aura.has_code) { return false; }
+    if (out_code16 != NULL) { memcpy(out_code16, g_aura.bcast_code, 16u); }
+    return true;
+}
+
+uint8_t s40_bt_auracast_get_bass_enc_state(void)
+{
+    return g_aura.bass_enc_state;
+}
+
+void s40_bt_auracast_on_sink_event(uint8_t sink_evt, uint32_t broadcast_id, uint8_t status_or_open)
+{
+    if (sink_evt == S40_AURA_SINK_EVT_BIG_SYNC_CREATE) {
+        if (status_or_open == 0u) {
+            /* BIG sync created without LE_Audio_Sink0 0x99AA stream open: do NOT publish BIG_SYNCED. */
+            if (g_aura.state == S40_AURA_STATE_BIG_SYNCED) { g_aura.state = S40_AURA_STATE_PA_SYNCED; }
+            s40_bt_audio_set_streaming(false);
+            emit_aura_notify();
+            return;
+        }
+        if (broadcast_id != 0u) { g_aura.active_bcast_id = broadcast_id; }
+        g_aura.state = S40_AURA_STATE_BIG_SYNCED;
+        g_aura.bass_enc_state = g_aura.encrypted ? S40_BASS_BIG_ENC_DECRYPTING : S40_BASS_BIG_ENC_NOT_ENCRYPTED;
+        s40_bt_audio_set_streaming(true);
+        emit_aura_notify();
+        return;
+    }
+
+    s40_bt_audio_set_streaming(false);
+    if ((sink_evt == S40_AURA_SINK_EVT_BIG_SYNC_FAIL || sink_evt == S40_AURA_SINK_EVT_BIG_SYNC_LOST) &&
+        status_or_open == S40_BIS_ERR_BAD_CODE && g_aura.active_bcast_id != 0u) {
+        g_aura.state          = S40_AURA_STATE_CODE_REQ;
+        g_aura.encrypted      = true;
+        g_aura.has_code       = false;
+        g_aura.bass_enc_state = S40_BASS_BIG_ENC_BAD_CODE;
+        memset(g_aura.bcast_code, 0, 16u);
+        emit_aura_notify();
+        return;
+    }
+
+    g_aura.state          = S40_AURA_STATE_IDLE;
+    g_aura.active_bcast_id = 0u;
+    g_aura.bass_enc_state = S40_BASS_BIG_ENC_NOT_ENCRYPTED;
+    emit_aura_notify();
 }
 
 void s40_bt_auracast_inject_source(uint32_t broadcast_id, int8_t rssi_dbm,
@@ -168,10 +218,10 @@ uint8_t s40_bt_auracast_get_sources(s40_auracast_item_t *out_list, uint8_t max_e
 
 int s40_bt_auracast_on_bass_write(uint8_t bass_event, const uint8_t *packet, uint16_t size)
 {
-    if (bass_event == 0x01u) { return s40_bt_auracast_scan_control(true); }
-    if (bass_event == 0x00u) { return s40_bt_auracast_scan_control(false); }
-    if (bass_event == 0x04u) { return s40_bt_auracast_stop(false); }
-    if (bass_event == 0x02u || bass_event == 0x03u) {
+    if (bass_event == S40_BASS_EVT_SCAN_STARTED) { return s40_bt_auracast_scan_control(true); }
+    if (bass_event == S40_BASS_EVT_SCAN_STOPPED) { return s40_bt_auracast_scan_control(false); }
+    if (bass_event == S40_BASS_EVT_SOURCE_DELETED) { return s40_bt_auracast_stop(false); }
+    if (bass_event == S40_BASS_EVT_SOURCE_ADDED || bass_event == S40_BASS_EVT_SOURCE_MODIFIED) {
         if (packet == NULL || size < 6u) { return S40_ERR_ARG; }
         uint32_t bid = (uint32_t)packet[0] | ((uint32_t)packet[1] << 8u) | ((uint32_t)packet[2] << 16u);
         if (packet[4] == 0u) { return s40_bt_auracast_stop(false); }
@@ -184,15 +234,18 @@ int s40_bt_auracast_on_bass_write(uint8_t bass_event, const uint8_t *packet, uin
             g_aura.active_bcast_id = bid;
             g_aura.encrypted       = true;
             g_aura.state           = S40_AURA_STATE_CODE_REQ;
-            g_aura.bass_enc_state  = 1u;
+            g_aura.bass_enc_state  = S40_BASS_BIG_ENC_CODE_REQUIRED;
             emit_aura_notify();
             return S40_OK;
         }
         return s40_bt_auracast_join(bid, enc_req ? g_aura.bcast_code : NULL, enc_req);
     }
-    if (bass_event == 0x05u) {
-        if (packet == NULL || size < 17u || g_aura.active_bcast_id == 0u) { return S40_ERR_ARG; }
-        return s40_bt_auracast_join(g_aura.active_bcast_id, &packet[1], true);
+    if (bass_event == S40_BASS_EVT_BROADCAST_CODE) {
+        if (packet == NULL || (size != 16u && size < 17u) || g_aura.active_bcast_id == 0u) {
+            return S40_ERR_ARG;
+        }
+        const uint8_t *code16 = (size == 16u) ? packet : &packet[1];
+        return s40_bt_auracast_join(g_aura.active_bcast_id, code16, true);
     }
     return S40_ERR_NOSUP;
 }

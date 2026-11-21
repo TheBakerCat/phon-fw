@@ -36,6 +36,7 @@ s40_add_host_c_test(test_icm42607p_and_gestures "${CMAKE_CURRENT_SOURCE_DIR}/uni
 s40_add_host_c_test(test_ota_and_tentative      "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ota_and_tentative.c")
 s40_add_host_c_test(test_battery_and_sleep      "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_battery_and_sleep.c")
 s40_add_host_c_test(test_gatt_proto             "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_gatt_proto.c")
+s40_add_host_c_test(test_lea_and_auracast       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_lea_and_auracast.c")
 
 # 2. Full 7-Layer Headset Application Flow Integration Test
 s40_add_host_c_test(test_headset_app_flow       "${CMAKE_CURRENT_SOURCE_DIR}/integration/test_headset_app_flow.c")
