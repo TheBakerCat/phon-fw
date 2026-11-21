@@ -190,13 +190,14 @@ bool s40_hal_eq_diagnostics(s40_eq_diag_t *out)
     return true;
 }
 
-int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],
-                          size_t count, uint32_t sample_rate_hz,
-                          float preamp_l_db, float preamp_r_db,
-                          const float (*driver_slots)[5], size_t driver_count)
+int s40_hal_eq_push_slots_lr(const float (*slots_l)[5], const float (*slots_r)[5], size_t count,
+                             uint32_t sample_rate_hz, float preamp_l_db, float preamp_r_db,
+                             const float (*driver_slots_l)[5], const float (*driver_slots_r)[5],
+                             size_t driver_count)
 {
     if (count != S40_PEQ_TOTAL_SECTIONS || slots_l == NULL || slots_r == NULL ||
-        driver_count > count || (driver_count != 0u && driver_slots == NULL) ||
+        driver_count > count ||
+        (driver_count != 0u && (driver_slots_l == NULL || driver_slots_r == NULL)) ||
         sample_rate_hz < 8000u || sample_rate_hz > 192000u) { return S40_ERR_ARG; }
     if (!g_peq.initialized) {
         if (os_mutex_create(&g_peq.mutex) != 0) { return S40_ERR_IO; }
@@ -212,8 +213,8 @@ int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],
         os_mutex_post(&g_peq.mutex);
         return S40_ERR_BUSY;
     }
-    const size_t left = s40_peq_pack_slots(NULL, driver_slots, driver_count, slots_l, count);
-    const size_t right = s40_peq_pack_slots(NULL, driver_slots, driver_count, slots_r, count);
+    const size_t left = s40_peq_pack_slots(NULL, driver_slots_l, driver_count, slots_l, count);
+    const size_t right = s40_peq_pack_slots(NULL, driver_slots_r, driver_count, slots_r, count);
     size_t sections = left > right ? left : right;
     if (sections > S40_PEQ_TOTAL_SECTIONS) {
         os_mutex_post(&g_peq.mutex);
@@ -222,8 +223,8 @@ int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],
     const unsigned next = g_peq.active ^ 1u;
     struct s40_peq_config *cfg = g_peq.graph_started ?
         &g_peq.bank[next].config : &g_peq.requested;
-    (void)s40_peq_pack_slots(cfg->coeff[0], driver_slots, driver_count, slots_l, count);
-    (void)s40_peq_pack_slots(cfg->coeff[1], driver_slots, driver_count, slots_r, count);
+    (void)s40_peq_pack_slots(cfg->coeff[0], driver_slots_l, driver_count, slots_l, count);
+    (void)s40_peq_pack_slots(cfg->coeff[1], driver_slots_r, driver_count, slots_r, count);
     if (sections == 0u && (preamp_l_db != 0.0f || preamp_r_db != 0.0f)) { sections = 1u; }
     const unsigned first_pass = sections < S40_PEQ_SECTIONS ? sections : S40_PEQ_SECTIONS;
     cfg->sections[0] = (uint8_t)first_pass;
@@ -245,5 +246,13 @@ int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],
     }
     os_mutex_post(&g_peq.mutex);
     return S40_OK;
+}
+
+int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5], size_t count,
+                          uint32_t sample_rate_hz, float preamp_l_db, float preamp_r_db,
+                          const float (*driver_slots)[5], size_t driver_count)
+{
+    return s40_hal_eq_push_slots_lr(slots_l, slots_r, count, sample_rate_hz, preamp_l_db,
+                                    preamp_r_db, driver_slots, driver_slots, driver_count);
 }
 

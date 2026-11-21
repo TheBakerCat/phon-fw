@@ -2,6 +2,7 @@ add_library(s40_platform_sim STATIC
     sim_board_bus.c
     sim_flash_ecdsa.c
     sim_bt_audio_usb.c
+    sim_smart_anc.c
 )
 
 target_include_directories(s40_platform_sim PUBLIC

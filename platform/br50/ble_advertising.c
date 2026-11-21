@@ -24,7 +24,7 @@ static const uint8_t k_service_adv[] = {
     0x30, 0x34, 0x53, 0x4F, 0x4C, 0x59, 0x55, 0x48,
 };
 
-#define S40_OF_FEATURE_HINT_LO 0xADu /* S40_S40_FEATURE_FLAGS & 0xFF */
+#define S40_OF_FEATURE_HINT_LO 0xFDu /* S40_S40_FEATURE_FLAGS & 0xFF */
 #define S40_OF_FEATURE_HINT_HI 0xBFu /* (S40_S40_FEATURE_FLAGS >> 8) & 0xFF */
 #define S40_OF_FLAGS_OFFSET    20u
 #define S40_OF_BATTERY_OFFSET  21u

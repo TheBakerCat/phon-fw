@@ -20,6 +20,11 @@ int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],
                           size_t count, uint32_t sample_rate_hz,
                           float preamp_l_db, float preamp_r_db,
                           const float (*driver_slots)[5], size_t driver_count);
+int s40_hal_eq_push_slots_lr(const float (*slots_l)[5], const float (*slots_r)[5],
+                             size_t count, uint32_t sample_rate_hz,
+                             float preamp_l_db, float preamp_r_db,
+                             const float (*driver_slots_l)[5],
+                             const float (*driver_slots_r)[5], size_t driver_count);
 
 typedef struct {
     unsigned samples;
@@ -121,6 +126,21 @@ typedef struct {
 const uint8_t *s40_hal_anc_db_probe(bool coefficients, const s40_anc_vfs_record_t *vfs,
                                     s40_anc_db_record_t *record);
 int s40_hal_anc_apply(uint8_t sdk_mode, uint16_t fade_q14, uint16_t wind_q14, bool adaptive_en);
+
+typedef enum { S40_ANC_BQ_PEAKING = 0, S40_ANC_BQ_LOW_SHELF = 1, S40_ANC_BQ_HIGH_SHELF = 2 } s40_anc_bq_type_t;
+typedef struct { uint8_t type; bool enabled; float freq_hz; float gain_db; float q; } s40_anc_biquad_spec_t;
+typedef struct {
+    s40_anc_biquad_spec_t ff_slot0[2];       /* L/R override for FF[0] (Hood LPF/cut) */
+    s40_anc_biquad_spec_t fb_extra[2][2];    /* L/R free FB[5..6] ([5]=Hum narrowband peaking, [6]=Fit trim) */
+    s40_anc_biquad_spec_t trans_extra[2][3]; /* L/R free TRANS[7..9] (Voice Boost) */
+} s40_anc_overlay_t;
+
+int s40_hal_anc_set_channel_gains_q14(uint16_t lff_q14, uint16_t lfb_q14, uint16_t rff_q14, uint16_t rfb_q14);
+int s40_hal_anc_set_anti_shock_drc(bool enabled, uint16_t threshold_10b, uint8_t ratio);
+int s40_hal_anc_set_overlay(const s40_anc_overlay_t *overlay);
+int s40_hal_anc_dma_enable(bool enabled);
+size_t s40_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb, int16_t *rff, int16_t *rfb, size_t max_frames);
+void s40_hal_audio_set_media_duck_pct(uint8_t duck_pct);
 
 #ifdef __cplusplus
 }

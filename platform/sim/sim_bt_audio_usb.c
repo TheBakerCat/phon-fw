@@ -10,7 +10,12 @@
 #include "s40/hal/graph_trace.h"
 #include "s40/hal/sram.h"
 
+#include <math.h>
 #include <string.h>
+
+extern void s40_sim_smart_anc_reset(void);
+extern size_t s40_sim_smart_anc_push_dma_4ch(const int16_t *lff, const int16_t *lfb,
+                                             const int16_t *rff, const int16_t *rfb, size_t frames);
 
 #define SIM_CUE_MAX_FRAMES  24000u
 #define SIM_EQ_MAX_SLOTS    76u
@@ -74,6 +79,7 @@ static struct {
 void s40_sim_bt_audio_usb_reset(void)
 {
     memset(&g_io, 0, sizeof(g_io));
+    s40_sim_smart_anc_reset();
 }
 
 void s40_hal_sram_poll(void) {}
@@ -208,29 +214,39 @@ void s40_sim_eq_set_output_rate(uint32_t sample_rate_hz)
     g_io.eq_output_rate = sample_rate_hz;
 }
 
-int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5], size_t count,
-                          uint32_t sample_rate_hz, float preamp_l_db, float preamp_r_db,
-                          const float (*driver_slots)[5], size_t driver_count)
+int s40_hal_eq_push_slots_lr(const float (*slots_l)[5], const float (*slots_r)[5], size_t count,
+                             uint32_t sample_rate_hz, float preamp_l_db, float preamp_r_db,
+                             const float (*driver_slots_l)[5],
+                             const float (*driver_slots_r)[5], size_t driver_count)
 {
     (void)sample_rate_hz;
     if (count > SIM_EQ_MAX_SLOTS || driver_count > count ||
-        (driver_count > 0u && driver_slots == NULL) ||
+        (driver_count > 0u && (driver_slots_l == NULL || driver_slots_r == NULL)) ||
         (count > 0u && (slots_l == NULL || slots_r == NULL))) {
         return S40_ERR_ARG;
     }
     if (g_io.eq_unavailable) {
         return S40_ERR_NOSUP;
     }
-    if (s40_peq_pack_slots(NULL, driver_slots, driver_count, slots_l, count) > count ||
-        s40_peq_pack_slots(NULL, driver_slots, driver_count, slots_r, count) > count) {
+    if (s40_peq_pack_slots(NULL, driver_slots_l, driver_count, slots_l, count) > count ||
+        s40_peq_pack_slots(NULL, driver_slots_r, driver_count, slots_r, count) > count) {
         return S40_ERR_ARG;
     }
-    (void)s40_peq_pack_slots(g_io.eq_l, driver_slots, driver_count, slots_l, count);
-    (void)s40_peq_pack_slots(g_io.eq_r, driver_slots, driver_count, slots_r, count);
+    (void)s40_peq_pack_slots(g_io.eq_l, driver_slots_l, driver_count, slots_l, count);
+    (void)s40_peq_pack_slots(g_io.eq_r, driver_slots_r, driver_count, slots_r, count);
     g_io.eq_count    = count;
     g_io.eq_preamp_l = preamp_l_db;
     g_io.eq_preamp_r = preamp_r_db;
     return S40_OK;
+}
+
+int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5], size_t count,
+                          uint32_t sample_rate_hz, float preamp_l_db, float preamp_r_db,
+                          const float (*driver_slots)[5], size_t driver_count)
+{
+    return s40_hal_eq_push_slots_lr(slots_l, slots_r, count, sample_rate_hz,
+                                    preamp_l_db, preamp_r_db,
+                                    driver_slots, driver_slots, driver_count);
 }
 
 void s40_sim_eq_set_unavailable(bool unavailable)
@@ -461,6 +477,34 @@ uint8_t s40_sim_anc_get_sdk_mode(uint16_t *f, uint16_t *w, bool *adp)
     if (w != NULL) { *w = g_io.anc_wind_q14; }
     if (adp != NULL) { *adp = g_io.anc_adaptive; }
     return g_io.anc_sdk_mode;
+}
+
+size_t s40_sim_anc_push_dma_4ch(const int16_t *lff, const int16_t *lfb,
+                                const int16_t *rff, const int16_t *rfb, size_t frames)
+{
+    return s40_sim_smart_anc_push_dma_4ch(lff, lfb, rff, rfb, frames);
+}
+
+size_t s40_sim_anc_feed_synth_4ch(size_t frames, int16_t amp, float freq_hz)
+{
+    size_t pushed = 0u;
+    int16_t lff[64], lfb[64], rff[64], rfb[64];
+    const float w = 2.0f * 3.14159265f * freq_hz / 46875.0f;
+    while (pushed < frames) {
+        const size_t chunk = (frames - pushed) < 64u ? (frames - pushed) : 64u;
+        for (size_t i = 0u; i < chunk; ++i) {
+            const float s = sinf(w * (float)(pushed + i));
+            const int16_t v = (int16_t)((float)amp * s);
+            lff[i] = v;
+            lfb[i] = (int16_t)(v / 4);
+            rff[i] = v;
+            rfb[i] = (int16_t)(v / 4);
+        }
+        const size_t n = s40_sim_smart_anc_push_dma_4ch(lff, lfb, rff, rfb, chunk);
+        pushed += n;
+        if (n < chunk) { break; }
+    }
+    return pushed;
 }
 
 bool s40_sim_usb_is_enumerated(void) { return g_io.usb_enumerated; }

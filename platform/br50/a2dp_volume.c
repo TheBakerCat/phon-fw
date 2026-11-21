@@ -1,6 +1,9 @@
 #include "a2dp_player.h"
 
 #include <stdatomic.h>
+#include <string.h>
+
+#include "s40/hal/audio_hw.h"
 
 #include "system/includes.h"
 #include "btstack/avctp_user.h"
@@ -19,6 +22,7 @@ extern void s40_log(const char *fmt, ...);
 static _Atomic int g_media_volume = S40_MEDIA_VOLUME_MAX;
 static _Atomic int g_media_max_volume = S40_MEDIA_VOLUME_MAX;
 static _Atomic int g_call_volume = 8;
+static _Atomic uint8_t g_media_duck_pct = 0u;
 
 s16 app_audio_get_volume(u8 state)
 {
@@ -58,12 +62,32 @@ void app_audio_change_volume(u8 state, s16 volume)
 
 static void sync_node_volume(const char *node, u8 state)
 {
-    const s16 level = app_audio_get_volume(state);
-    struct volume_cfg cfg = { .bypass = VOLUME_NODE_CMD_SET_VOL, .cur_vol = level };
+    s16 level = app_audio_get_volume(state);
+    if (state == APP_AUDIO_STATE_MUSIC) {
+        uint8_t duck = atomic_load(&g_media_duck_pct);
+        if (duck > 90u) { duck = 90u; }
+        level = (s16)(((int32_t)level * (int32_t)(100u - duck) + 50) / 100);
+    }
+    struct volume_cfg cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.bypass = VOLUME_NODE_CMD_SET_VOL;
+    cfg.cur_vol = level;
     (void)jlstream_set_node_param(NODE_UUID_VOLUME_CTRLER, node, &cfg, sizeof(cfg));
     cfg.bypass = VOLUME_NODE_CMD_SET_MUTE;
     cfg.cur_vol = (level == 0);
     (void)jlstream_set_node_param(NODE_UUID_VOLUME_CTRLER, node, &cfg, sizeof(cfg));
+}
+
+void s40_hal_audio_set_media_duck_pct(uint8_t duck_pct)
+{
+    if (duck_pct > 90u) { duck_pct = 90u; }
+    atomic_store(&g_media_duck_pct, duck_pct);
+    static const char *const k_media_nodes[] = {
+        "Vol_BtmMusic", "Vol_LEAudio", "Vol_Auracast", "Vol_PcspkMusic",
+    };
+    for (size_t i = 0u; i < sizeof(k_media_nodes) / sizeof(k_media_nodes[0]); ++i) {
+        sync_node_volume(k_media_nodes[i], APP_AUDIO_STATE_MUSIC);
+    }
 }
 
 void s40_br50_a2dp_sync_volume(void)

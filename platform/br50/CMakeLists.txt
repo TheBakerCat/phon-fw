@@ -91,6 +91,8 @@ add_library(s40_platform_br50 STATIC
     peq_engine.c
     peq_node.c
     anc_backend.c
+    anc_dma_drc.c
+    anc_overlay.c
     anc_resfile_diag.c
     hal_sram.c
     a2dp_player.c

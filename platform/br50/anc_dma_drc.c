@@ -1,0 +1,197 @@
+/* 4-ch 46.875 kHz ANC DMA SPSC ring, per-channel fade gains, and anti-shock DRC. */
+#include "anc_backend.h"
+
+#include <string.h>
+
+#include "system/includes.h"
+#include "media/anc.h"
+#include "s40/hal/audio_hw.h"
+#include "s40/hal/types.h"
+
+#define ANC_FULL_GAIN        16384u
+#define ANC_TRANS_MAX_GAIN   24576u
+#define ANC_FADE_ALL        (AUDIO_ANC_FADE_CH_LFF | AUDIO_ANC_FADE_CH_LFB | \
+                             AUDIO_ANC_FADE_CH_RFF | AUDIO_ANC_FADE_CH_RFB)
+#define ANC_DMA_IRQ_POINTS   512u
+#define ANC_DMA_CIC8_FRAMES  (ANC_DMA_IRQ_POINTS / 8u)
+#define ANC_DMA_RING_FRAMES  512u
+#define ANC_DMA_RING_MASK    (ANC_DMA_RING_FRAMES - 1u)
+
+extern void icsd_common_ancdma_4ch_cic8(int *r_ptr, s16 *__wptr_dma1_h, s16 *__wptr_dma1_l,
+                                         s16 *__wptr_dma2_h, s16 *__wptr_dma2_l, u16 inpoints);
+
+static int g_dma_irq_buf[ANC_DMA_IRQ_POINTS * 4u / 2u * 2u] __attribute__((aligned(4)));
+static int16_t g_isr_cic[4][ANC_DMA_CIC8_FRAMES];
+static int16_t g_ring[4][ANC_DMA_RING_FRAMES];
+static volatile uint32_t g_ring_w;
+static volatile uint32_t g_ring_r;
+static volatile bool g_dma_active;
+
+typedef struct {
+    bool configured;
+    bool enabled;
+    uint16_t threshold;
+    uint8_t ratio;
+} anc_drc_cfg_t;
+
+static anc_drc_cfg_t g_drc_req;
+static anc_drc_cfg_t g_drc_applied;
+
+static uint16_t g_ch_req[4];
+static uint16_t g_ch_applied[4];
+static bool g_ch_override;
+static const u8 g_fade_ch[4] = {
+    AUDIO_ANC_FADE_CH_LFF, AUDIO_ANC_FADE_CH_LFB,
+    AUDIO_ANC_FADE_CH_RFF, AUDIO_ANC_FADE_CH_RFB,
+};
+
+static void anc_dma_isr(void)
+{
+    if (!g_dma_active) { return; }
+    int *cur_ptr = g_dma_irq_buf + ((1 - anc_dma_done_ppflag()) * 2 * (int)ANC_DMA_IRQ_POINTS);
+    icsd_common_ancdma_4ch_cic8(cur_ptr, g_isr_cic[0], g_isr_cic[1],
+                                g_isr_cic[2], g_isr_cic[3], ANC_DMA_IRQ_POINTS);
+    const uint32_t w = __atomic_load_n(&g_ring_w, __ATOMIC_RELAXED);
+    const uint32_t r = __atomic_load_n(&g_ring_r, __ATOMIC_ACQUIRE);
+    if (ANC_DMA_RING_FRAMES - (w - r) < ANC_DMA_CIC8_FRAMES) { return; }
+    for (uint32_t i = 0u; i < ANC_DMA_CIC8_FRAMES; ++i) {
+        const uint32_t slot = (w + i) & ANC_DMA_RING_MASK;
+        for (unsigned ch = 0u; ch < 4u; ++ch) {
+            g_ring[ch][slot] = g_isr_cic[ch][i];
+        }
+    }
+    __atomic_store_n(&g_ring_w, w + ANC_DMA_CIC8_FRAMES, __ATOMIC_RELEASE);
+}
+
+void anc_dma_force_stop_hw(void)
+{
+    if (!g_dma_active) { return; }
+    g_dma_active = false;
+    anc_dma_off();
+    audio_anc_dma_del_output_handler("S40_ANC");
+}
+
+int s40_hal_anc_dma_enable(bool enabled)
+{
+    if (!enabled) { anc_dma_force_stop_hw(); return S40_OK; }
+    if (g_dma_active) { return S40_OK; }
+    if (!s40_br50_anc_can_enable_dma()) { return S40_ERR_STATE; }
+    __atomic_store_n(&g_ring_w, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_ring_r, 0u, __ATOMIC_RELAXED);
+    g_dma_active = true;
+    audio_anc_dma_add_output_handler("S40_ANC", anc_dma_isr);
+    anc_dma_on_double_4ch(ANC_DMA_LREF_LERR, ANC_DMA_RREF_RERR,
+                          g_dma_irq_buf, (int)ANC_DMA_IRQ_POINTS);
+    return S40_OK;
+}
+
+size_t s40_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb,
+                                int16_t *rff, int16_t *rfb, size_t max_frames)
+{
+    if (max_frames == 0u) { return 0u; }
+    const uint32_t w = __atomic_load_n(&g_ring_w, __ATOMIC_ACQUIRE);
+    const uint32_t r = __atomic_load_n(&g_ring_r, __ATOMIC_RELAXED);
+    const uint32_t avail = w - r;
+    const size_t take = avail < max_frames ? (size_t)avail : max_frames;
+    int16_t *const dst[4] = { lff, lfb, rff, rfb };
+    for (size_t i = 0u; i < take; ++i) {
+        const uint32_t slot = (r + (uint32_t)i) & ANC_DMA_RING_MASK;
+        for (unsigned ch = 0u; ch < 4u; ++ch) {
+            if (dst[ch] != NULL) { dst[ch][i] = g_ring[ch][slot]; }
+        }
+    }
+    __atomic_store_n(&g_ring_r, r + (uint32_t)take, __ATOMIC_RELEASE);
+    return take;
+}
+
+int s40_hal_anc_set_channel_gains_q14(uint16_t lff_q14, uint16_t lfb_q14,
+                                      uint16_t rff_q14, uint16_t rfb_q14)
+{
+    if (lff_q14 > ANC_TRANS_MAX_GAIN || lfb_q14 > ANC_TRANS_MAX_GAIN ||
+        rff_q14 > ANC_TRANS_MAX_GAIN || rfb_q14 > ANC_TRANS_MAX_GAIN) {
+        return S40_ERR_ARG;
+    }
+    g_ch_req[0] = lff_q14;
+    g_ch_req[1] = lfb_q14;
+    g_ch_req[2] = rff_q14;
+    g_ch_req[3] = rfb_q14;
+    g_ch_override = true;
+    return S40_OK;
+}
+
+void s40_br50_anc_fade_reset_override(void) { g_ch_override = false; }
+
+void s40_br50_anc_fade_zero(bool send_hw)
+{
+    if (send_hw) { audio_anc_fade(ANC_FADE_ALL, 0u); }
+    memset(g_ch_applied, 0, sizeof(g_ch_applied));
+}
+
+uint16_t s40_br50_anc_fade_max_gain(void)
+{
+    uint16_t max_g = 0u;
+    for (unsigned i = 0u; i < 4u; ++i) {
+        if (g_ch_applied[i] > max_g) { max_g = g_ch_applied[i]; }
+    }
+    return max_g;
+}
+
+void s40_br50_anc_fade_apply(uint8_t applied_mode, uint16_t default_gain)
+{
+    const uint16_t cap = (applied_mode == ANC_TRANSPARENCY) ? ANC_TRANS_MAX_GAIN : ANC_FULL_GAIN;
+    for (unsigned i = 0u; i < 4u; ++i) {
+        uint16_t want = g_ch_override ? g_ch_req[i] : default_gain;
+        if (want > cap) { want = cap; }
+        if (want != g_ch_applied[i]) {
+            audio_anc_fade(g_fade_ch[i], want);
+            g_ch_applied[i] = want;
+        }
+    }
+}
+
+static void drc_fill(anc_core_drc_t *drc, const anc_drc_cfg_t *cfg)
+{
+    drc->bypass = cfg->enabled ? 0u : 1u;
+    drc->threshold = cfg->threshold;
+    drc->ratio = cfg->ratio;
+    drc->mkg = 0u;
+    drc->knee = 64u;
+    drc->att_time = 2u;
+    drc->rls_time = 14u;
+}
+
+int s40_hal_anc_set_anti_shock_drc(bool enabled, uint16_t threshold_10b, uint8_t ratio)
+{
+    if (threshold_10b > 1023u) { threshold_10b = 1023u; }
+    if (ratio < 4u) { ratio = 4u; }
+    g_drc_req.configured = true;
+    g_drc_req.enabled = enabled;
+    g_drc_req.threshold = threshold_10b;
+    g_drc_req.ratio = ratio;
+    return S40_OK;
+}
+
+void s40_br50_anc_drc_apply(void *param_void)
+{
+    audio_anc_t *param = (audio_anc_t *)param_void;
+    if (param == NULL || !g_drc_req.configured) { return; }
+    param->drc_toggle = 1u;
+    param->gains.drc_en = g_drc_req.enabled ? (ANC_DRC_FF_EN | ANC_DRC_TRANS_EN) : 0u;
+    drc_fill(&param->gains.drc_top_ff, &g_drc_req);
+    drc_fill(&param->gains.drc_core_ff, &g_drc_req);
+    drc_fill(&param->gains.drc_top_trans, &g_drc_req);
+    drc_fill(&param->gains.drc_core_trans, &g_drc_req);
+    param->gains.drc_top_fb.bypass = 1u;
+    param->gains.drc_core_fb.bypass = 1u;
+    param->gains.drc_dac_mux.bypass = 1u;
+    g_drc_applied = g_drc_req;
+}
+
+bool s40_br50_anc_drc_needs_reopen(void)
+{
+    if (!g_drc_req.configured) { return false; }
+    return !g_drc_applied.configured ||
+           g_drc_req.enabled != g_drc_applied.enabled ||
+           g_drc_req.threshold != g_drc_applied.threshold ||
+           g_drc_req.ratio != g_drc_applied.ratio;
+}
