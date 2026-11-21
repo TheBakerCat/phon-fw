@@ -19,7 +19,7 @@ static inline float run_bq(const float c[5], float st[2], float x)
     return y;
 }
 
-static void step_sub_block(s40_smart_anc_dsp_t *st)
+static void step_sub_block(s40_smart_anc_dsp_t *st, bool trans_is_on)
 {
     const float inv_n     = 1.0f / (float)SUB_BLOCK_N;
     const float ff_lf     = s40_dsp_sqrtf(st->acc[0] * inv_n);
@@ -90,18 +90,22 @@ static void step_sub_block(s40_smart_anc_dsp_t *st)
     if (st->cfg.speak_to_chat_en != 0u) {
         const float sn     = (float)st->cfg.speak_sens * 0.01f;
         const float inv_sn = 1.0f - sn;
-        const float fb_thr = 0.0008f + (0.0064f * inv_sn * inv_sn);
+        const float fb_thr = 0.0008f + (0.0064f * inv_sn * inv_sn) + (0.060f * st->media_level);
         const float ratio  = (sn <= 0.5f) ? (1.52f - (1.00f * sn)) : (1.02f - (1.48f * (sn - 0.5f)));
-        const bool  voiced = !st->wind_active && !st->hood_active &&
+        const bool  ff_ok  = (st->media_level <= 0.05f) || (ff_talk > (0.002f + (0.010f * st->media_level)));
+        const bool  voiced = !st->wind_active && !st->hood_active && ff_ok &&
                              (fb_talk > fb_thr) && (fb_talk > (ratio * ff_talk));
+        const float ff_hold_thr = 0.003f + (0.010f * inv_sn * inv_sn) + (0.015f * st->media_level);
+        const bool  voiced_hold = trans_is_on && !st->wind_active && !st->hood_active &&
+                                  (ff_talk > ff_hold_thr);
         st->speak_voiced_score = s40_dsp_clampf(
-            st->speak_voiced_score + (voiced ? (SUB_DT_S / 0.14f) : -(SUB_DT_S / 0.45f)),
+            st->speak_voiced_score + (voiced ? (SUB_DT_S / 0.105f) : -(SUB_DT_S / 0.45f)),
             0.0f, 1.0f);
         if (st->speak_voiced_score >= 0.85f && voiced) {
             st->speak_active     = true;
             st->speak_hold_rem_s = (float)st->cfg.speak_hold_s;
         } else if (st->speak_active) {
-            if (voiced) {
+            if (voiced || voiced_hold) {
                 st->speak_hold_rem_s = (float)st->cfg.speak_hold_s;
             } else {
                 st->speak_hold_rem_s -= SUB_DT_S;
@@ -164,7 +168,7 @@ void s40_smart_anc_dsp_process_4ch(s40_smart_anc_dsp_t *st,
         st->sub_cnt++;
         if (st->sub_cnt >= SUB_BLOCK_N) {
             st->sub_cnt = 0u;
-            step_sub_block(st);
+            step_sub_block(st, trans_is_on);
         }
         s40_smart_anc_hum_push(&st->hum, ff_mid, &st->cfg, &st->last_out);
     }

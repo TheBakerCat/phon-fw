@@ -111,6 +111,7 @@ int s40_hal_audio_begin_cue(bool blocking)
 }
 
 void s40_hal_audio_end_cue(void) {}
+int s40_hal_audio_cue_queued_frames(void) { return -1; }
 
 int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames, uint32_t sr_hz, bool blocking)
 {

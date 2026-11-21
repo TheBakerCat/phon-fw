@@ -1,6 +1,7 @@
 /* A2DP graph lifecycle and 64-frame raised-cosine PEQ transitions. */
 #include "peq_internal.h"
 #include "a2dp_balance.h"
+#include "a2dp_player.h"
 #include "graph_trace.h"
 #include "audio_diagnostics.h"
 #include "audio_profile.h"
@@ -28,23 +29,11 @@ static s40_peq_dac_event_t g_first_dac_event;
 
 static bool read_dac_event(s40_peq_dac_event_t *out, const s40_peq_dac_event_t *event)
 {
-    if (out == NULL || !g_peq.initialized || os_mutex_pend(&g_peq.mutex, 1) != 0) {
-        return false;
-    }
-    *out = *event;
-    os_mutex_post(&g_peq.mutex);
-    return true;
+    if (out == NULL || !g_peq.initialized || os_mutex_pend(&g_peq.mutex, 1) != 0) { return false; }
+    *out = *event; os_mutex_post(&g_peq.mutex); return true;
 }
-
-bool s40_hal_eq_dac_event(s40_peq_dac_event_t *out)
-{
-    return read_dac_event(out, &g_dac_event);
-}
-
-bool s40_hal_eq_dac_first(s40_peq_dac_event_t *out)
-{
-    return read_dac_event(out, &g_first_dac_event);
-}
+bool s40_hal_eq_dac_event(s40_peq_dac_event_t *out) { return read_dac_event(out, &g_dac_event); }
+bool s40_hal_eq_dac_first(s40_peq_dac_event_t *out) { return read_dac_event(out, &g_first_dac_event); }
 #endif
 
 static void peq_blend(int32_t *pcm, unsigned frames, unsigned active, unsigned next)
@@ -94,6 +83,17 @@ static void peq_measure_pcm(s40_eq_pcm_diag_t *meter, const int32_t *pcm, unsign
 }
 #endif
 
+static void peq_note_peak(const int32_t *pcm, unsigned frames)
+{
+    const unsigned step = (frames >= 4u) ? (frames >> 2u) : 1u;
+    int32_t pk = 0;
+    for (unsigned i = 0u; i < frames; i += step) {
+        int32_t l = pcm[i * 2u], r = pcm[i * 2u + 1u];
+        if (l < 0) { l = -l; } if (r < 0) { r = -r; } if (l > pk) { pk = l; } if (r > pk) { pk = r; }
+    }
+    int32_t q15 = pk >> 8; s40_br50_a2dp_note_pcm_peak(q15 > 32767 ? 32767u : (uint16_t)q15);
+}
+
 void s40_peq_process_frame(struct stream_frame *frame, bool balance,
                            struct s40_peq_job_timing *worker)
 {
@@ -133,15 +133,14 @@ void s40_peq_process_frame(struct stream_frame *frame, bool balance,
     (void)s40_br50_sample_dac_queue(&g_peq.dac_before);
 #endif
     if (g_peq.bank[g_peq.active].eq[0] == NULL && !g_peq.prepared && g_peq.fade == 0u) {
-        g_peq.frames_processed += frames;
+        g_peq.frames_processed += frames; peq_note_peak(pcm, frames);
         const int dac_after = s40_br50_sample_dac_queue(&g_peq.dac_after);
 #ifdef S40_AUDIO_TRACE
         if (balance) { s40_graph_trace_dac(dac_after); }
 #else
         (void)dac_after;
 #endif
-        os_mutex_post(&g_peq.mutex);
-        return;
+        os_mutex_post(&g_peq.mutex); return;
     }
 #ifdef S40_AUDIO_TRACE
     const unsigned long frame_start = jiffies_usec();
@@ -234,7 +233,7 @@ void s40_peq_process_frame(struct stream_frame *frame, bool balance,
 #else
     (void)s40_br50_sample_dac_queue(&g_peq.dac_after);
 #endif
-    os_mutex_post(&g_peq.mutex);
+    peq_note_peak(pcm, frames); os_mutex_post(&g_peq.mutex);
 }
 
 static void peq_handle_frame(struct stream_iport *iport, struct stream_note *note)

@@ -55,7 +55,7 @@ static struct dac_platform_data g_s40_dac_pdata = {
     .mute_delay_time = 20u,
     .mute_delay_isel = 1u,
     .fast_close      = 0u,
-    .dma_buf_time_ms = 50u,
+    .dma_buf_time_ms = 80u,
     .max_sample_rate = 96000u,
 };
 
@@ -104,12 +104,7 @@ void s40_br50_audio_poll_diag(void (*log_line)(const char *, ...))
 
 void dac_power_on_hook(void)  { dev_mem_exit_low_power(DEV_DAC, DEV_MODE_PSD); }
 void dac_power_off_hook(void) { dev_mem_enter_low_power(DEV_DAC, DEV_MODE_PSD); }
-
-void audio_dac_ch_mute_notify(u8 mute_state, u8 step)
-{
-    (void)mute_state;
-    (void)step;
-}
+void audio_dac_ch_mute_notify(u8 mute_state, u8 step) { (void)mute_state; (void)step; }
 
 extern void s40_boot_diag_stage(uint8_t stage, const char *label);
 
@@ -195,7 +190,7 @@ static int cue_open_channel(uint32_t sr_hz)
     if (g_cue.dac_rate < 8000 || g_cue.dac_rate > 96000) { return S40_ERR_STATE; }
     /* Follow SDK audio_cvp_demo.c: new_channel -> set_attr -> channel_start (no premature dac_start) */
     if (audio_dac_new_channel(&dac_hdl, &g_cue.ch) != 0) { return S40_ERR_IO; }
-    struct audio_dac_channel_attr attr = { .write_mode = WRITE_MODE_BLOCK, .delay_time = 50u, .protect_time = 8u };
+    struct audio_dac_channel_attr attr = { .write_mode = WRITE_MODE_BLOCK, .delay_time = 75u, .protect_time = 8u };
     audio_dac_channel_set_attr(&g_cue.ch, &attr);
     (void)audio_dac_set_volume(&dac_hdl, 1u);
     audio_dac_channel_start(&g_cue.ch);
@@ -299,6 +294,12 @@ void s40_hal_audio_end_cue(void)
     os_mutex_post(&g_dac_lock);
 }
 
+int s40_hal_audio_cue_queued_frames(void)
+{
+    if (!g_cue.open) { return (int)g_cue.prefill_frames; }
+    const int len = audio_dac_channel_data_len(&g_cue.ch);
+    return (len >= 0 && g_cue.dac_rate > 0) ? (int)(((int64_t)len * 48000) / g_cue.dac_rate) : -1;
+}
 int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames,
                                 uint32_t sr_hz, bool blocking)
 {
@@ -342,8 +343,5 @@ int s40_br50_audio_shutdown(void)
 uint32_t s40_hal_eq_output_rate(void)
 {
     s40_eq_diag_t diag;
-    if (s40_hal_eq_diagnostics(&diag) && diag.sample_rate_hz != 0u) {
-        return diag.sample_rate_hz;
-    }
-    return S40_A2DP_RENDER_RATE_HZ;
+    return (s40_hal_eq_diagnostics(&diag) && diag.sample_rate_hz != 0u) ? diag.sample_rate_hz : S40_A2DP_RENDER_RATE_HZ;
 }

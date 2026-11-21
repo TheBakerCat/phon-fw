@@ -33,6 +33,7 @@ void s40_br50_a2dp_volume_init(void);
 void s40_br50_a2dp_phone_volume(uint32_t volume, bool stream_open);
 void s40_br50_a2dp_step_volume(bool increase, bool stream_open);
 void s40_br50_a2dp_sync_volume(void);
+void s40_br50_a2dp_note_pcm_peak(uint16_t peak_q15);
 void s40_br50_hfp_set_level(uint32_t level, bool stream_open);
 void s40_br50_hfp_nudge_level(bool increase, bool stream_open);
 void s40_br50_hfp_sync_volume(void);

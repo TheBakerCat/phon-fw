@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "system/includes.h"
+#include "asm/audio_common.h"
+#include "clock_manager.h"
 #include "media/anc.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/types.h"
@@ -28,6 +30,8 @@ static volatile uint32_t g_ring_w;
 static volatile uint32_t g_ring_r;
 static volatile bool g_dma_active;
 static bool g_dma_handler_registered;
+static bool g_anc_clk_held;
+static bool g_fit_clk_held;
 
 typedef struct {
     bool configured;
@@ -68,10 +72,12 @@ static void anc_dma_isr(void)
 
 void anc_dma_force_stop_hw(void)
 {
-    if (!g_dma_active) { return; }
-    g_dma_active = false;
-    __asm__ volatile("csync" ::: "memory");
-    anc_dma_off();
+    if (g_dma_active) {
+        g_dma_active = false;
+        __asm__ volatile("csync" ::: "memory");
+        anc_dma_off();
+    }
+    if (g_anc_clk_held) { clock_free("s40_anc"); g_anc_clk_held = false; }
 }
 
 int s40_hal_anc_dma_enable(bool enabled)
@@ -79,6 +85,7 @@ int s40_hal_anc_dma_enable(bool enabled)
     if (!enabled) { anc_dma_force_stop_hw(); return S40_OK; }
     if (g_dma_active) { return S40_OK; }
     if (!s40_br50_anc_can_enable_dma()) { return S40_ERR_STATE; }
+    if (!g_anc_clk_held) { clock_alloc("s40_anc", 128000000u); g_anc_clk_held = true; }
     g_ring_w = 0u;
     g_ring_r = 0u;
     __asm__ volatile("csync" ::: "memory");
@@ -205,4 +212,21 @@ bool s40_br50_anc_drc_needs_reopen(void)
            g_drc_req.enabled != g_drc_applied.enabled ||
            g_drc_req.threshold != g_drc_applied.threshold ||
            g_drc_req.ratio != g_drc_applied.ratio;
+}
+
+void s40_hal_anc_set_dac_cmp_enabled(bool enabled)
+{
+    if (!enabled) {
+        if (!g_fit_clk_held) { clock_alloc("s40_fit", 160000000u); g_fit_clk_held = true; }
+    } else if (g_fit_clk_held) {
+        clock_free("s40_fit");
+        g_fit_clk_held = false;
+    }
+    audio_common_param_t *common = audio_common_get_param();
+    const audio_anc_t *param = (const audio_anc_t *)s40_br50_anc_param_ptr();
+    if (common == NULL || param == NULL) { return; }
+    audio_dac_cic_t cic = common->cic;
+    cic.en = (enabled && param->mode != ANC_OFF) ? 1u : 0u;
+    audio_common_dac_cic_set(&cic);
+    audio_common_dac_cic_update();
 }

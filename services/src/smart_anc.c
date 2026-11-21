@@ -188,6 +188,7 @@ bool s40_smart_anc_tick(uint32_t now_ms)
     else if (g_smart.dma_on) { (void)s40_hal_anc_dma_enable(false); g_smart.dma_on = false; }
 
     bool anc_on = (mode == S40_ANC_ON || mode == S40_ANC_ADAPTIVE), trans_on = (mode == S40_ANC_TRANSPARENCY);
+    s40_smart_anc_dsp_set_media_level(&g_smart.dsp, s40_hal_audio_get_playback_level_q15());
     bool fit_run = s40_fit_calib_is_running();
     size_t chunks = 0u;
     if (g_smart.dma_on) {

@@ -120,6 +120,7 @@ typedef struct {
     float               hood_env;
     float               speak_voiced_score;
     float               speak_hold_rem_s;
+    float               media_level;
     float               prev_ff_hood_lp;
     float               acc[10];
     uint32_t            sub_cnt;
@@ -176,6 +177,7 @@ typedef struct {
 void s40_smart_anc_dsp_cfg_defaults(s40_smart_anc_cfg_t *cfg);
 void s40_smart_anc_dsp_init(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *cfg);
 void s40_smart_anc_dsp_set_cfg(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *cfg);
+void s40_smart_anc_dsp_set_media_level(s40_smart_anc_dsp_t *st, uint16_t level_q15);
 void s40_smart_anc_dsp_process_4ch(s40_smart_anc_dsp_t *st,
                                    const int16_t *lff, const int16_t *lfb,
                                    const int16_t *rff, const int16_t *rfb,

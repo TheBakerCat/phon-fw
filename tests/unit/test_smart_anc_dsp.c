@@ -134,15 +134,10 @@ static void test_wind_and_hood_and_trans(void)
 
 static void test_hum_tracker_and_speak_to_chat(void)
 {
-    s40_smart_anc_cfg_t cfg;
-    s40_smart_anc_dsp_t st;
-    s40_smart_anc_out_t out;
+    s40_smart_anc_cfg_t cfg; s40_smart_anc_dsp_t st; s40_smart_anc_out_t out;
     s40_smart_anc_dsp_cfg_defaults(&cfg);
-    cfg.hum_interval_ms = 80u;
-    cfg.hum_max_boost_db_x10 = 45u;
-    cfg.hum_q_x10 = 70u;
-    cfg.speak_to_chat_en = 1u;
-    cfg.speak_hold_s = 2u;
+    cfg.hum_interval_ms = 80u; cfg.hum_max_boost_db_x10 = 45u; cfg.hum_q_x10 = 70u;
+    cfg.speak_to_chat_en = 1u; cfg.speak_hold_s = 2u;
     s40_smart_anc_dsp_init(&st, &cfg);
 
     /* 127 Hz off-bin tonal hum on FF -> parabolic FFT lock < 2 Hz error */
@@ -167,11 +162,16 @@ static void test_hum_tracker_and_speak_to_chat(void)
     feed_tone_4ch(&st, 220.0, 0.0, 0.25, 0.0, 0.25, 1172u, true, false, &out);
     CHECK_TRUE(!out.speak_active, "Short FB tap does not trigger speak-to-chat");
 
-    /* Sustained voiced occlusion FB >> FF (300 ms) triggers & holds 2 s */
+    /* Sustained voiced occlusion FB >> FF (300 ms) triggers, FF speech slides hold, silence releases */
     feed_tone_4ch(&st, 220.0, 0.01, 0.20, 0.01, 0.20, 14000u, true, false, &out);
     CHECK_TRUE(out.speak_active, "Sustained FB occlusion triggers speak-to-chat");
+    feed_tone_4ch(&st, 220.0, 0.06, 0.0, 0.06, 0.0, 46875u * 2u + 8000u, false, true, &out);
+    CHECK_TRUE(out.speak_active, "Ongoing FF speech slides Transparency hold");
     feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u * 2u + 5000u, false, true, &out);
     CHECK_TRUE(!out.speak_active, "Speak-to-chat releases after hold");
+    s40_smart_anc_dsp_set_media_level(&st, 28000u);
+    feed_tone_4ch(&st, 220.0, 0.0, 0.045, 0.0, 0.045, 14000u, true, false, &out);
+    CHECK_TRUE(!out.speak_active, "Loud media leakage does not self-trigger");
 }
 
 static void test_fit_calib_and_stage1_peq(void)

@@ -140,7 +140,10 @@ int s40_hal_anc_set_anti_shock_drc(bool enabled, uint16_t threshold_10b, uint8_t
 int s40_hal_anc_set_overlay(const s40_anc_overlay_t *overlay);
 int s40_hal_anc_dma_enable(bool enabled);
 size_t s40_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb, int16_t *rff, int16_t *rfb, size_t max_frames);
+void s40_hal_anc_set_dac_cmp_enabled(bool enabled);
 void s40_hal_audio_set_media_duck_pct(uint8_t duck_pct);
+int s40_hal_audio_cue_queued_frames(void);
+uint16_t s40_hal_audio_get_playback_level_q15(void);
 
 #ifdef __cplusplus
 }

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "s40/hal/audio_hw.h"
+#include "s40/hal/pm.h"
 
 #include "system/includes.h"
 #include "btstack/avctp_user.h"
@@ -23,6 +24,8 @@ static _Atomic int g_media_volume = S40_MEDIA_VOLUME_MAX;
 static _Atomic int g_media_max_volume = S40_MEDIA_VOLUME_MAX;
 static _Atomic int g_call_volume = 8;
 static _Atomic uint8_t g_media_duck_pct = 0u;
+static _Atomic uint16_t g_pcm_peak_q15 = 0u;
+static _Atomic uint32_t g_pcm_peak_ms = 0u;
 
 s16 app_audio_get_volume(u8 state)
 {
@@ -88,6 +91,29 @@ void s40_hal_audio_set_media_duck_pct(uint8_t duck_pct)
     for (size_t i = 0u; i < sizeof(k_media_nodes) / sizeof(k_media_nodes[0]); ++i) {
         sync_node_volume(k_media_nodes[i], APP_AUDIO_STATE_MUSIC);
     }
+}
+
+void s40_br50_a2dp_note_pcm_peak(uint16_t peak_q15)
+{
+    uint16_t prev = atomic_load(&g_pcm_peak_q15);
+    uint16_t next = (peak_q15 >= prev) ? (uint16_t)((prev + peak_q15) >> 1u)
+                                       : (uint16_t)(((uint32_t)prev * 7u + peak_q15) >> 3u);
+    atomic_store(&g_pcm_peak_q15, next);
+    atomic_store(&g_pcm_peak_ms, s40_hal_uptime_ms());
+}
+
+uint16_t s40_hal_audio_get_playback_level_q15(void)
+{
+    if ((s40_hal_uptime_ms() - atomic_load(&g_pcm_peak_ms)) > 250u) { return 0u; }
+    uint32_t pk = atomic_load(&g_pcm_peak_q15);
+    int vol = atomic_load(&g_media_volume);
+    if (vol <= 0 || pk == 0u) { return 0u; }
+    if (vol > S40_MEDIA_VOLUME_MAX) { vol = S40_MEDIA_VOLUME_MAX; }
+    uint32_t duck = atomic_load(&g_media_duck_pct);
+    if (duck > 90u) { duck = 90u; }
+    uint32_t scaled = (pk * (uint32_t)vol * (uint32_t)vol * (100u - duck)) /
+                      ((uint32_t)S40_MEDIA_VOLUME_MAX * S40_MEDIA_VOLUME_MAX * 100u);
+    return (scaled > 32767u) ? 32767u : (uint16_t)scaled;
 }
 
 void s40_br50_a2dp_sync_volume(void)

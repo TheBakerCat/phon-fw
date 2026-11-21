@@ -155,5 +155,7 @@ bool s40_sim_anc_get_overlay(s40_anc_overlay_t *out)
     return g_sim_anc.overlay_set;
 }
 
+void s40_hal_anc_set_dac_cmp_enabled(bool enabled) { (void)enabled; }
+uint16_t s40_hal_audio_get_playback_level_q15(void) { return 0u; }
 bool s40_sim_anc_is_dma_enabled(void) { return g_sim_anc.dma_enabled; }
 uint8_t s40_sim_audio_get_media_duck_pct(void) { return g_sim_anc.media_duck_pct; }

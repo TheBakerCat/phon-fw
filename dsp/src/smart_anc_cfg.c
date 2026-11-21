@@ -93,6 +93,12 @@ void s40_smart_anc_dsp_init(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *
     st->last_out.hum_q = (float)st->cfg.hum_q_x10 * 0.1f;
 }
 
+void s40_smart_anc_dsp_set_media_level(s40_smart_anc_dsp_t *st, uint16_t level_q15)
+{
+    if (st == NULL) { return; }
+    st->media_level = s40_dsp_clampf((float)level_q15 / 32768.0f, 0.0f, 1.0f);
+}
+
 void s40_smart_anc_compute_out(const s40_smart_anc_dsp_t *st, bool anc_is_on,
                                bool trans_is_on, s40_smart_anc_out_t *out)
 {
