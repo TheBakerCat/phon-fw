@@ -39,6 +39,7 @@ uint32_t s40_audio_router_get_sample_rate_hz(void);
 uint8_t s40_audio_router_get_bit_depth(void);
 uint16_t s40_audio_router_resolve_uuid(const char *scene_name);
 int s40_audio_router_sync_peq(uint32_t sample_rate_hz);
+int s40_audio_router_set_fit_comp(float boost_l_db, float boost_r_db, bool enabled);
 
 /* Audio Cue Player Service */
 int s40_cues_play(s40_cue_id_t id, bool blocking);

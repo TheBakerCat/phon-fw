@@ -13,13 +13,25 @@
 #include "s40/services/bt_audio_mgr.h"
 #include "s40/services/crash_store.h"
 #include "s40/services/ota_dualbank.h"
+#include "s40/services/smart_anc.h"
 #include "s40/services/smart_sleep.h"
 #include "s40/services/usb_console.h"
 #include "s40/sim/sim_harness.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+extern size_t s40_sim_anc_push_dma_4ch(const int16_t *lff, const int16_t *lfb,
+                                       const int16_t *rff, const int16_t *rfb, size_t frames);
+extern size_t s40_sim_anc_feed_synth_4ch(size_t frames, int16_t amp, float freq_hz);
+extern void   s40_sim_anc_get_channel_gains_q14(uint16_t *lff, uint16_t *lfb,
+                                                uint16_t *rff, uint16_t *rfb);
+extern bool   s40_sim_anc_get_drc(uint16_t *threshold_10b, uint8_t *ratio);
+extern bool   s40_sim_anc_get_overlay(s40_anc_overlay_t *out);
+extern bool   s40_sim_anc_is_dma_enabled(void);
+extern uint8_t s40_sim_audio_get_media_duck_pct(void);
 
 #define CHECK(cond, msg)                                                      \
     do {                                                                      \
@@ -384,6 +396,11 @@ static void test_get_capabilities_0x05(void)
     const uint64_t feats = (uint64_t)s40_wire_rd_le32(&rsp[16]) |
                            ((uint64_t)s40_wire_rd_le32(&rsp[20]) << 32);
     CHECK(feats == S40_S40_FEATURE_FLAGS, "GET_CAPABILITIES feature_flags match");
+    CHECK((feats & S40_CAP_FEAT_ANC_ADAPTIVE) != 0ULL &&
+          (feats & S40_CAP_FEAT_ANC_WIND_CANCEL) != 0ULL &&
+          (feats & S40_CAP_FEAT_QUIET_ROOM_ANC) != 0ULL &&
+          (feats & S40_CAP_FEAT_TRANSPARENCY_PROFILES) != 0ULL,
+          "Smart ANC v2 capability bits enabled");
     uint8_t extra = 1u;
     CHECK(exec_cmd(41u, S40_OP_GET_CAPABILITIES, &extra, 1u, rsp, &rlen) != 0 &&
           rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "GET_CAPABILITIES rejects payload");
@@ -456,6 +473,216 @@ static void test_staged_gatt_ota_offload_and_backpressure(void)
     s40_ota_set_require_signature(true);
 }
 
+static void test_smart_anc_and_fit_calib_0x21_0x24(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    CHECK(s40_bsp_init() == 0, "BSP init for Smart ANC");
+    CHECK(s40_audio_router_init() == 0, "Audio router init for Smart ANC");
+    s40_gatt_router_reset();
+
+    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+
+    /* 0x22 GET_CFG default 24B */
+    CHECK(exec_cmd(60u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_SMART_ANC_CFG_WIRE_BYTES &&
+          rsp[8] == S40_QUIET_MODE_AUTO && rsp[13] == 35u,
+          "GET_CFG returns 24B default Smart ANC config");
+
+    /* 0x21 SET_CFG validation + round-trip */
+    uint8_t cfg[S40_SMART_ANC_CFG_WIRE_BYTES];
+    memcpy(cfg, &rsp[8], sizeof(cfg));
+    CHECK(exec_cmd(61u, S40_OP_SMART_ANC_SET_CFG, cfg, 23u, rsp, &rlen) != 0 &&
+          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "SET_CFG rejects short payload");
+
+    cfg[0] = 5u;
+    CHECK(exec_cmd(62u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) != 0 &&
+          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "SET_CFG rejects invalid quiet_room_mode");
+
+    cfg[0] = S40_QUIET_MODE_MANUAL_GEEK;
+    s40_wire_wr_le16(&cfg[1], 12000u);
+    s40_wire_wr_le16(&cfg[3], 8000u);
+    cfg[6] = S40_WIND_MODE_MANUAL_CUT;
+    cfg[8] = S40_HOOD_MODE_ON;
+    cfg[17] = S40_TRANS_PROFILE_VOICE_BOOST;
+    s40_wire_wr_le16(&cfg[18], 19661u);
+    cfg[20] = 1u; cfg[22] = 4u; cfg[23] = 65u;
+    CHECK(exec_cmd(63u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0 &&
+          rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_SMART_ANC_CFG_WIRE_BYTES &&
+          s40_wire_rd_le16(&rsp[9]) == 12000u && rsp[25] == S40_TRANS_PROFILE_VOICE_BOOST,
+          "SET_CFG round-trips Geek + VoiceBoost + SpeakToChat");
+
+    /* 0x02 SET_ANC_MODE(ADAPTIVE) switches quiet_room_mode back to AUTO */
+    uint8_t anc_adapt[3] = {(uint8_t)S40_ANC_ADAPTIVE, (uint8_t)S40_ANC_DEPTH_DEEP, 1u};
+    CHECK(exec_cmd(64u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "SET_ANC_MODE ADAPTIVE");
+    CHECK(exec_cmd(65u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[8] == S40_QUIET_MODE_AUTO, "ADAPTIVE switches quiet_room_mode to AUTO");
+
+    /* 0x23 GET_TELEM 24B */
+    CHECK(exec_cmd(66u, S40_OP_SMART_ANC_GET_TELEM, NULL, 0u, rsp, &rlen) == 0 &&
+          rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_SMART_ANC_TELEM_WIRE_BYTES,
+          "GET_TELEM returns 24B payload");
+
+    /* 0x24 FIT_CALIB_CMD */
+    uint8_t anc_off[3] = {(uint8_t)S40_ANC_OFF, (uint8_t)S40_ANC_DEPTH_DEEP, 0u};
+    CHECK(exec_cmd(67u, S40_OP_SET_ANC_MODE, anc_off, 3u, rsp, &rlen) == 0, "ANC_OFF");
+    uint8_t fit_req[4] = {S40_FIT_ACT_CAPTURE_REF, 1u, 40u, 0u};
+    CHECK(exec_cmd(68u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_FIT_CALIB_RSP_WIRE_BYTES &&
+          rsp[8] == S40_FIT_STATE_ANC_REQUIRED,
+          "FIT_CALIB CAPTURE_REF requires ANC_ON (state=5)");
+
+    CHECK(exec_cmd(69u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "ANC ADAPTIVE ON");
+    fit_req[0] = S40_FIT_ACT_RUN_CHECK;
+    CHECK(exec_cmd(70u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == S40_FIT_STATE_REF_MISSING,
+          "FIT_CALIB RUN_CHECK without reference returns REF_MISSING (state=6)");
+
+    fit_req[0] = S40_FIT_ACT_SET_COMP_CFG; fit_req[1] = 0u; fit_req[2] = 35u;
+    CHECK(exec_cmd(71u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          (rsp[9] & S40_FIT_RSP_FLAG_COMP_ENABLED) == 0u && rsp[10] == 35u,
+          "FIT_CALIB SET_COMP_CFG updates comp_enabled & max_boost_db_x10");
+
+    /* Smart ANC USB CLI sanity */
+    char cli_out[256];
+    CHECK(s40_usb_console_handle_command("anc smart qr quiet", cli_out, sizeof(cli_out)) == 0 &&
+          strstr(cli_out, "SMART") != NULL, "CLI anc smart qr quiet");
+    CHECK(s40_usb_console_handle_command("anc hum off", cli_out, sizeof(cli_out)) == 0 &&
+          strstr(cli_out, "HUM en=0") != NULL, "CLI anc hum off");
+    CHECK(s40_usb_console_handle_command("anc fit reset", cli_out, sizeof(cli_out)) == 0 &&
+          strstr(cli_out, "FIT state=0") != NULL, "CLI anc fit reset");
+}
+
+static void pump_fit_probe_ms(uint32_t *now_ms, uint32_t total_ms, float l_scale, float r_scale)
+{
+    int16_t lr[960 * 2], lff[960], lfb[960], rff[960], rfb[960];
+    uint32_t idx = 0u;
+    for (uint32_t t = 0u; t < total_ms; t += 20u) {
+        s40_fit_dsp_synth_probe_stereo(idx, S40_SMART_ANC_FS_HZ, lr, 938u);
+        idx += 938u;
+        for (size_t i = 0u; i < 938u; i++) {
+            lff[i] = 0; rff[i] = 0;
+            lfb[i] = (int16_t)((float)lr[2u * i] * l_scale);
+            rfb[i] = (int16_t)((float)lr[2u * i + 1u] * r_scale);
+        }
+        (void)s40_sim_anc_push_dma_4ch(lff, lfb, rff, rfb, 938u);
+        *now_ms += 20u;
+        s40_sim_set_uptime_ms(*now_ms);
+        (void)s40_smart_anc_tick(*now_ms);
+    }
+}
+
+static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    CHECK(s40_bsp_init() == 0 && s40_audio_router_init() == 0, "Init for Smart ANC DMA e2e");
+    s40_gatt_router_reset();
+
+    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+    uint8_t anc_adapt[3] = {(uint8_t)S40_ANC_ADAPTIVE, (uint8_t)S40_ANC_DEPTH_DEEP, 1u};
+    CHECK(exec_cmd(80u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "ADAPTIVE ON");
+
+    uint32_t now_ms = 100u;
+    s40_sim_set_uptime_ms(now_ms);
+    (void)s40_smart_anc_tick(now_ms);
+    CHECK(s40_sim_anc_is_dma_enabled(), "DMA enabled during ANC_ADAPTIVE");
+
+    /* 1. Hum Tracker locks onto 120 Hz tone + sets FB[5] overlay */
+    uint32_t hum_sample = 0u;
+    int16_t hff[960], hfb[960];
+    for (int i = 0; i < 40; i++) {
+        const float w = 2.0f * 3.14159265f * 120.0f / (float)S40_SMART_ANC_FS_HZ;
+        for (size_t k = 0u; k < 938u; k++) {
+            int16_t v = (int16_t)(4500.0f * sinf(w * (float)(hum_sample + k)));
+            hff[k] = v; hfb[k] = (int16_t)(v / 4);
+        }
+        hum_sample += 938u;
+        (void)s40_sim_anc_push_dma_4ch(hff, hfb, hff, hfb, 938u);
+        now_ms += 20u;
+        s40_sim_set_uptime_ms(now_ms);
+        (void)s40_smart_anc_tick(now_ms);
+    }
+    CHECK(exec_cmd(81u, S40_OP_SMART_ANC_GET_TELEM, NULL, 0u, rsp, &rlen) == 0, "GET_TELEM hum");
+    uint16_t hum_hz = s40_wire_rd_le16(&rsp[16]);
+    uint8_t flags = rsp[19];
+    uint32_t dma_cnt = s40_wire_rd_le32(&rsp[28]);
+    s40_anc_overlay_t ov;
+    CHECK((flags & S40_SMART_ANC_FLAG_HUM_ACTIVE) != 0u && hum_hz >= 110u && hum_hz <= 130u &&
+          dma_cnt > 10000u && s40_sim_anc_get_overlay(&ov) && ov.fb_extra[0][0].enabled,
+          "Hum tracker locked ~120 Hz and pushed FB[5] overlay");
+
+    /* 2. Transparency Voice Boost & Custom Gain */
+    uint8_t anc_trans[3] = {(uint8_t)S40_ANC_TRANSPARENCY, (uint8_t)S40_ANC_DEPTH_DEEP, 0u};
+    CHECK(exec_cmd(82u, S40_OP_SET_ANC_MODE, anc_trans, 3u, rsp, &rlen) == 0, "TRANS ON");
+    CHECK(exec_cmd(83u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0, "GET_CFG");
+    uint8_t cfg[S40_SMART_ANC_CFG_WIRE_BYTES];
+    memcpy(cfg, &rsp[8], sizeof(cfg));
+    cfg[17] = S40_TRANS_PROFILE_VOICE_BOOST;
+    CHECK(exec_cmd(84u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0, "SET VOICE_BOOST");
+    now_ms += 120u; s40_sim_set_uptime_ms(now_ms);
+    (void)s40_smart_anc_tick(now_ms);
+    uint16_t g_lff = 0u, g_lfb = 0u, g_rff = 0u, g_rfb = 0u;
+    s40_sim_anc_get_channel_gains_q14(&g_lff, &g_lfb, &g_rff, &g_rfb);
+    CHECK(g_lff == 19661u && s40_sim_anc_get_overlay(&ov) &&
+          ov.trans_extra[0][0].enabled && ov.trans_extra[0][1].enabled && ov.trans_extra[0][2].enabled,
+          "Transparency VOICE_BOOST sets 120% gain and TRANS[7..9] overlay");
+
+    /* 3. Fit Calibration: CAPTURE_REF -> RUN_CHECK (L leak 0.45x, R sealed 1.0x) -> per-ear PEQ */
+    CHECK(exec_cmd(85u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "Back to ADAPTIVE");
+    now_ms += 20u; s40_sim_set_uptime_ms(now_ms);
+    (void)s40_smart_anc_tick(now_ms);
+    uint8_t fit_req[4] = {S40_FIT_ACT_CAPTURE_REF, 1u, 40u, 0u};
+    CHECK(exec_cmd(86u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == S40_FIT_STATE_CAPTURING_REF, "CAPTURE_REF started");
+    now_ms += 20u; s40_sim_set_uptime_ms(now_ms);
+    (void)s40_smart_anc_tick(now_ms);
+    pump_fit_probe_ms(&now_ms, 960u, 1.0f, 1.0f);
+    fit_req[0] = S40_FIT_ACT_GET_STATUS;
+    CHECK(exec_cmd(87u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == S40_FIT_STATE_READY && (rsp[9] & S40_FIT_RSP_FLAG_REF_VALID) != 0u,
+          "CAPTURE_REF finished READY with ref_valid");
+
+    fit_req[0] = S40_FIT_ACT_RUN_CHECK;
+    CHECK(exec_cmd(88u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == S40_FIT_STATE_CHECKING, "RUN_CHECK started");
+    now_ms += 20u; s40_sim_set_uptime_ms(now_ms);
+    (void)s40_smart_anc_tick(now_ms);
+    pump_fit_probe_ms(&now_ms, 960u, 0.45f, 1.0f);
+    fit_req[0] = S40_FIT_ACT_GET_STATUS;
+    CHECK(exec_cmd(89u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == S40_FIT_STATE_READY && rsp[11] < rsp[12] && rsp[18] > 0u && rsp[19] == 0u,
+          "RUN_CHECK detects Left leak & applies asymmetric L>0 / R=0 Fit PEQ boost");
+    float slot_l[5], slot_r[5];
+    CHECK(s40_sim_eq_get_slot(10u, slot_l, slot_r) == 0 && slot_l[0] != slot_r[0],
+          "Hardware PEQ slot 10 differs L vs R after asymmetric Fit compensation");
+
+    /* 4. Speak-to-Chat temporary Transparency + media ducking + clean restore */
+    cfg[20] = 1u; cfg[21] = 80u; cfg[22] = 2u; cfg[23] = 75u;
+    CHECK(exec_cmd(90u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0, "Enable Speak-to-Chat");
+    int16_t z[64], voice[64];
+    memset(z, 0, sizeof(z));
+    for (size_t i = 0u; i < 64u; i++) {
+        voice[i] = (int16_t)(8000.0f * sinf(2.0f * 3.14159265f * 250.0f * (float)i / 46875.0f));
+    }
+    for (int t = 0; t < 250; t += 20) {
+        for (int c = 0; c < 14; c++) { (void)s40_sim_anc_push_dma_4ch(z, voice, z, voice, 64u); }
+        now_ms += 20u; s40_sim_set_uptime_ms(now_ms);
+        (void)s40_smart_anc_tick(now_ms);
+    }
+    CHECK(s40_anc_get_mode() == S40_ANC_TRANSPARENCY && s40_sim_audio_get_media_duck_pct() == 75u,
+          "Speak-to-Chat switched to Transparency + 75% media duck");
+    for (int t = 0; t < 2400; t += 20) {
+        for (int c = 0; c < 14; c++) { (void)s40_sim_anc_push_dma_4ch(z, z, z, z, 64u); }
+        now_ms += 20u; s40_sim_set_uptime_ms(now_ms);
+        (void)s40_smart_anc_tick(now_ms);
+    }
+    CHECK(s40_anc_get_mode() == S40_ANC_ADAPTIVE && s40_sim_audio_get_media_duck_pct() == 0u,
+          "Speak-to-Chat restored ANC_ADAPTIVE + 0% duck after 2s hold");
+}
+
 int main(void)
 {
     test_crc_and_error_framing();
@@ -465,6 +692,8 @@ int main(void)
     test_peq_unavailable_does_not_break_audio();
     test_get_capabilities_0x05();
     test_staged_gatt_ota_offload_and_backpressure();
+    test_smart_anc_and_fit_calib_0x21_0x24();
+    test_smart_anc_dma_fit_hum_voice_and_speak();
     printf("PASS: test_gatt_proto\n");
     return 0;
 }

@@ -11,11 +11,13 @@
 #include "s40/app/headset_app.h"
 #include "s40/bsp/board.h"
 #include "s40/proto/gatt_router.h"
+#include "s40/proto/smart_anc_wire.h"
 #include "s40/services/anc_mgr.h"
 #include "s40/services/audio_router.h"
 #include "s40/services/battery.h"
 #include "s40/services/bt_audio_mgr.h"
 #include "s40/services/ota_dualbank.h"
+#include "s40/services/smart_anc.h"
 #include "s40/services/smart_sleep.h"
 #include "s40/services/usb_console.h"
 #include "s40/hal/adc.h"
@@ -23,11 +25,37 @@
 #include "s40/hal/pm.h"
 #include "s40/hal/types.h"
 
+#define S40_SMART_ANC_TICK_INTERVAL_MS  10u
 #define S40_IMU_TICK_INTERVAL_MS        20u
 #define S40_BATTERY_TICK_INTERVAL_MS    1000u
-static uint32_t g_last_imu_tick_ms = 0u;
-static uint32_t g_last_bat_tick_ms = 0u;
-static bool     g_boot_pwr_held    = false;
+static uint32_t g_last_smart_anc_ms = 0u;
+static uint32_t g_last_imu_tick_ms  = 0u;
+static uint32_t g_last_bat_tick_ms  = 0u;
+static bool     g_boot_pwr_held     = false;
+
+static void notify_smart_anc_state(void)
+{
+    s40_smart_anc_telem_t t;
+    uint8_t pl[S40_SMART_ANC_TELEM_WIRE_BYTES];
+    s40_smart_anc_get_telem(&t);
+    s40_wire_wr_le16(&pl[0], t.eff_ff_q14);
+    s40_wire_wr_le16(&pl[2], t.eff_fb_q14);
+    pl[4] = (uint8_t)t.ambient_lf_db;
+    pl[5] = (uint8_t)t.ambient_hf_db;
+    pl[6] = t.wind_level_pct;
+    pl[7] = t.hood_level_pct;
+    s40_wire_wr_le16(&pl[8], t.hum_freq_hz);
+    pl[10] = t.hum_prominence_db_x10;
+    pl[11] = t.state_flags;
+    pl[12] = t.seal_l_pct;
+    pl[13] = t.seal_r_pct;
+    s40_wire_wr_le16(&pl[14], (uint16_t)t.leak_l_db_x10);
+    s40_wire_wr_le16(&pl[16], (uint16_t)t.leak_r_db_x10);
+    pl[18] = t.fit_comp_l_db_x10;
+    pl[19] = t.fit_comp_r_db_x10;
+    s40_wire_wr_le32(&pl[20], t.dma_frames);
+    s40_gatt_notify_event((uint8_t)S40_EVT_SMART_ANC_STATE, pl, sizeof(pl));
+}
 
 static void on_head_gesture(s40_gesture_t gesture)
 {
@@ -123,8 +151,9 @@ int s40_app_init(void)
     g_boot_pwr_held = ((s40_adkey_read_mask() & S40_KEY_POWER_PLAY) != 0u);
 
     uint32_t now = s40_hal_uptime_ms();
-    g_last_imu_tick_ms = now;
-    g_last_bat_tick_ms = now;
+    g_last_smart_anc_ms = now;
+    g_last_imu_tick_ms  = now;
+    g_last_bat_tick_ms  = now;
 
     (void)s40_cues_play(S40_CUE_POWER_ON, false);
     s40_log("[APP] Haylou S40 OpenFW ready\n");
@@ -140,6 +169,13 @@ void s40_app_tick_at(uint32_t now_ms)
 
     bool vbus = s40_hal_pm_is_vbus_present();
     s40_usb_console_poll(vbus);
+
+    if ((now_ms - g_last_smart_anc_ms) >= S40_SMART_ANC_TICK_INTERVAL_MS) {
+        g_last_smart_anc_ms = now_ms;
+        if (s40_smart_anc_tick(now_ms)) {
+            notify_smart_anc_state();
+        }
+    }
 
     s40_adkey_event_t key_evt;
     s40_adkey_scan(now_ms, &key_evt);

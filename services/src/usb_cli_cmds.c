@@ -12,6 +12,7 @@
 #include "usb_profile_cmds.h"
 #include "s40/services/audio_router.h"
 #include "s40/services/anc_mgr.h"
+#include "s40/services/smart_anc.h"
 #include "s40/services/bt_audio_mgr.h"
 #include "s40/services/crash_store.h"
 #include "s40/services/ota_dualbank.h"
@@ -121,7 +122,7 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
 
     if (cmd_eq(buf, clen, "help")) {
         (void)snprintf(resp_buf, resp_max,
-            "S40 USB-C CLI: help | status | a2dp | a2dp diag | a2dp dac | anc diag | ble diag | sram | sram stacks\n"
+            "S40 USB-C CLI: help | status | a2dp | a2dp diag | a2dp dac | anc diag | anc smart | anc hum | anc fit | ble diag | sram | sram stacks\n"
             "PEQ: peq diag | peq selftest [64] | peq worker [on|off]\n"
             "Device: dfu | rollback | crash | crash clear | dump_maskrom | key | led_probe [pin] | "
             "tone <1..16|all> | cue_volume [0..100]\n"
@@ -206,6 +207,8 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                        (int)result.right[1][0], (int)result.right[1][1], (int)result.right[1][2]);
         return rc;
     }
+    int smart_rc = 0;
+    if (s40_usb_smart_anc_cmd(buf, resp_buf, resp_max, &smart_rc)) { return smart_rc; }
     if (cmd_eq(buf, clen, "anc diag")) {
         s40_anc_diag_t diag;
         s40_anc_hw_diag_t hw;

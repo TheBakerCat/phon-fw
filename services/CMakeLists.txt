@@ -6,12 +6,15 @@ add_library(s40_services STATIC
     src/battery.c
     src/anc_coeff_layout.c
     src/anc_mgr.c
+    src/smart_anc.c
+    src/fit_calib.c
     src/audio_router.c
     src/bt_audio_mgr.c
     src/auracast_mgr.c
     src/smart_sleep.c
     src/usb_console.c
     src/usb_cli_cmds.c
+    src/usb_cli_smart_anc.c
 )
 if(S40_AUDIO_TRACE)
     target_sources(s40_services PRIVATE src/usb_profile_cmds.c)

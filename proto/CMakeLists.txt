@@ -1,6 +1,7 @@
 add_library(s40_proto STATIC
     src/gatt_codec.c
     src/gatt_ops_peq_ota.c
+    src/gatt_ops_smart_anc.c
     src/gatt_dispatcher.c
 )
 

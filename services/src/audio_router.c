@@ -10,6 +10,7 @@
 
 #include "s40/services/audio_router.h"
 #include "s40/services/anc_mgr.h"
+#include "s40/services/smart_anc.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/types.h"
 
@@ -82,14 +83,25 @@ int s40_audio_router_sync_peq(uint32_t sample_rate_hz)
     float pre_l = 0.0f;
     float pre_r = 0.0f;
     (void)s40_peq_get_preamp(&pre_l, &pre_r);
-    return s40_hal_eq_push_slots(s40_peq_get_slots_l(),
-                                 s40_peq_get_slots_r(),
-                                 S40_PEQ_MAX_BANDS,
-                                 sample_rate_hz,
-                                 pre_l,
-                                 pre_r,
-                                 s40_peq_get_driver_slots(),
-                                 s40_peq_get_driver_comp_enabled() ? S40_DRIVER_COMP_BANDS : 0u);
+    return s40_hal_eq_push_slots_lr(s40_peq_get_slots_l(),
+                                    s40_peq_get_slots_r(),
+                                    S40_PEQ_MAX_BANDS,
+                                    sample_rate_hz,
+                                    pre_l,
+                                    pre_r,
+                                    s40_peq_get_driver_slots(),
+                                    s40_peq_get_driver_slots_r(),
+                                    S40_DRIVER_COMP_BANDS);
+}
+
+int s40_audio_router_set_fit_comp(float boost_l_db, float boost_r_db, bool enabled)
+{
+    s40_peq_set_fit_comp(boost_l_db, boost_r_db, enabled);
+    if (!g_audio.initialized) {
+        return S40_OK;
+    }
+    int rc = s40_audio_router_sync_peq(g_audio.sample_rate_hz);
+    return (rc == S40_ERR_NOSUP) ? S40_OK : rc;
 }
 
 int s40_audio_router_init(void)
@@ -103,6 +115,7 @@ int s40_audio_router_init(void)
     if (rc != 0) {
         return rc;
     }
+    (void)s40_smart_anc_init();
 
     g_audio.active_stream     = S40_STREAM_IDLE;
     g_audio.sample_rate_hz    = 48000u;

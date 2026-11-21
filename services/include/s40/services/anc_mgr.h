@@ -61,6 +61,7 @@ int s40_anc_verify_coeff_partition(const uint8_t *ancif1_buf, size_t len);
 int s40_anc_check_coeff_layout(const uint8_t *payload, size_t len, s40_anc_coeff_layout_t *layout);
 
 int s40_anc_set_mode(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise_cancel);
+int s40_anc_set_mode_raw(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise_cancel);
 s40_anc_mode_t s40_anc_get_mode(void);
 s40_anc_depth_t s40_anc_get_depth(void);
 bool s40_anc_get_wind_noise_cancel(void);

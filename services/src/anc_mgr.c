@@ -10,6 +10,7 @@
 
 #include "s40/services/anc_mgr.h"
 #include "s40/services/ota_dualbank.h"
+#include "s40/services/smart_anc.h"
 #include "s40/bsp/board_pins.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/flash.h"
@@ -64,45 +65,33 @@ static inline uint16_t rd_le16(const uint8_t *p)
 
 static inline uint32_t rd_le32(const uint8_t *p)
 {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 int s40_anc_verify_and_migrate_gains(uint8_t *ancif_256b)
 {
-    if (ancif_256b == NULL) {
-        return S40_ERR_ARG;
-    }
+    if (ancif_256b == NULL) { return S40_ERR_ARG; }
 
     uint32_t total_len    = rd_le32(&ancif_256b[0]);
     uint16_t expected_crc = rd_le16(&ancif_256b[4]);
     uint16_t group_type   = rd_le16(&ancif_256b[6]);
     uint16_t group_len    = rd_le16(&ancif_256b[8]);
 
-    if (total_len != (S40_ANCIF_FLASH_BYTES - 4u) ||
-        group_type != S40_ANCIF_GROUP_TYPE ||
-        group_len != (total_len - 6u) ||
-        memcmp(&ancif_256b[10], "ANCGAIN01\0", 10u) != 0) {
+    if (total_len != (S40_ANCIF_FLASH_BYTES - 4u) || group_type != S40_ANCIF_GROUP_TYPE ||
+        group_len != (total_len - 6u) || memcmp(&ancif_256b[10], "ANCGAIN01\0", 10u) != 0) {
         return S40_ERR_ARG;
     }
-    if (s40_crc16_xmodem(&ancif_256b[6], total_len - 2u) != expected_crc) {
-        return S40_ERR_CRC;
-    }
+    if (s40_crc16_xmodem(&ancif_256b[6], total_len - 2u) != expected_crc) { return S40_ERR_CRC; }
 
     uint16_t ver = rd_le16(&ancif_256b[S40_ANCIF_OFF_VERSION]);
-    if (ver != S40_ANC_GAINS_VER_S40_STOCK && ver != S40_ANC_GAINS_VER_SDK) {
-        return S40_ERR_NOSUP;
-    }
+    if (ver != S40_ANC_GAINS_VER_S40_STOCK && ver != S40_ANC_GAINS_VER_SDK) { return S40_ERR_NOSUP; }
 
     if (ver == S40_ANC_GAINS_VER_S40_STOCK) {
         /* SDK 0x7081 microphone indices 0–6 migrate to 2–8. */
-        for (size_t offset = S40_ANCIF_OFF_L_FFMIC_GAIN; offset <= S40_ANCIF_OFF_R_FBMIC_GAIN; ++offset) {
-            if (ancif_256b[offset] > 6u) { return S40_ERR_ARG; }
+        for (size_t off = S40_ANCIF_OFF_L_FFMIC_GAIN; off <= S40_ANCIF_OFF_R_FBMIC_GAIN; ++off) {
+            if (ancif_256b[off] > 6u) { return S40_ERR_ARG; }
+            ancif_256b[off] = (uint8_t)(ancif_256b[off] + 2u);
         }
-        ancif_256b[S40_ANCIF_OFF_L_FFMIC_GAIN] = (uint8_t)(ancif_256b[S40_ANCIF_OFF_L_FFMIC_GAIN] + 2u);
-        ancif_256b[S40_ANCIF_OFF_L_FBMIC_GAIN] = (uint8_t)(ancif_256b[S40_ANCIF_OFF_L_FBMIC_GAIN] + 2u);
-        ancif_256b[S40_ANCIF_OFF_R_FFMIC_GAIN] = (uint8_t)(ancif_256b[S40_ANCIF_OFF_R_FFMIC_GAIN] + 2u);
-        ancif_256b[S40_ANCIF_OFF_R_FBMIC_GAIN] = (uint8_t)(ancif_256b[S40_ANCIF_OFF_R_FBMIC_GAIN] + 2u);
         ancif_256b[S40_ANCIF_OFF_VERSION]      = (uint8_t)(S40_ANC_GAINS_VER_SDK & 0xFFu);
         ancif_256b[S40_ANCIF_OFF_VERSION + 1u] = (uint8_t)(S40_ANC_GAINS_VER_SDK >> 8u);
     }
@@ -113,12 +102,9 @@ int s40_anc_verify_and_migrate_gains(uint8_t *ancif_256b)
 
 int s40_anc_verify_coeff_partition(const uint8_t *ancif1_buf, size_t len)
 {
-    if (ancif1_buf == NULL || len < (S40_ANC_DB_HEAD_LEN + 4u)) {
-        return S40_ERR_ARG;
-    }
+    if (ancif1_buf == NULL || len < (S40_ANC_DB_HEAD_LEN + 4u)) { return S40_ERR_ARG; }
     uint32_t total_len = rd_le32(&ancif1_buf[0]);
-    if (total_len < 20u || total_len > S40_ANCIF1_FLASH_MAX_BYTES - 4u ||
-        (size_t)total_len > len - 4u) {
+    if (total_len < 20u || total_len > S40_ANCIF1_FLASH_MAX_BYTES - 4u || (size_t)total_len > len - 4u) {
         return S40_ERR_ARG;
     }
 
@@ -129,16 +115,11 @@ int s40_anc_verify_coeff_partition(const uint8_t *ancif1_buf, size_t len)
         memcmp(&ancif1_buf[10], "ANCCOEF01\0", 10u) != 0) {
         return S40_ERR_ARG;
     }
-    if (s40_crc16_xmodem(&ancif1_buf[6], total_len - 2u) != expected_crc) {
-        return S40_ERR_CRC;
-    }
+    if (s40_crc16_xmodem(&ancif1_buf[6], total_len - 2u) != expected_crc) { return S40_ERR_CRC; }
 
     uint16_t coeff_ver = rd_le16(&ancif1_buf[20]);
     uint16_t scene_cnt = rd_le16(&ancif1_buf[22]);
-    if (coeff_ver != S40_ANC_COEFF_VER_SDK || scene_cnt == 0u) {
-        return S40_ERR_NOSUP;
-    }
-    return S40_OK;
+    return (coeff_ver == S40_ANC_COEFF_VER_SDK && scene_cnt != 0u) ? S40_OK : S40_ERR_NOSUP;
 }
 
 int s40_anc_mgr_init(void)
@@ -224,11 +205,9 @@ void s40_anc_get_diagnostics(s40_anc_diag_t *diag)
                                   &diag->coeff_layout);
 }
 
-int s40_anc_set_mode(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise_cancel)
+int s40_anc_set_mode_raw(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise_cancel)
 {
-    if (!g_anc.initialized) {
-        (void)s40_anc_mgr_init();
-    }
+    if (!g_anc.initialized) { (void)s40_anc_mgr_init(); }
     if ((int)mode < (int)S40_ANC_OFF || (int)mode > (int)S40_ANC_ADAPTIVE ||
         (int)depth < (int)S40_ANC_DEPTH_MILD || (int)depth > (int)S40_ANC_DEPTH_DEEP) {
         return S40_ERR_ARG;
@@ -240,10 +219,8 @@ int s40_anc_set_mode(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise
 
     if (mode == S40_ANC_ON) {
         sdk_mode = S40_SDK_ANC_ON;
-        target_q14 = (depth == S40_ANC_DEPTH_MILD)
-                         ? S40_ANC_GAIN_Q14_MILD
-                         : ((depth == S40_ANC_DEPTH_MODERATE) ? S40_ANC_GAIN_Q14_MODERATE
-                                                              : S40_ANC_GAIN_Q14_DEEP);
+        target_q14 = (depth == S40_ANC_DEPTH_MILD) ? S40_ANC_GAIN_Q14_MILD
+                     : ((depth == S40_ANC_DEPTH_MODERATE) ? S40_ANC_GAIN_Q14_MODERATE : S40_ANC_GAIN_Q14_DEEP);
     } else if (mode == S40_ANC_TRANSPARENCY) {
         sdk_mode   = S40_SDK_ANC_TRANSPARENCY;
         target_q14 = S40_ANC_GAIN_Q14_DEEP;
@@ -253,19 +230,24 @@ int s40_anc_set_mode(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise
         adaptive   = true;
     }
 
-    uint16_t wind_q14 = (mode != S40_ANC_OFF && wind_noise_cancel)
-                            ? S40_ANC_GAIN_Q14_MODERATE
-                            : S40_ANC_GAIN_Q14_DEEP;
+    uint16_t wind_q14 = (mode != S40_ANC_OFF && wind_noise_cancel) ? S40_ANC_GAIN_Q14_MODERATE : S40_ANC_GAIN_Q14_DEEP;
     int rc = s40_hal_anc_apply(sdk_mode, target_q14, wind_q14, adaptive);
-    if (rc != S40_OK && rc != S40_ERR_NOSUP) {
-        return rc;
-    }
+    if (rc != S40_OK && rc != S40_ERR_NOSUP) { return rc; }
 
     g_anc.mode              = mode;
     g_anc.depth             = depth;
     g_anc.wind_noise_cancel = (mode != S40_ANC_OFF) ? wind_noise_cancel : false;
     g_anc.fade_gain_q14     = target_q14;
     return S40_OK;
+}
+
+int s40_anc_set_mode(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise_cancel)
+{
+    int rc = s40_anc_set_mode_raw(mode, depth, wind_noise_cancel);
+    if (rc == S40_OK) {
+        s40_smart_anc_on_anc_mode_changed((uint8_t)mode, g_anc.wind_noise_cancel);
+    }
+    return rc;
 }
 
 s40_anc_mode_t s40_anc_get_mode(void) { return g_anc.mode; }
