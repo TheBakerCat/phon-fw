@@ -241,6 +241,7 @@ set(S40_PRUNED_SDK_LIBS
     "${JIELI_SDK_ROOT}/cpu/br50/liba/aec.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/math_fast_func.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a"
+    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_icsd_common_v2.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/vm.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/crypto_toolbox_Osize.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/cbuf.a"

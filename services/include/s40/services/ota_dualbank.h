@@ -90,7 +90,9 @@ int s40_ota_reserve_rollback(void);
 void s40_ota_release_bank(void);
 int s40_ota_begin(uint32_t image_size, uint32_t expected_crc16,
                   const uint8_t sha256[32], const uint8_t ecdsa_sig[64]);
+void s40_ota_set_staged_writes(bool enabled);
 int s40_ota_write_chunk(uint32_t offset, const uint8_t *data, uint32_t len);
+int s40_ota_data_poll(void);
 int s40_ota_finalize_start(void);
 int s40_ota_finalize_status(void);
 void s40_ota_finalize_poll(void);
@@ -100,6 +102,7 @@ int s40_ota_finalize_and_arm_tentative(void);
 /* Tentative Boot Guard & XIP-Safe Rollback (tentative_boot.c) */
 int s40_tentative_arm_post_ota(uint32_t target_bank_base, uint16_t target_seq);
 bool s40_tentative_is_pending(void);
+bool s40_tentative_boot_in_window(void);
 int s40_tentative_check_ota_allowed(void);
 int s40_tentative_confirm_running_bank(void);
 int s40_tentative_early_boot_guard(void);

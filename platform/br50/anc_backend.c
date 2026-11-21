@@ -21,6 +21,10 @@ extern struct audio_adc_hdl adc_hdl;
 extern const struct adc_platform_cfg adc_platform_cfg_table[AUDIO_ADC_MAX_NUM];
 extern u8 anc_core_en_get(void);
 extern void s40_log(const char *fmt, ...);
+extern void icsd_biquad2ab_out_v2(float gain, float f, float fs, float q,
+                                  double *a0, double *a1, double *a2,
+                                  double *b0, double *b1, double *b2, u8 type);
+static void anc_noop_cb(void) {}
 
 /* Fixed factory scene with stereo output and no production training. */
 const u8 CONST_ANC_FIX_IIR_NUM = 0u;
@@ -29,7 +33,7 @@ const u8 CONST_ANC_DUT_SZ_EN = 0u;
 const u8 CONST_ANC_EAR_ADAPTIVE_EN = 0u;
 
 /* The factories use ten biquads at most per path; each has five doubles. */
-static double g_coeff[2][4][ANC_ORDER_MAX * 5u];
+static __attribute__((aligned(8))) double g_coeff[2][4][ANC_ORDER_MAX * 5u];
 static audio_anc_t g_param;
 static audio_dac_cic_t g_previous_cic;
 static volatile uint32_t g_requested = ANC_OFF;
@@ -74,6 +78,14 @@ int s40_hal_anc_load_factory(const uint8_t *gains, size_t gains_size,
         if (sample_rate[path] != ANC_SR_375K) { return g_anc.setup_result = S40_ERR_NOSUP; }
     }
 
+    memset(&g_param, 0, sizeof(g_param));
+    /* audio_anc_biquad2ab_double() reads internal param->biquad2ab registered by audio_anc_param_init(). */
+    audio_anc_param_init(&g_param);
+    g_param.biquad2ab = icsd_biquad2ab_out_v2;
+    g_param.post_msg_drc = anc_noop_cb;
+    g_param.post_msg_debug = anc_noop_cb;
+    g_param.drc_toggle = 1u;
+    g_param.dcc_adaptive_toggle = 1u;
     g_param.gains = factory.gains;
     g_param.mode = ANC_OFF;
     g_param.ch = ANC_L_CH | ANC_R_CH;
@@ -137,6 +149,7 @@ int s40_hal_anc_load_factory(const uint8_t *gains, size_t gains_size,
         mic->en = 1u;
         mic->type = type;
         mic->gain = mic_gain[type];
+        mic->pre_gain = 0u;
         mic->mic_p = (struct mic_open_param) {
             .mic_mode = board->mic_mode, .mic_ain_sel = board->mic_ain_sel,
             .mic_bias_sel = board->mic_bias_sel, .mic_bias_rsel = board->mic_bias_rsel,
@@ -144,7 +157,7 @@ int s40_hal_anc_load_factory(const uint8_t *gains, size_t gains_size,
         };
     }
     (void)audio_anc_param_normalize(&g_param);
-    audio_anc_param_init(&g_param);
+    audio_anc_max_yorder_verify(&g_param);
     g_anc.setup_result = S40_OK;
     return S40_OK;
 }

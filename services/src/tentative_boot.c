@@ -20,6 +20,12 @@
 
 /* Only app_core owns the deadline. At expiry it checks the durable flash state. */
 static uint32_t g_next_tentative_check_ms;
+static volatile uint8_t g_tentative_window_active;
+
+bool s40_tentative_boot_in_window(void)
+{
+    return g_tentative_window_active != 0u;
+}
 
 static int s40_load_tentative_meta(s40_tentative_meta_t *out)
 {
@@ -114,6 +120,7 @@ int s40_tentative_confirm_running_bank(void)
     if (s40_write_tentative_state(S40_TENTATIVE_STATE_CONFIRMED) != S40_OK) {
         return S40_ERR_IO;
     }
+    g_tentative_window_active = 0u;
     s40_log("[OTA] Running bank 0x%06x confirmed healthy\n",
             (unsigned)meta.target_bank_base);
     return S40_OK;
@@ -159,6 +166,7 @@ int s40_ota_force_rollback(void)
 int s40_tentative_early_boot_guard(void)
 {
     g_next_tentative_check_ms = 0u;
+    g_tentative_window_active = 0u;
     s40_tentative_meta_t meta;
     const int rc = s40_load_tentative_meta(&meta);
     if (rc == S40_ERR_IO) {
@@ -173,6 +181,7 @@ int s40_tentative_early_boot_guard(void)
     }
     g_next_tentative_check_ms = tentative_limit_ms(&meta);
     if (meta.state_bits == S40_TENTATIVE_STATE_ARMED) {
+        g_tentative_window_active = 1u;
         return s40_write_tentative_state(S40_TENTATIVE_STATE_BOOTING);
     }
     return s40_ota_force_rollback();
