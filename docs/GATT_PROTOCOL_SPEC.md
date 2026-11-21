@@ -292,7 +292,7 @@ Stages **`1 .. 31`** parametric EQ bands in a single MTU-517 frame (`7 + 1 + 31*
 ---
 
 ### `0x12` — `S40_OP_PEQ_COMMIT` (Rsp `0x92`)
-Synthesizes RBJ → `JL_EQ` factored SOS `[b0/a0, -a2/a0, b2/b0, -a1/a0, b1/b0]` across all 128 stereo slots (applying `0.45 * Fs` Nyquist auto-bypass and 64-frame raised-cosine crossfade).
+Synthesizes RBJ → `JL_EQ` factored SOS `[b0/a0, -a2/a0, b2/b0, -a1/a0, b1/b0]` for up to 64 sections per channel (applying `0.45 * Fs` Nyquist auto-bypass and 64-frame raised-cosine crossfade). With factory correction enabled, the firmware reserves ten configured slots per channel. A commit with more than 54 enabled user bands on either channel returns `INVALID_ARG`.
 - **Request Payload (`0 B` or `4 B`)**:
   - `0 B`: Uses `s40_bt_get_active_sample_rate_hz()` automatically (**recommended**).
   - `4 B`: `[sample_rate_hz:u32_le]` (`0` also resolves to active BT sample rate).
@@ -301,8 +301,8 @@ Synthesizes RBJ → `JL_EQ` factored SOS `[b0/a0, -a2/a0, b2/b0, -a1/a0, b1/b0]`
 ---
 
 ### `0x13` — `S40_OP_PEQ_DRIVER_COMP_TOGGLE` (Rsp `0x93`)
-Enables or bypasses **Stage 1** (Haylou S40's 12-band factory acoustic driver-resonance correction curve, default `enabled = 1`).
-- **Request Payload (`1 B`)**: `[enabled:u8 (0 = bypass Stage 1, 1 = enable Stage 1)]`.
+Enables or bypasses the ten active factory sections and the associated −6 dB gain, default `enabled = 1`. Disabling factory correction frees ten slots per channel. Enabling it while either channel has more than 54 enabled user bands returns `INVALID_ARG` and keeps the previous selection.
+- **Request Payload (`1 B`)**: `[enabled:u8 (0 = bypass factory correction, 1 = enable factory correction)]`.
 - **Response Payload (`2 B`)**: `[status:u8 (0x00), enabled:u8 (0|1)]`.
 
 ---

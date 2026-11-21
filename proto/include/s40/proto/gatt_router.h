@@ -37,6 +37,7 @@ int s40_gatt_handle_ota_stream(const uint8_t *chunk, uint16_t len);
 void s40_gatt_notify_event(uint8_t event_id, const uint8_t *payload, uint16_t len);
 
 /* Telemetry & OTA window inspection */
+void s40_gatt_ota_prepare_poll(void);
 void s40_gatt_ota_session_start(uint32_t total_size);
 void s40_gatt_ota_session_close(void);
 void s40_gatt_get_ota_progress(uint32_t *out_rx_offset, uint32_t *out_total_size,

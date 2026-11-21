@@ -127,7 +127,8 @@ typedef enum {
     S40_GATT_STATUS_ERR_INVALID_ARG   = 0x06,
     S40_GATT_STATUS_ERR_STATE         = 0x07,
     S40_GATT_STATUS_ERR_HW_FAIL       = 0x08,
-    S40_GATT_STATUS_ERR_BUF_TOO_SMALL = 0x09
+    S40_GATT_STATUS_ERR_BUF_TOO_SMALL = 0x09,
+    S40_GATT_STATUS_PENDING           = 0x0A
 } s40_gatt_status_t;
 
 typedef enum {

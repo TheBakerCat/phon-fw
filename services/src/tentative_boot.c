@@ -18,16 +18,41 @@
 #include <stddef.h>
 #include <string.h>
 
-static bool s40_read_tentative_meta(s40_tentative_meta_t *out)
+/* Only app_core owns the deadline. At expiry it checks the durable flash state. */
+static uint32_t g_next_tentative_check_ms;
+
+static int s40_load_tentative_meta(s40_tentative_meta_t *out)
 {
     if (s40_hal_flash_read(S40_FLASH_TENTATIVE_META_ADDR,
                            (uint8_t *)out, sizeof(*out)) != 0) {
-        return false;
+        return S40_ERR_IO;
     }
-    if (out->magic != S40_TENTATIVE_MAGIC) {
-        return false;
+    return out->magic == S40_TENTATIVE_MAGIC &&
+           out->header_crc16 == s40_crc16_xmodem((const uint8_t *)out, 10u)
+               ? S40_OK : S40_ERR_CRC;
+}
+
+static bool s40_read_tentative_meta(s40_tentative_meta_t *out)
+{
+    return s40_load_tentative_meta(out) == S40_OK;
+}
+
+static uint32_t tentative_limit_ms(const s40_tentative_meta_t *meta)
+{
+    return meta->timeout_ms > 0u ? meta->timeout_ms : S40_TENTATIVE_TIMEOUT_MS;
+}
+
+static int s40_write_tentative_state(uint8_t state)
+{
+    const uint32_t address = S40_FLASH_TENTATIVE_META_ADDR +
+                             (uint32_t)offsetof(s40_tentative_meta_t, state_bits);
+    uint8_t written;
+    if (s40_hal_flash_write(address, &state, sizeof(state)) != S40_OK ||
+        s40_hal_flash_read(address, &written, sizeof(written)) != S40_OK ||
+        written != state) {
+        return S40_ERR_IO;
     }
-    return out->header_crc16 == s40_crc16_xmodem((const uint8_t *)out, 10u);
+    return S40_OK;
 }
 
 int s40_tentative_arm_post_ota(uint32_t target_bank_base, uint16_t target_seq)
@@ -45,40 +70,48 @@ int s40_tentative_arm_post_ota(uint32_t target_bank_base, uint16_t target_seq)
     meta.timeout_ms       = S40_TENTATIVE_TIMEOUT_MS;
     meta.state_bits       = S40_TENTATIVE_STATE_ARMED;
 
-    return (s40_hal_flash_write(S40_FLASH_TENTATIVE_META_ADDR,
-                                (const uint8_t *)&meta, sizeof(meta)) == 0)
-               ? S40_OK
-               : S40_ERR_IO;
+    s40_tentative_meta_t written;
+    if (s40_hal_flash_write(S40_FLASH_TENTATIVE_META_ADDR,
+                            (const uint8_t *)&meta, sizeof(meta)) != S40_OK ||
+        !s40_read_tentative_meta(&written) ||
+        memcmp(&meta, &written, sizeof(meta)) != 0) {
+        return S40_ERR_IO;
+    }
+    return S40_OK;
+}
+
+int s40_tentative_check_ota_allowed(void)
+{
+    s40_tentative_meta_t meta;
+    const int rc = s40_load_tentative_meta(&meta);
+    if (rc == S40_ERR_IO) { return rc; }
+    if (rc != S40_OK || meta.target_bank_base != s40_ota_get_active_bank_base() ||
+        meta.state_bits == S40_TENTATIVE_STATE_CONFIRMED) {
+        return S40_OK;
+    }
+    return S40_ERR_STATE;
 }
 
 bool s40_tentative_is_pending(void)
 {
-    s40_tentative_meta_t meta;
-    if (!s40_read_tentative_meta(&meta)) {
-        return false;
-    }
-    if (meta.target_bank_base != s40_ota_get_active_bank_base()) {
-        return false;
-    }
-    return meta.state_bits != S40_TENTATIVE_STATE_CONFIRMED &&
-           meta.state_bits != S40_TENTATIVE_STATE_ROLLED_BACK;
+    return s40_tentative_check_ota_allowed() == S40_ERR_STATE;
 }
 
 int s40_tentative_confirm_running_bank(void)
 {
     s40_tentative_meta_t meta;
-    if (!s40_read_tentative_meta(&meta)) {
-        return S40_OK;
+    const int rc = s40_load_tentative_meta(&meta);
+    if (rc != S40_OK) {
+        return rc == S40_ERR_IO ? rc : S40_OK;
     }
     if (meta.target_bank_base != s40_ota_get_active_bank_base() ||
         meta.state_bits == S40_TENTATIVE_STATE_CONFIRMED) {
         return S40_OK;
     }
+    if (meta.state_bits == S40_TENTATIVE_STATE_ROLLED_BACK ||
+        s40_hal_uptime_ms() >= tentative_limit_ms(&meta)) { return S40_ERR_STATE; }
 
-    uint8_t confirmed_byte = S40_TENTATIVE_STATE_CONFIRMED;
-    uint32_t state_addr = S40_FLASH_TENTATIVE_META_ADDR +
-                          (uint32_t)offsetof(s40_tentative_meta_t, state_bits);
-    if (s40_hal_flash_write(state_addr, &confirmed_byte, 1u) != 0) {
+    if (s40_write_tentative_state(S40_TENTATIVE_STATE_CONFIRMED) != S40_OK) {
         return S40_ERR_IO;
     }
     s40_log("[OTA] Running bank 0x%06x confirmed healthy\n",
@@ -86,70 +119,89 @@ int s40_tentative_confirm_running_bank(void)
     return S40_OK;
 }
 
-int s40_ota_force_rollback(void)
+static int s40_ota_invalidate_running_bank(void)
 {
     uint32_t active_base  = s40_ota_get_active_bank_base();
     uint32_t passive_base = s40_ota_get_passive_bank_base();
 
-    if (!s40_ota_read_and_validate_h1000(passive_base, NULL)) {
+    if (!s40_ota_validate_rollback_bank(passive_base)) {
         return S40_ERR_STATE;
+    }
+
+    const uint8_t zeros[S40_FLASH_BANK_HDR_SIZE] = {0};
+    uint8_t header[S40_FLASH_BANK_HDR_SIZE];
+    if (s40_hal_flash_zero_xip_safe_32b(active_base) != S40_OK ||
+        s40_hal_flash_read(active_base, header, sizeof(header)) != S40_OK ||
+        memcmp(header, zeros, sizeof(header)) != 0) {
+        return S40_ERR_IO;
     }
 
     s40_tentative_meta_t meta;
     if (s40_read_tentative_meta(&meta) && meta.target_bank_base == active_base) {
-        uint8_t rb_state = S40_TENTATIVE_STATE_ROLLED_BACK;
-        uint32_t state_addr = S40_FLASH_TENTATIVE_META_ADDR +
-                              (uint32_t)offsetof(s40_tentative_meta_t, state_bits);
-        (void)s40_hal_flash_write(state_addr, &rb_state, 1u);
+        (void)s40_write_tentative_state(S40_TENTATIVE_STATE_ROLLED_BACK);
     }
 
-    if (s40_hal_flash_zero_xip_safe_32b(active_base) != 0) {
-        return S40_ERR_IO;
-    }
-
-    s40_hal_pm_reboot_system();
     return S40_OK;
+}
+
+int s40_ota_force_rollback(void)
+{
+    int rc = s40_ota_reserve_rollback();
+    if (rc != S40_OK) { return rc; }
+    rc = s40_ota_invalidate_running_bank();
+    if (rc == S40_OK) {
+        s40_hal_pm_reboot_system();
+    }
+    s40_ota_release_bank();
+    return rc;
 }
 
 int s40_tentative_early_boot_guard(void)
 {
+    g_next_tentative_check_ms = 0u;
     s40_tentative_meta_t meta;
-    if (!s40_read_tentative_meta(&meta) ||
-        meta.target_bank_base != s40_ota_get_active_bank_base()) {
+    const int rc = s40_load_tentative_meta(&meta);
+    if (rc == S40_ERR_IO) {
+        g_next_tentative_check_ms = S40_TENTATIVE_TIMEOUT_MS;
+        return rc;
+    }
+    if (rc != S40_OK || meta.target_bank_base != s40_ota_get_active_bank_base()) {
         return S40_OK;
     }
-    if (meta.state_bits == S40_TENTATIVE_STATE_CONFIRMED ||
-        meta.state_bits == S40_TENTATIVE_STATE_ROLLED_BACK) {
+    if (meta.state_bits == S40_TENTATIVE_STATE_CONFIRMED) {
         return S40_OK;
     }
+    g_next_tentative_check_ms = tentative_limit_ms(&meta);
     if (meta.state_bits == S40_TENTATIVE_STATE_ARMED) {
-        uint8_t booting_state = S40_TENTATIVE_STATE_BOOTING;
-        uint32_t state_addr = S40_FLASH_TENTATIVE_META_ADDR +
-                              (uint32_t)offsetof(s40_tentative_meta_t, state_bits);
-        return (s40_hal_flash_write(state_addr, &booting_state, 1u) == 0)
-                   ? S40_OK
-                   : S40_ERR_IO;
+        return s40_write_tentative_state(S40_TENTATIVE_STATE_BOOTING);
     }
     return s40_ota_force_rollback();
 }
 
 int s40_tentative_check_timeout(uint32_t elapsed_boot_ms)
 {
-    s40_tentative_meta_t meta;
-    if (!s40_read_tentative_meta(&meta) ||
-        meta.target_bank_base != s40_ota_get_active_bank_base()) {
+    if (g_next_tentative_check_ms == 0u || elapsed_boot_ms < g_next_tentative_check_ms) {
         return S40_OK;
     }
-    if (meta.state_bits == S40_TENTATIVE_STATE_CONFIRMED ||
-        meta.state_bits == S40_TENTATIVE_STATE_ROLLED_BACK) {
+    s40_tentative_meta_t meta;
+    const int rc = s40_load_tentative_meta(&meta);
+    if (rc == S40_ERR_IO) {
+        g_next_tentative_check_ms = elapsed_boot_ms + 1000u;
+        return rc;
+    }
+    if (rc != S40_OK || meta.target_bank_base != s40_ota_get_active_bank_base() ||
+        meta.state_bits == S40_TENTATIVE_STATE_CONFIRMED) {
+        g_next_tentative_check_ms = 0u;
         return S40_OK;
     }
 
-    uint32_t limit_ms = (meta.timeout_ms > 0u) ? meta.timeout_ms : S40_TENTATIVE_TIMEOUT_MS;
+    const uint32_t limit_ms = tentative_limit_ms(&meta);
     if (elapsed_boot_ms >= limit_ms) {
+        g_next_tentative_check_ms = elapsed_boot_ms + 1000u;
         s40_log("[OTA] Tentative boot %u ms expired -> rolling back\n",
                 (unsigned)limit_ms);
         return s40_ota_force_rollback();
     }
+    g_next_tentative_check_ms = limit_ms;
     return S40_OK;
 }

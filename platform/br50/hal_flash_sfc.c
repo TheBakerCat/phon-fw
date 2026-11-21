@@ -8,37 +8,63 @@
 
 #include "s40/hal/types.h"
 #include "s40/hal/flash.h"
+#include "s40/hal/flash_layout.h"
 
 #include "app_config.h"
+#include "flash_trace.h"
+#include "asm/cpu.h"
 #include "system/includes.h"
 #include "boot.h"
-#include "asm/sfc_norflash_api.h"
 
-#define S40_BANK_A_BASE_ADDR       0x00001000u
-#define S40_BANK_B_BASE_ADDR       0x000FB000u
-#define S40_BANK_MAX_SIZE          0x000F8000u /* 0x0FB000 + 0x0F8000 = 0x1F3000 (leaves tentative + crash free) */
-#define S40_WRITABLE_LAST_SECTOR   0x001F4000u /* Highest erasable 4 KB sector; >= 0x1F5000 VM/BTIF/ANCIF/MAC protected */
-#define S40_WRITABLE_LAST_BYTE     0x001F4FFFu /* Highest writable byte; >= 0x1F5000 VM/BTIF/ANCIF/MAC protected */
-#define S40_NOR_SECTOR_SIZE        4096u
-#define S40_NOR_IOCTL_ERASE_4K     200u
 #define S40_MASKROM_BASE_ADDR      0x000F0000u
 #define S40_MASKROM_SIZE_BYTES     65536u
 
-extern int norflash_origin_read(u8 *buf, u32 offset, u32 len);
-extern int norflash_erase(u32 cmd, u32 addr);
+/* Private SFC entry points. Call only for a checked range from task context. */
+extern int s40_sdk_flash_read_raw(uint8_t *buf, uint32_t offset, uint32_t len);
+extern int s40_sdk_flash_erase_4k(uint32_t addr);
+extern int s40_sdk_flash_write(const uint8_t *buf, uint32_t len, uint32_t addr);
 
 /* crypto_toolbox_Osize.a NIST P-256 ECDSA entry points */
 extern const void *uECC_secp256r1(void);
 extern int uECC_verify(const uint8_t *public_key, const uint8_t *message_hash,
                        unsigned int hash_size, const uint8_t *signature, const void *curve);
 
+static OS_MUTEX g_ota_job_mutex;
+static bool g_ota_job_mutex_ready;
+volatile s40_flash_trace_t g_s40_flash_trace[2];
+
+static volatile s40_flash_trace_t *s40_flash_trace_start(uint8_t operation,
+                                                        uint32_t address, uint32_t length)
+{
+    volatile s40_flash_trace_t *trace = &g_s40_flash_trace[core_num()];
+    trace->address = address;
+    trace->length = length;
+    trace->operation = operation;
+    return trace;
+}
+
+void s40_hal_ota_job_init(void)
+{
+    g_ota_job_mutex_ready = os_mutex_create(&g_ota_job_mutex) == 0;
+}
+
+bool s40_hal_ota_job_lock(void)
+{
+    return g_ota_job_mutex_ready && os_mutex_pend(&g_ota_job_mutex, 0) == 0;
+}
+
+void s40_hal_ota_job_unlock(void)
+{
+    (void)os_mutex_post(&g_ota_job_mutex);
+}
+
 uint32_t s40_hal_flash_active_bank_base(void)
 {
     const BOOT_INFO *bi = get_boot_info();
-    if (bi != NULL && bi->sfc.sfc_base_addr >= S40_BANK_B_BASE_ADDR) {
-        return S40_BANK_B_BASE_ADDR;
+    if (bi != NULL && bi->sfc.sfc_base_addr >= S40_FLASH_BANK2_BASE) {
+        return S40_FLASH_BANK2_BASE;
     }
-    return S40_BANK_A_BASE_ADDR;
+    return S40_FLASH_BANK1_BASE;
 }
 
 int s40_hal_flash_read(uint32_t addr, uint8_t *out, size_t len)
@@ -49,26 +75,59 @@ int s40_hal_flash_read(uint32_t addr, uint8_t *out, size_t len)
     if (len == 0u) {
         return S40_OK;
     }
-    if (addr >= 0x00200000u || len > (0x00200000u - addr)) {
+    if (addr >= S40_FLASH_SIZE_BYTES || len > S40_FLASH_SIZE_BYTES - addr) {
         return S40_ERR_ARG;
     }
-    int rc = norflash_origin_read(out, addr, (u32)len);
-    return (rc >= 0) ? S40_OK : S40_ERR_IO;
+    if (cpu_in_irq() || cpu_irq_disabled()) {
+        return S40_ERR_STATE;
+    }
+    while (len > 0u) {
+        /* The SDK's raw SPI read takes a 16-bit DMA length. */
+        const uint32_t take = len > S40_FLASH_SECTOR_SIZE ? S40_FLASH_SECTOR_SIZE : (uint32_t)len;
+        volatile s40_flash_trace_t *trace = s40_flash_trace_start(1u, addr, take);
+        const int rc = s40_sdk_flash_read_raw(out, addr, take);
+        trace->operation = 0x81u;
+        if (rc != (int)take) {
+            return S40_ERR_IO;
+        }
+        addr += take;
+        out += take;
+        len -= take;
+    }
+    return S40_OK;
+}
+
+static bool flash_span_fits(uint32_t addr, size_t len, uint32_t start, uint32_t end)
+{
+    return addr >= start && addr < end && len <= end - addr;
+}
+
+static bool flash_mutation_allowed(uint32_t addr, size_t len, bool erase)
+{
+    const uint32_t active = s40_hal_flash_active_bank_base();
+    const uint32_t passive = active == S40_FLASH_BANK1_BASE ? S40_FLASH_BANK2_BASE : S40_FLASH_BANK1_BASE;
+    uint32_t end = passive + S40_FLASH_BANK_HDR_SIZE + S40_FLASH_BANK_MAX_PAYLOAD;
+    if (erase) {
+        end = (end + S40_FLASH_SECTOR_SIZE - 1u) & ~(S40_FLASH_SECTOR_SIZE - 1u);
+    }
+    return flash_span_fits(addr, len, passive, end) ||
+           flash_span_fits(addr, len, S40_FLASH_TENTATIVE_META_ADDR, S40_FLASH_CRASH_SECTOR_ADDR) ||
+           flash_span_fits(addr, len, S40_FLASH_CRASH_SECTOR_ADDR, S40_FLASH_VM_ADDR);
 }
 
 int s40_hal_flash_erase_4k(uint32_t sector_addr)
 {
-    if ((sector_addr & (S40_NOR_SECTOR_SIZE - 1u)) != 0u ||
-        sector_addr > S40_WRITABLE_LAST_SECTOR) {
+    if ((sector_addr & (S40_FLASH_SECTOR_SIZE - 1u)) != 0u) {
         return S40_ERR_ARG;
     }
-    /* Refuse erasing inside the currently executing XIP bank */
-    const uint32_t active = s40_hal_flash_active_bank_base();
-    if (sector_addr >= active && sector_addr < (active + S40_BANK_MAX_SIZE)) {
+    if (cpu_in_irq() || cpu_irq_disabled() ||
+        !flash_mutation_allowed(sector_addr, S40_FLASH_SECTOR_SIZE, true)) {
         return S40_ERR_STATE;
     }
-    int rc = norflash_erase(S40_NOR_IOCTL_ERASE_4K, sector_addr);
-    return (rc == 0) ? S40_OK : S40_ERR_IO;
+    volatile s40_flash_trace_t *trace = s40_flash_trace_start(2u, sector_addr, S40_FLASH_SECTOR_SIZE);
+    const int rc = s40_sdk_flash_erase_4k(sector_addr);
+    trace->operation = 0x82u;
+    return rc == 0 ? S40_OK : S40_ERR_IO;
 }
 
 int s40_hal_flash_write(uint32_t addr, const uint8_t *data, size_t len)
@@ -79,25 +138,26 @@ int s40_hal_flash_write(uint32_t addr, const uint8_t *data, size_t len)
     if (len == 0u) {
         return S40_OK;
     }
-    if (addr > S40_WRITABLE_LAST_BYTE || (len - 1u) > (S40_WRITABLE_LAST_BYTE - addr)) {
-        return S40_ERR_ARG;
+    if (cpu_in_irq() || cpu_irq_disabled() || !flash_mutation_allowed(addr, len, false)) {
+        return S40_ERR_STATE;
     }
-    int rc = norflash_write(NULL, (void *)(uintptr_t)data, (u32)len, addr);
-    return (rc >= 0) ? S40_OK : S40_ERR_IO;
+    volatile s40_flash_trace_t *trace = s40_flash_trace_start(3u, addr, (uint32_t)len);
+    const int rc = s40_sdk_flash_write(data, (uint32_t)len, addr);
+    trace->operation = 0x83u;
+    return rc == (int)len ? S40_OK : S40_ERR_IO;
 }
 
 __attribute__((section(".volatile_ram_code"), noinline))
 int s40_hal_flash_zero_xip_safe_32b(uint32_t addr)
 {
-    if (addr > (S40_WRITABLE_LAST_BYTE - 31u)) {
-        return S40_ERR_ARG;
+    if (cpu_in_irq() || cpu_irq_disabled() || addr != s40_hal_flash_active_bank_base()) {
+        return S40_ERR_STATE;
     }
     uint8_t zeros[32];
     for (size_t i = 0u; i < sizeof(zeros); i++) {
         zeros[i] = 0x00u;
     }
-    int rc = norflash_write(NULL, zeros, 32u, addr);
-    return (rc >= 0) ? S40_OK : S40_ERR_IO;
+    return s40_sdk_flash_write(zeros, sizeof(zeros), addr) == (int)sizeof(zeros) ? S40_OK : S40_ERR_IO;
 }
 
 const uint8_t *s40_hal_maskrom_ptr(size_t *out_size)

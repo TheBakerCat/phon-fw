@@ -3,7 +3,7 @@
  *
  * Hosts GAP (0x1800), DIS (0x180A), 1% BAS (0x180F), and the Open-Source S40
  * Control/Telemetry/OTA GATT service (4855594C-4F53-3430-0001..0004-000000000000)
- * over app_ble with MTU 517, DLE 251B, LE 2M PHY, and CTKD (zero 0x06 flag).
+ * over app_ble with a local ATT MTU limit of 517.
  */
 
 #include <stdbool.h>
@@ -15,7 +15,9 @@
 #include "s40/hal/bt_radio.h"
 
 #include "app_config.h"
+#include "ble_advertising.h"
 #include "system/includes.h"
+#include "btstack/bluetooth.h"
 #include "btstack/le/att.h"
 #include "btstack/le/ble_api.h"
 #include "app_ble_spp_api.h"
@@ -30,17 +32,21 @@
 #define S40_ATT_HDL_EVT_CCC   0x0012u
 #define S40_ATT_HDL_OTA_VAL   0x0014u
 
-#define S40_HCI_LE_META_EVENT 0x3Eu
-#define S40_HCI_DISCONN_EVENT 0x05u
-#define S40_LE_SUB_CONN_CMPL  0x01u
-#define S40_LE_SUB_ENH_CONN   0x0Au
+#define S40_ADV_RETRY_MS 100u
 
 extern void le_device_db_init(void);
 extern void le_audio_sm_setup_init(io_capability_t io_type, u8 auth_req,
                                    uint8_t min_key_size, u8 security_en) __attribute__((weak));
 
-static void                 *g_ble_hdl    = NULL;
-static uint16_t              g_con_hdl    = 0u;
+static bool g_ble_state_ready;
+static void *g_ble_hdl;
+static const char *g_ble_stage = "pending";
+static uint32_t g_restart_requests;
+static uint32_t g_completed_restart;
+static uint32_t g_restart_attempts;
+static uint32_t g_last_restart_ms;
+static int g_restart_rc;
+static uint32_t g_command_count;
 static uint8_t               g_bat_pct    = 100u;
 static uint16_t              g_ccc_bas    = 0u;
 static uint16_t              g_ccc_cmd    = 0u;
@@ -60,14 +66,14 @@ static const uint8_t k_s40_att_profile_db[] = {
     /* 0x0001..0x0003 GAP (0x1800) Device Name "S40-OpenFW" */
     0x0A,0x00, 0x02,0x00, 0x01,0x00, 0x00,0x28, 0x00,0x18,
     0x0D,0x00, 0x02,0x00, 0x02,0x00, 0x03,0x28, 0x02, 0x03,0x00, 0x00,0x2A,
-    0x12,0x00, 0x02,0x01, 0x03,0x00, 0x00,0x2A, 'S','4','0','-','O','p','e','n','F','W',
+    0x12,0x00, 0x02,0x00, 0x03,0x00, 0x00,0x2A, 'S','4','0','-','O','p','e','n','F','W',
     /* 0x0005..0x0007 DIS (0x180A) Firmware Revision "2.0.0" */
     0x0A,0x00, 0x02,0x00, 0x05,0x00, 0x00,0x28, 0x0A,0x18,
     0x0D,0x00, 0x02,0x00, 0x06,0x00, 0x03,0x28, 0x02, 0x07,0x00, 0x26,0x2A,
-    0x0D,0x00, 0x02,0x01, 0x07,0x00, 0x26,0x2A, '2','.','0','.','0',
-    /* 0x0009..0x000B BAS (0x180F) 1% Battery Level (0x2A19) + CCCD */
-    0x0A,0x00, 0x02,0x00, 0x09,0x00, 0x00,0x28, 0x0F,0x18,
-    0x0D,0x00, 0x02,0x00, 0x0A,0x00, 0x03,0x28, 0x12, 0x0A,0x00, 0x19,0x2A,
+    0x0D,0x00, 0x02,0x00, 0x07,0x00, 0x26,0x2A, '2','.','0','.','0',
+    /* 0x0008..0x000B BAS (0x180F) 1% Battery Level (0x2A19) + CCCD */
+    0x0A,0x00, 0x02,0x00, 0x08,0x00, 0x00,0x28, 0x0F,0x18,
+    0x0D,0x00, 0x02,0x00, 0x09,0x00, 0x03,0x28, 0x12, 0x0A,0x00, 0x19,0x2A,
     0x09,0x00, 0x12,0x01, 0x0A,0x00, 0x19,0x2A, 0x64,
     0x0A,0x00, 0x0A,0x01, 0x0B,0x00, 0x02,0x29, 0x00,0x00,
     /* 0x000C..0x0014 Open S40 Service 4855594C-4F53-3430-0001-000000000000 (LE bytes) */
@@ -93,18 +99,6 @@ static const uint8_t k_s40_att_profile_db[] = {
     0x00,0x00
 };
 
-/* Dual-Mode CTKD Adv (Flags = 0x02 General Discoverable, NOT 0x06 BR/EDR Not Supported!) */
-static const uint8_t k_s40_adv_data[] = {
-    0x02, 0x01, 0x02,
-    0x05, 0x03, 0x0F, 0x18, 0x4F, 0x18, /* BAS 0x180F + BASS 0x184F */
-    0x11, 0x07,
-    0x00,0x00,0x00,0x00,0x00,0x00, 0x01,0x00, 0x30,0x34, 0x53,0x4F, 0x4C,0x59,0x55,0x48
-};
-
-static const uint8_t k_s40_scan_rsp[] = {
-    11, 0x09, 'S','4','0','-','O','p','e','n','F','W'
-};
-
 static uint16_t s40_att_read_cb(void *hdl, uint16_t con_handle, uint16_t att_handle,
                                 uint16_t offset, uint8_t *buffer, uint16_t buffer_size)
 {
@@ -126,7 +120,21 @@ static uint16_t s40_att_read_cb(void *hdl, uint16_t con_handle, uint16_t att_han
         }
         return rem;
     }
-    return 0u;
+    uint16_t ccc;
+    switch (att_handle) {
+    case S40_ATT_HDL_BAS_CCC: ccc = g_ccc_bas; break;
+    case S40_ATT_HDL_CMD_CCC: ccc = g_ccc_cmd; break;
+    case S40_ATT_HDL_EVT_CCC: ccc = g_ccc_evt; break;
+    default: return 0u;
+    }
+    if (offset >= 2u) { return 0u; }
+    uint16_t count = (uint16_t)(2u - offset);
+    if (buffer != NULL) {
+        if (count > buffer_size) { count = buffer_size; }
+        const uint8_t bytes[2] = {(uint8_t)ccc, (uint8_t)(ccc >> 8u)};
+        memcpy(buffer, bytes + offset, count);
+    }
+    return count;
 }
 
 static int s40_att_write_cb(void *hdl, uint16_t con_handle, uint16_t att_handle,
@@ -139,14 +147,25 @@ static int s40_att_write_cb(void *hdl, uint16_t con_handle, uint16_t att_handle,
         return 0;
     }
     if (att_handle == S40_ATT_HDL_BAS_CCC && len >= 2u) {
+        s40_br50_ble_state_lock();
         g_ccc_bas = (uint16_t)(buf[0] | ((uint16_t)buf[1] << 8u));
+        s40_br50_ble_state_unlock();
     } else if (att_handle == S40_ATT_HDL_CMD_CCC && len >= 2u) {
         g_ccc_cmd = (uint16_t)(buf[0] | ((uint16_t)buf[1] << 8u));
     } else if (att_handle == S40_ATT_HDL_EVT_CCC && len >= 2u) {
+        s40_br50_ble_state_lock();
         g_ccc_evt = (uint16_t)(buf[0] | ((uint16_t)buf[1] << 8u));
+        s40_br50_ble_state_unlock();
     } else if (att_handle == S40_ATT_HDL_CMD_VAL && g_cmd_cb != NULL) {
+        s40_br50_ble_state_lock();
+        ++g_command_count;
+        s40_br50_ble_state_unlock();
         uint16_t tx_len = (uint16_t)sizeof(g_last_rsp);
-        if (g_cmd_cb(buf, len, g_last_rsp, &tx_len) == 0 && tx_len > 0u) {
+        /* The dispatcher returns an error for a valid error response too. */
+        g_last_rsp[0] = 0u;
+        (void)g_cmd_cb(buf, len, g_last_rsp, &tx_len);
+        if (tx_len >= 10u && tx_len <= sizeof(g_last_rsp) &&
+            g_last_rsp[0] == 0x53u && g_last_rsp[1] == 0x34u) {
             g_last_rsp_n = tx_len;
             if (hdl != NULL && (g_ccc_cmd & 0x0001u) != 0u) {
                 (void)app_ble_att_send_data(hdl, S40_ATT_HDL_CMD_VAL, g_last_rsp, tx_len, ATT_OP_NOTIFY);
@@ -158,24 +177,65 @@ static int s40_att_write_cb(void *hdl, uint16_t con_handle, uint16_t att_handle,
     return 0;
 }
 
+static void s40_ble_set_stage(const char *stage)
+{
+    s40_br50_ble_state_lock();
+    g_ble_stage = stage;
+    s40_br50_ble_state_unlock();
+}
+
+static int s40_ble_start_advertising(void *hdl)
+{
+    s40_ble_set_stage("adv_config");
+    if (s40_br50_ble_configure_advertising(hdl) != 0) { return S40_ERR_IO; }
+    s40_ble_set_stage("adv_enable");
+    if (s40_br50_ble_enable_advertising(hdl) != 0) { return S40_ERR_IO; }
+    s40_ble_set_stage("ready");
+    return S40_OK;
+}
+
 static void s40_ble_hci_cb(void *hdl, uint8_t pkt_type, uint16_t ch, uint8_t *pkt, uint16_t size)
 {
-    (void)pkt_type;
     (void)ch;
-    if (pkt == NULL || size < 3u) {
+    /* The SDK matched the virtual handle and reports parameter length + 1. */
+    if (hdl == NULL || pkt_type != HCI_EVENT_PACKET ||
+        pkt == NULL || size < 5u || pkt[0] != HCI_EVENT_DISCONNECTION_COMPLETE ||
+        pkt[1] < 4u || pkt[2] != 0u) {
         return;
     }
-    if (pkt[0] == S40_HCI_LE_META_EVENT &&
-        (pkt[2] == S40_LE_SUB_CONN_CMPL || pkt[2] == S40_LE_SUB_ENH_CONN) && size >= 6u) {
-        g_con_hdl = (uint16_t)(pkt[4] | ((uint16_t)pkt[5] << 8u));
-        (void)ble_user_cmd_prepare(BLE_CMD_SET_DATA_LENGTH, 3, (int)g_con_hdl, 251, 2120);
-        (void)ble_user_cmd_prepare(BLE_CMD_SET_PHY, 4, (int)g_con_hdl, 0, 2 /* 2M */, 2 /* 2M */);
-        att_server_set_exchange_mtu(g_con_hdl);
-    } else if (pkt[0] == S40_HCI_DISCONN_EVENT) {
-        g_con_hdl = 0u;
-        if (hdl != NULL) {
-            (void)app_ble_adv_enable(hdl, 1u);
-        }
+    s40_br50_ble_state_lock();
+    if (hdl == g_ble_hdl) {
+        g_ccc_bas = 0u;
+        g_ccc_cmd = 0u;
+        g_ccc_evt = 0u;
+        g_last_rsp_n = 0u;
+        ++g_restart_requests;
+    }
+    s40_br50_ble_state_unlock();
+}
+
+void s40_br50_ble_poll(uint32_t now_ms)
+{
+    if (!g_ble_state_ready) { return; }
+    s40_br50_ble_state_lock();
+    const uint32_t request = g_restart_requests;
+    void *hdl = g_ble_hdl;
+    s40_br50_ble_state_unlock();
+    if (hdl == NULL || request == g_completed_restart ||
+        now_ms - g_last_restart_ms < S40_ADV_RETRY_MS ||
+        app_ble_get_hdl_con_handle(hdl) != 0u) {
+        return;
+    }
+
+    /* The SDK clears its connection handle after returning from the HCI callback. */
+    g_last_restart_ms = now_ms;
+    const int rc = s40_ble_start_advertising(hdl);
+    s40_br50_ble_state_lock();
+    ++g_restart_attempts;
+    g_restart_rc = rc;
+    s40_br50_ble_state_unlock();
+    if (rc == S40_OK) {
+        g_completed_restart = request;
     }
 }
 
@@ -183,40 +243,93 @@ void s40_br50_ble_bind_callbacks(s40_hal_gatt_cmd_cb_t cmd_cb,
                                  s40_hal_gatt_ota_cb_t ota_cb,
                                  s40_hal_bat_pct_cb_t bat_cb)
 {
+    if (!g_ble_state_ready) {
+        g_ble_state_ready = s40_br50_ble_state_init() == 0;
+    }
     g_cmd_cb = cmd_cb;
     g_ota_cb = ota_cb;
     g_bat_cb = bat_cb;
 }
 
-void s40_br50_ble_start_stack(void)
+int s40_br50_ble_start_stack(uint8_t address[6])
 {
-    if (g_ble_hdl != NULL) { return; }
+    if (!g_ble_state_ready) { return S40_ERR_IO; }
+    if (g_ble_hdl != NULL) { return S40_OK; }
+    s40_ble_set_stage("callbacks");
+    if (g_cmd_cb == NULL || g_ota_cb == NULL || g_bat_cb == NULL) { return S40_ERR_STATE; }
     le_device_db_init();
-    (void)app_ble_sm_init(IO_CAPABILITY_NO_INPUT_NO_OUTPUT, 0x0Du /* SC|BOND|CTKD */, 7u, 1u);
-    if (le_audio_sm_setup_init != NULL) {
-        le_audio_sm_setup_init(IO_CAPABILITY_NO_INPUT_NO_OUTPUT, 0x0Du, 7u, 1u);
+    s40_ble_set_stage("sm");
+    const u8 auth_req = SM_AUTHREQ_SECURE_CONNECTION | SM_AUTHREQ_BONDING;
+    /* Allow central-initiated Just Works on a headless peripheral. */
+    if (app_ble_sm_init(IO_CAPABILITY_NO_INPUT_NO_OUTPUT, auth_req, 7u, 0u) != 0) {
+        return S40_ERR_IO;
     }
-    (void)app_ble_init();
+    if (le_audio_sm_setup_init != NULL) {
+        le_audio_sm_setup_init(IO_CAPABILITY_NO_INPUT_NO_OUTPUT, auth_req, 7u, 0u);
+    }
+    s40_ble_set_stage("stack");
+    if (app_ble_init() != 0) { return S40_ERR_IO; }
     ble_op_multi_att_send_init(g_att_ram_buf, sizeof(g_att_ram_buf), 517u);
     (void)ble_vendor_set_default_att_mtu(517u);
 
-    g_ble_hdl = app_ble_hdl_alloc();
-    if (g_ble_hdl == NULL) { return; }
-    (void)app_ble_profile_set(g_ble_hdl, k_s40_att_profile_db);
-    (void)app_ble_att_read_callback_register(g_ble_hdl, s40_att_read_cb);
-    (void)app_ble_att_write_callback_register(g_ble_hdl, s40_att_write_cb);
-    (void)app_ble_hci_event_callback_register(g_ble_hdl, s40_ble_hci_cb);
-    (void)app_ble_set_adv_param(g_ble_hdl, 160u /* 100 ms */, APP_ADV_IND, APP_ADV_CHANNEL_ALL);
-    (void)app_ble_adv_data_set(g_ble_hdl, (u8 *)(uintptr_t)k_s40_adv_data, (u8)sizeof(k_s40_adv_data));
-    (void)app_ble_rsp_data_set(g_ble_hdl, (u8 *)(uintptr_t)k_s40_scan_rsp, (u8)sizeof(k_s40_scan_rsp));
-    (void)app_ble_adv_enable(g_ble_hdl, 1u);
+    s40_ble_set_stage("handle");
+    void *hdl = app_ble_hdl_alloc();
+    if (hdl == NULL) { (void)app_ble_exit(); return S40_ERR_IO; }
+    s40_ble_set_stage("profile");
+    /* The SDK loads the controller address from this handle on adv enable. */
+    if (app_ble_set_mac_addr(hdl, address) != 0 ||
+        app_ble_profile_set(hdl, k_s40_att_profile_db) != 0 ||
+        app_ble_att_read_callback_register(hdl, s40_att_read_cb) != 0 ||
+        app_ble_att_write_callback_register(hdl, s40_att_write_cb) != 0 ||
+        app_ble_hci_event_callback_register(hdl, s40_ble_hci_cb) != 0) {
+        goto fail;
+    }
+    if (s40_ble_start_advertising(hdl) != S40_OK) { goto fail; }
+    s40_br50_ble_state_lock();
+    g_ble_hdl = hdl;
+    s40_br50_ble_state_unlock();
+    return S40_OK;
+
+fail:
+    (void)app_ble_hdl_free(hdl);
+    (void)app_ble_exit();
+    return S40_ERR_IO;
+}
+
+bool s40_hal_ble_diag(s40_ble_diag_t *out)
+{
+    if (!g_ble_state_ready) { return false; }
+    s40_br50_ble_state_lock();
+    void *hdl = g_ble_hdl;
+    *out = (s40_ble_diag_t){
+        .stage = g_ble_stage,
+        .restart_requests = g_restart_requests,
+        .restart_attempts = g_restart_attempts,
+        .restart_rc = g_restart_rc,
+        .commands = g_command_count,
+    };
+    s40_br50_ble_controller_diag(out);
+    s40_br50_ble_state_unlock();
+    out->adv_requested = hdl != NULL && app_ble_adv_state_get(hdl) == 1;
+    out->connected = hdl != NULL && app_ble_get_hdl_con_handle(hdl) != 0u;
+    return true;
+}
+
+static void *s40_ble_notify_handle(const uint16_t *ccc)
+{
+    if (!g_ble_state_ready) { return NULL; }
+    s40_br50_ble_state_lock();
+    void *hdl = (*ccc & 0x0001u) != 0u ? g_ble_hdl : NULL;
+    s40_br50_ble_state_unlock();
+    return hdl;
 }
 
 void s40_hal_bt_notify_battery_1pct(uint8_t pct)
 {
     g_bat_pct = (pct > 100u) ? 100u : pct;
-    if (g_ble_hdl != NULL && g_con_hdl != 0u && (g_ccc_bas & 0x0001u) != 0u) {
-        (void)app_ble_att_send_data(g_ble_hdl, S40_ATT_HDL_BAS_LVL, &g_bat_pct, 1u, ATT_OP_NOTIFY);
+    void *hdl = s40_ble_notify_handle(&g_ccc_bas);
+    if (hdl != NULL) {
+        (void)app_ble_att_send_data(hdl, S40_ATT_HDL_BAS_LVL, &g_bat_pct, 1u, ATT_OP_NOTIFY);
     }
 }
 
@@ -250,8 +363,9 @@ int s40_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint16
     g_last_evt[8u + plen] = (uint8_t)((crc >> 8u) & 0xFFu);
     g_last_evt_n = (uint16_t)(9u + plen);
 
-    if (g_ble_hdl == NULL || g_con_hdl == 0u || (g_ccc_evt & 0x0001u) == 0u) { return S40_ERR_STATE; }
-    const ble_cmd_ret_e rc = app_ble_att_send_data(g_ble_hdl, S40_ATT_HDL_EVT_VAL,
+    void *hdl = s40_ble_notify_handle(&g_ccc_evt);
+    if (hdl == NULL) { return S40_ERR_STATE; }
+    const ble_cmd_ret_e rc = app_ble_att_send_data(hdl, S40_ATT_HDL_EVT_VAL,
                                                    g_last_evt, g_last_evt_n, ATT_OP_NOTIFY);
     return (rc == BLE_CMD_RET_SUCESS) ? S40_OK : S40_ERR_IO;
 }

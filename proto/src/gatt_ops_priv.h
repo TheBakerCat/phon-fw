@@ -18,6 +18,7 @@ s40_gatt_status_t s40_op_peq_batch(const uint8_t *p, uint16_t plen, uint8_t *r, 
 s40_gatt_status_t s40_op_peq_commit(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 s40_gatt_status_t s40_op_peq_comp(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 
+void s40_gatt_ota_prepare_reset(void);
 s40_gatt_status_t s40_op_ota_begin(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 s40_gatt_status_t s40_op_ota_data(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 s40_gatt_status_t s40_op_ota_finalize(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);

@@ -7,7 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "s40/proto/gatt_router.h"
+#include "gatt_ops_priv.h"
 #include "s40/services/ota_dualbank.h"
 #include "s40/hal/bt_radio.h"
 #include "s40/hal/types.h"
@@ -108,6 +108,7 @@ s40_gatt_status_t s40_gatt_parse_frame(const uint8_t *rx, uint16_t rx_len,
 void s40_gatt_router_reset(void)
 {
     memset(&g_stream, 0, sizeof(g_stream));
+    s40_gatt_ota_prepare_reset();
 }
 
 void s40_gatt_ota_session_start(uint32_t total_size)

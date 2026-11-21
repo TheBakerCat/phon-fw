@@ -13,19 +13,11 @@
 
 #include <string.h>
 
-/* Default pinned S40 OTA ECDSA P-256 public key (NIST CAVP reference Qx || Qy) */
-static uint8_t g_ota_pubkey_xy[64] = {
-    0x60u, 0xFEu, 0xD4u, 0xBAu, 0x25u, 0x5Au, 0x9Du, 0x31u,
-    0xC9u, 0x61u, 0xEBu, 0x74u, 0xC6u, 0x35u, 0x6Du, 0x68u,
-    0xC0u, 0x49u, 0xB8u, 0x92u, 0x3Bu, 0x61u, 0xFAu, 0x6Cu,
-    0xE6u, 0x69u, 0x62u, 0x2Eu, 0x60u, 0xF2u, 0x9Fu, 0xB6u,
-    0x79u, 0x03u, 0xFEu, 0x10u, 0x08u, 0xB8u, 0xBCu, 0x99u,
-    0xA4u, 0x1Au, 0xE9u, 0xE9u, 0x56u, 0x28u, 0xBCu, 0x64u,
-    0xF2u, 0xF1u, 0xB2u, 0x0Cu, 0x2Du, 0x7Eu, 0x9Fu, 0x51u,
-    0x77u, 0xA3u, 0xC2u, 0x94u, 0xD4u, 0x46u, 0x22u, 0x99u
-};
-
-static bool g_ota_require_sig = false;
+/* No release key is provisioned by default; the packer's public development
+ * key must never silently authorize updates on a device. */
+static uint8_t g_ota_pubkey_xy[64];
+static bool g_ota_key_configured;
+static bool g_ota_require_sig = true;
 
 static const uint32_t k_sha256_rc[64] = {
     0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
@@ -193,6 +185,7 @@ void s40_ota_set_public_key(const uint8_t pubkey_xy[64])
 {
     if (pubkey_xy != NULL) {
         memcpy(g_ota_pubkey_xy, pubkey_xy, 64u);
+        g_ota_key_configured = s40_ota_sig_has_nonzero(pubkey_xy);
     }
 }
 
@@ -213,7 +206,7 @@ bool s40_ota_sig_has_nonzero(const uint8_t sig64[64])
 
 int s40_ota_verify_signature(const uint8_t hash32[32], const uint8_t sig64[64])
 {
-    if (hash32 == NULL || !s40_ota_sig_has_nonzero(sig64)) {
+    if (!g_ota_key_configured || hash32 == NULL || !s40_ota_sig_has_nonzero(sig64)) {
         return S40_ERR_SIG;
     }
     return (s40_hal_ecdsa_p256_verify(g_ota_pubkey_xy, hash32, sig64) == 0)

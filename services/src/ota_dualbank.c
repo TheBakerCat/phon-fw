@@ -12,6 +12,7 @@
 #include "s40/services/usb_console.h"
 #include "s40/bsp/board_pins.h"
 #include "s40/hal/flash.h"
+#include "s40/hal/pm.h"
 #include "s40/hal/types.h"
 
 #include <string.h>
@@ -31,6 +32,36 @@ typedef struct {
 } s40_ota_session_t;
 
 static s40_ota_session_t g_ota;
+
+typedef enum {
+    S40_BANK_JOB_IDLE,
+    S40_BANK_JOB_PREPARE,
+    S40_BANK_JOB_ROLLBACK,
+} s40_bank_job_t;
+
+static s40_bank_job_t g_bank_job;
+
+typedef enum {
+    S40_VERIFY_PASSIVE,
+    S40_VERIFY_SIGNATURE,
+    S40_VERIFY_ACTIVE_HEADER,
+    S40_VERIFY_ACTIVE,
+    S40_VERIFY_COMMIT,
+} s40_ota_verify_phase_t;
+
+/* The command task hands the frozen session to app_core via g_finalize_result. */
+static int g_finalize_result = S40_ERR_STATE;
+static struct {
+    s40_ota_verify_phase_t phase;
+    uint32_t offset;
+    uint16_t raw_crc;
+    uint16_t plain_crc;
+    uint16_t active_crc;
+    s40_h1000_hdr_t active_header;
+    s40_sha256_ctx_t sha;
+} g_verify;
+#define S40_OTA_VERIFY_CHUNK_BYTES 2048u
+static _Alignas(4) uint8_t g_readback[S40_FLASH_SECTOR_SIZE];
 
 uint32_t s40_ota_get_active_bank_base(void)
 {
@@ -59,46 +90,108 @@ static int s40_erase_passive_sector_checked(uint32_t sector_addr)
     return (s40_hal_flash_erase_4k(sector_addr) == 0) ? S40_OK : S40_ERR_IO;
 }
 
-bool s40_ota_read_and_validate_h1000(uint32_t bank_base, s40_h1000_hdr_t *out_dec_hdr)
+static bool s40_first_sector_is_erased(uint32_t addr)
 {
-    uint8_t enc_raw[32];
-    uint8_t dec_raw[32];
-    if (s40_hal_flash_read(bank_base, enc_raw, 32u) != 0) {
+    if (s40_hal_flash_read(addr, g_readback, sizeof(g_readback)) != S40_OK) {
         return false;
     }
+    for (size_t i = 0u; i < sizeof(g_readback); ++i) {
+        if (g_readback[i] != 0xffu) { return false; }
+    }
+    return true;
+}
 
-    s40_jl_crypt(dec_raw, enc_raw, 32u, S40_H1000_JL_CRYPT_KEY);
+int s40_ota_read_h1000_header(uint32_t bank_base, s40_h1000_hdr_t *hdr)
+{
+    if (hdr == NULL) { return S40_ERR_ARG; }
+    uint8_t enc_raw[32];
+    if (s40_hal_flash_read(bank_base, enc_raw, 32u) != 0) {
+        return S40_ERR_IO;
+    }
+    uint8_t *plain = (uint8_t *)hdr;
+    s40_jl_crypt(plain, enc_raw, sizeof(enc_raw), S40_H1000_JL_CRYPT_KEY);
+    return hdr->eh == s40_crc16_xmodem(&plain[2], 30u) &&
+           hdr->el != 0u && hdr->el <= S40_FLASH_BANK_MAX_PAYLOAD ? S40_OK : S40_ERR_CRC;
+}
+
+static bool s40_ota_validate_bank(uint32_t bank_base, s40_h1000_hdr_t *out_dec_hdr, bool paced)
+{
     s40_h1000_hdr_t hdr;
-    memcpy(&hdr, dec_raw, sizeof(hdr));
+    const int rc = s40_ota_read_h1000_header(bank_base, &hdr);
+    if (rc == S40_ERR_IO) { return false; }
     if (out_dec_hdr != NULL) {
         *out_dec_hdr = hdr;
     }
-
-    if (hdr.eh != s40_crc16_xmodem(&dec_raw[2], 30u)) {
-        return false;
-    }
-    if (hdr.el == 0u || hdr.el > S40_FLASH_BANK_MAX_PAYLOAD) {
-        return false;
-    }
+    if (rc != S40_OK) { return false; }
 
     uint16_t crc = 0x0000u;
     uint32_t rem = hdr.el;
     uint32_t off = bank_base + S40_FLASH_BANK_HDR_SIZE;
-    static uint8_t s_verify_chunk[256];
+    static _Alignas(4) uint8_t s_verify_chunk[S40_OTA_VERIFY_CHUNK_BYTES];
     while (rem > 0u) {
         uint32_t take = (rem > sizeof(s_verify_chunk)) ? (uint32_t)sizeof(s_verify_chunk) : rem;
-        if (s40_hal_flash_read(off, s_verify_chunk, take) != 0) {
+        s40_hal_wdt_kick();
+        if (!s40_hal_ota_job_lock()) {
             return false;
         }
-        crc = s40_crc16_xmodem_update(crc, s_verify_chunk, take);
+        const int read_rc = s40_hal_flash_read(off, s_verify_chunk, take);
+        if (read_rc == S40_OK) {
+            crc = s40_crc16_xmodem_update(crc, s_verify_chunk, take);
+        }
+        s40_hal_ota_job_unlock();
+        if (read_rc != S40_OK) {
+            return false;
+        }
         off += take;
         rem -= take;
+        if (paced && rem != 0u) {
+            s40_hal_delay_ms(10u);
+        }
     }
     return crc == hdr.ecrc;
 }
 
-int s40_ota_begin(uint32_t image_size, uint32_t expected_crc16,
-                  const uint8_t sha256[32], const uint8_t ecdsa_sig[64])
+bool s40_ota_read_and_validate_h1000(uint32_t bank_base, s40_h1000_hdr_t *out_dec_hdr)
+{
+    return s40_ota_validate_bank(bank_base, out_dec_hdr, false);
+}
+
+bool s40_ota_validate_rollback_bank(uint32_t bank_base)
+{
+    return s40_ota_validate_bank(bank_base, NULL, true);
+}
+
+/* Reserve bank mutations without holding the state mutex during NOR or crypto. */
+static int s40_ota_reserve_bank(s40_bank_job_t job)
+{
+    if (!s40_hal_ota_job_lock()) { return S40_ERR_IO; }
+    if (g_bank_job != S40_BANK_JOB_IDLE || g_finalize_result == S40_ERR_BUSY) {
+        s40_hal_ota_job_unlock();
+        return S40_ERR_BUSY;
+    }
+    g_bank_job = job;
+    if (job == S40_BANK_JOB_PREPARE) {
+        g_finalize_result = S40_ERR_STATE;
+    }
+    s40_hal_ota_job_unlock();
+    return S40_OK;
+}
+
+int s40_ota_reserve_rollback(void)
+{
+    return s40_ota_reserve_bank(S40_BANK_JOB_ROLLBACK);
+}
+
+void s40_ota_release_bank(void)
+{
+    if (s40_hal_ota_job_lock()) {
+        g_bank_job = S40_BANK_JOB_IDLE;
+        s40_hal_ota_job_unlock();
+    }
+}
+
+static int s40_ota_prepare_bank(uint32_t image_size, uint32_t expected_crc16,
+                                const uint8_t sha256[32], const uint8_t ecdsa_sig[64])
 {
     memset(&g_ota, 0, sizeof(g_ota));
     if (image_size == 0u || image_size > S40_FLASH_BANK_MAX_PAYLOAD ||
@@ -118,10 +211,18 @@ int s40_ota_begin(uint32_t image_size, uint32_t expected_crc16,
         g_ota.has_sig = true;
     }
 
+    int rc = s40_tentative_check_ota_allowed();
+    if (rc != S40_OK) { return rc; }
+
     uint32_t passive_base = s40_ota_get_passive_bank_base();
-    int rc = s40_erase_passive_sector_checked(passive_base);
+    rc = s40_erase_passive_sector_checked(passive_base);
     if (rc != S40_OK) {
+        s40_log("[OTA] First passive sector erase failed (%d)\n", rc);
         return rc;
+    }
+    if (!s40_first_sector_is_erased(passive_base)) {
+        s40_log("[OTA] First passive sector is not erased after SFC command\n");
+        return S40_ERR_IO;
     }
 
     g_ota.active            = true;
@@ -136,6 +237,16 @@ int s40_ota_begin(uint32_t image_size, uint32_t expected_crc16,
             (unsigned)passive_base, (unsigned)image_size,
             (unsigned)expected_crc16, (unsigned)g_ota.has_sig);
     return S40_OK;
+}
+
+int s40_ota_begin(uint32_t image_size, uint32_t expected_crc16,
+                  const uint8_t sha256[32], const uint8_t ecdsa_sig[64])
+{
+    int rc = s40_ota_reserve_bank(S40_BANK_JOB_PREPARE);
+    if (rc != S40_OK) { return rc; }
+    rc = s40_ota_prepare_bank(image_size, expected_crc16, sha256, ecdsa_sig);
+    s40_ota_release_bank();
+    return rc;
 }
 
 int s40_ota_write_chunk(uint32_t offset, const uint8_t *data, uint32_t len)
@@ -177,81 +288,184 @@ int s40_ota_write_chunk(uint32_t offset, const uint8_t *data, uint32_t len)
     return S40_OK;
 }
 
-int s40_ota_finalize_and_arm_tentative(void)
+int s40_ota_finalize_start(void)
 {
+    if (!s40_hal_ota_job_lock()) { return S40_ERR_IO; }
+    if (g_bank_job != S40_BANK_JOB_IDLE || g_finalize_result == S40_ERR_BUSY) {
+        s40_hal_ota_job_unlock();
+        return S40_ERR_BUSY;
+    }
     if (!g_ota.active || g_ota.written_offset != g_ota.image_size) {
+        s40_hal_ota_job_unlock();
         return S40_ERR_STATE;
     }
 
-    uint8_t stream_sha256[32];
-    s40_sha256_ctx_t stream_ctx = g_ota.running_sha256;
-    s40_sha256_final(&stream_ctx, stream_sha256);
+    g_ota.active = false;
+    uint8_t digest[32];
+    s40_sha256_final(&g_ota.running_sha256, digest);
     if (g_ota.running_crc16 != g_ota.expected_crc16 ||
-        memcmp(stream_sha256, g_ota.expected_sha256, 32u) != 0) {
-        g_ota.active = false;
+        memcmp(digest, g_ota.expected_sha256, sizeof(digest)) != 0) {
+        g_finalize_result = S40_ERR_CRC;
+        s40_hal_ota_job_unlock();
         return S40_ERR_CRC;
     }
 
-    uint16_t rb_crc16 = 0x0000u;
-    static s40_sha256_ctx_t s_rb_sha;
-    s40_sha256_init(&s_rb_sha);
-    static uint8_t s_rb_buf[256];
-    uint32_t rem = g_ota.image_size;
-    uint32_t addr = g_ota.passive_bank_base + S40_FLASH_BANK_HDR_SIZE;
-    while (rem > 0u) {
-        uint32_t take = (rem > sizeof(s_rb_buf)) ? (uint32_t)sizeof(s_rb_buf) : rem;
-        if (s40_hal_flash_read(addr, s_rb_buf, take) != 0) {
-            g_ota.active = false;
-            return S40_ERR_IO;
-        }
-        rb_crc16 = s40_crc16_xmodem_update(rb_crc16, s_rb_buf, take);
-        s40_sha256_update(&s_rb_sha, s_rb_buf, take);
-        addr += take;
-        rem -= take;
+    memset(&g_verify, 0, sizeof(g_verify));
+    s40_sha256_init(&g_verify.sha);
+    g_finalize_result = S40_ERR_BUSY;
+    s40_hal_ota_job_unlock();
+    return S40_OK;
+}
+
+int s40_ota_finalize_status(void)
+{
+    if (!s40_hal_ota_job_lock()) { return S40_ERR_IO; }
+    const int result = g_finalize_result;
+    s40_hal_ota_job_unlock();
+    return result;
+}
+
+static void s40_ota_finish(int result)
+{
+    if (result != S40_OK) {
+        s40_log("[OTA] Finalize failed phase=%u rc=%d\n", (unsigned)g_verify.phase, result);
+    }
+    if (s40_hal_ota_job_lock()) {
+        g_finalize_result = result;
+        s40_hal_ota_job_unlock();
+    }
+}
+
+static uint32_t s40_ota_readback_chunk(uint32_t bank_base, uint32_t image_size)
+{
+    const uint32_t remaining = image_size - g_verify.offset;
+    const uint32_t take = remaining > S40_OTA_VERIFY_CHUNK_BYTES ? S40_OTA_VERIFY_CHUNK_BYTES : remaining;
+    const uint32_t address = bank_base + S40_FLASH_BANK_HDR_SIZE + g_verify.offset;
+    return s40_hal_flash_read(address, g_readback, take) == S40_OK ? take : 0u;
+}
+
+static void s40_ota_verify_passive_chunk(void)
+{
+    const uint32_t take = s40_ota_readback_chunk(g_ota.passive_bank_base, g_ota.image_size);
+    if (take == 0u) {
+        s40_ota_finish(S40_ERR_IO);
+        return;
     }
 
-    uint8_t rb_sha256[32];
-    s40_sha256_final(&s_rb_sha, rb_sha256);
-    if (rb_crc16 != g_ota.expected_crc16 ||
-        memcmp(rb_sha256, g_ota.expected_sha256, 32u) != 0) {
-        g_ota.active = false;
-        return S40_ERR_CRC;
-    }
-    if (g_ota.has_sig && s40_ota_verify_signature(rb_sha256, g_ota.expected_sig) != S40_OK) {
-        g_ota.active = false;
-        return S40_ERR_SIG;
-    }
+    g_verify.raw_crc = s40_crc16_xmodem_update(g_verify.raw_crc, g_readback, take);
+    s40_sha256_update(&g_verify.sha, g_readback, take);
 
-    s40_h1000_hdr_t active_hdr;
-    uint16_t active_seq = s40_ota_read_and_validate_h1000(s40_ota_get_active_bank_base(), &active_hdr)
-                              ? active_hdr.seq
-                              : 0u;
-    uint16_t next_seq = (uint16_t)(active_seq + 1u);
+    /* Payload encryption restarts every 32 bytes, relative to bank data. */
+    for (uint32_t block = 0u; block < take; block += 32u) {
+        const uint32_t count = take - block > 32u ? 32u : take - block;
+        const uint32_t offset = g_verify.offset + block;
+        const uint16_t key = (uint16_t)(S40_CHIP_KEY ^ ((offset >> 2u) & 0xffffu));
+        s40_jl_crypt(&g_readback[block], &g_readback[block], count, key);
+        g_verify.plain_crc = s40_crc16_xmodem_update(g_verify.plain_crc, &g_readback[block], count);
+    }
+    g_verify.offset += take;
+    if (g_verify.offset == g_ota.image_size) {
+        g_verify.phase = S40_VERIFY_SIGNATURE;
+    }
+}
 
-    int trc = s40_tentative_arm_post_ota(g_ota.passive_bank_base, next_seq);
-    if (trc != S40_OK) {
-        g_ota.active = false;
-        return trc;
+static int s40_ota_commit_verified_bank(void)
+{
+    const uint16_t next_seq = (uint16_t)(g_verify.active_header.seq + 1u);
+    int rc = s40_tentative_arm_post_ota(g_ota.passive_bank_base, next_seq);
+    if (rc != S40_OK) {
+        return rc;
     }
 
     s40_h1000_hdr_t new_hdr;
     memset(&new_hdr, 0xFF, sizeof(new_hdr));
     new_hdr.ecrc = g_ota.expected_crc16;
-    new_hdr.seq  = next_seq;
-    new_hdr.el   = g_ota.image_size;
+    new_hdr.seq = next_seq;
+    new_hdr.el = g_ota.image_size;
+    new_hdr.ed = g_verify.plain_crc;
     const uint8_t *plain = (const uint8_t *)&new_hdr;
-    new_hdr.ed = s40_crc16_xmodem(&plain[4], 28u);
     new_hdr.eh = s40_crc16_xmodem(&plain[2], 30u);
 
     uint8_t enc_h1000[32];
-    s40_jl_crypt(enc_h1000, plain, 32u, S40_H1000_JL_CRYPT_KEY);
-    int hrc = s40_hal_flash_write(g_ota.passive_bank_base, enc_h1000, 32u);
-    g_ota.active = false;
-    if (hrc != 0) {
+    uint8_t read_h1000[32];
+    s40_jl_crypt(enc_h1000, plain, sizeof(enc_h1000), S40_H1000_JL_CRYPT_KEY);
+    if (s40_hal_flash_write(g_ota.passive_bank_base, enc_h1000, sizeof(enc_h1000)) != S40_OK ||
+        s40_hal_flash_read(g_ota.passive_bank_base, read_h1000, sizeof(read_h1000)) != S40_OK ||
+        memcmp(enc_h1000, read_h1000, sizeof(enc_h1000)) != 0) {
         return S40_ERR_IO;
     }
 
     s40_log("[OTA] Committed h1000 @0x%06x seq=%u eh=0x%04x\n",
             (unsigned)g_ota.passive_bank_base, (unsigned)next_seq, (unsigned)new_hdr.eh);
     return S40_OK;
+}
+
+void s40_ota_finalize_poll(void)
+{
+    if (s40_ota_finalize_status() != S40_ERR_BUSY) { return; }
+
+    switch (g_verify.phase) {
+    case S40_VERIFY_PASSIVE:
+        s40_ota_verify_passive_chunk();
+        break;
+
+    case S40_VERIFY_SIGNATURE: {
+        uint8_t digest[32];
+        s40_sha256_final(&g_verify.sha, digest);
+        if (g_verify.raw_crc != g_ota.expected_crc16 ||
+            memcmp(digest, g_ota.expected_sha256, sizeof(digest)) != 0) {
+            s40_ota_finish(S40_ERR_CRC);
+        } else if (g_ota.has_sig && s40_ota_verify_signature(digest, g_ota.expected_sig) != S40_OK) {
+            s40_ota_finish(S40_ERR_SIG);
+        } else {
+            g_verify.phase = S40_VERIFY_ACTIVE_HEADER;
+        }
+        break;
+    }
+
+    case S40_VERIFY_ACTIVE_HEADER: {
+        const int rc = s40_ota_read_h1000_header(s40_ota_get_active_bank_base(), &g_verify.active_header);
+        if (rc != S40_OK || g_verify.active_header.seq == UINT16_MAX) {
+            s40_ota_finish(rc == S40_OK ? S40_ERR_STATE : rc);
+            break;
+        }
+        g_verify.offset = 0u;
+        g_verify.phase = S40_VERIFY_ACTIVE;
+        break;
+    }
+
+    case S40_VERIFY_ACTIVE: {
+        const uint32_t take = s40_ota_readback_chunk(s40_ota_get_active_bank_base(),
+                                                    g_verify.active_header.el);
+        if (take == 0u) {
+            s40_ota_finish(S40_ERR_IO);
+            break;
+        }
+        g_verify.active_crc = s40_crc16_xmodem_update(g_verify.active_crc, g_readback, take);
+        g_verify.offset += take;
+        if (g_verify.offset == g_verify.active_header.el) {
+            if (g_verify.active_crc != g_verify.active_header.ecrc) {
+                s40_ota_finish(S40_ERR_CRC);
+                break;
+            }
+            g_verify.phase = S40_VERIFY_COMMIT;
+        }
+        break;
+    }
+
+    case S40_VERIFY_COMMIT:
+        s40_ota_finish(s40_ota_commit_verified_bank());
+        break;
+    }
+}
+
+int s40_ota_finalize_and_arm_tentative(void)
+{
+    int rc = s40_ota_finalize_start();
+    if (rc != S40_OK) { return rc; }
+    do {
+        s40_ota_finalize_poll();
+        rc = s40_ota_finalize_status();
+    } while (rc == S40_ERR_BUSY);
+    return rc;
 }
