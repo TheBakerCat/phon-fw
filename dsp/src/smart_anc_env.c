@@ -32,7 +32,11 @@ static void step_sub_block(s40_smart_anc_dsp_t *st, bool trans_is_on)
     const float hood_pk   = st->acc[7];
     const float ff_talk   = s40_dsp_sqrtf(st->acc[8] * inv_n);
     const float fb_talk   = s40_dsp_sqrtf(st->acc[9] * inv_n);
+    const float fb_pwr    = st->acc[9] * inv_n;
+    const float fb_xcorr  = st->acc[10] * inv_n;
     memset(st->acc, 0, sizeof(st->acc));
+    st->talk_pwr   += 0.06f * (fb_pwr   - st->talk_pwr);
+    st->talk_xcorr += 0.06f * (fb_xcorr - st->talk_xcorr);
 
     for (uint32_t i = 0u; i < 17u; i++) {
         if (s40_dsp_fabsf(st->bq_st[i][0]) < 1.0e-18f) st->bq_st[i][0] = 0.0f;
@@ -90,10 +94,13 @@ static void step_sub_block(s40_smart_anc_dsp_t *st, bool trans_is_on)
     if (st->cfg.speak_to_chat_en != 0u) {
         const float sn     = (float)st->cfg.speak_sens * 0.01f;
         const float inv_sn = 1.0f - sn;
-        const float fb_thr = 0.0008f + (0.0064f * inv_sn * inv_sn) + (0.140f * st->media_level);
+        const float fb_thr = 0.0022f + (0.0090f * inv_sn * inv_sn) + (0.140f * st->media_level);
         const float ratio  = (sn <= 0.5f) ? (1.52f - (1.00f * sn)) : (1.02f - (1.48f * (sn - 0.5f)));
         const bool  ff_ok  = (st->media_level <= 0.03f) || (ff_talk > (0.003f + (0.045f * st->media_level)));
-        const bool  voiced = !st->wind_active && !st->hood_active && ff_ok &&
+        const float coh    = s40_dsp_fabsf(st->talk_xcorr) / (st->talk_pwr + 1.0e-8f);
+        const bool  voice_like = (coh >= 0.38f) && (fb_talk > (0.25f * fb_lf)) &&
+                                 (fb_hood < (1.60f * fb_talk));
+        const bool  voiced = !st->wind_active && !st->hood_active && ff_ok && voice_like &&
                              (fb_talk > fb_thr) && (fb_talk > (ratio * ff_talk));
         const float ff_hold_thr = 0.003f + (0.010f * inv_sn * inv_sn) + (0.040f * st->media_level);
         const bool  voiced_hold = trans_is_on && !st->wind_active && !st->hood_active &&
@@ -164,6 +171,7 @@ void s40_smart_anc_dsp_process_4ch(s40_smart_anc_dsp_t *st,
         st->acc[7]  = s40_dsp_fmaxf(st->acc[7], s40_dsp_fabsf(y_ff_hood));
         st->acc[8] += 0.5f * ((y_lff_tk * y_lff_tk) + (y_rff_tk * y_rff_tk));
         st->acc[9] += 0.5f * ((y_lfb_tk * y_lfb_tk) + (y_rfb_tk * y_rfb_tk));
+        st->acc[10] += y_lfb_tk * y_rfb_tk;
 
         st->sub_cnt++;
         if (st->sub_cnt >= SUB_BLOCK_N) {

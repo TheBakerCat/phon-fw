@@ -120,12 +120,10 @@ static void test_wind_and_hood_and_trans(void)
                "Hood friction triggers attenuation & HF cut");
 
     /* Transparency profiles & off */
-    cfg.trans_profile = S40_TRANS_VOICE_BOOST;
-    s40_smart_anc_dsp_set_cfg(&st, &cfg);
+    cfg.trans_profile = S40_TRANS_VOICE_BOOST; s40_smart_anc_dsp_set_cfg(&st, &cfg);
     s40_smart_anc_dsp_process_4ch(&st, NULL, NULL, NULL, NULL, 64u, false, true, &out);
     CHECK_TRUE(out.eff_lff_q14 == 19661u && out.eff_lfb_q14 == 0u, "Voice Boost trans gain");
-    cfg.trans_profile = S40_TRANS_CUSTOM_GAIN; cfg.trans_gain_q14 = 22000u;
-    s40_smart_anc_dsp_set_cfg(&st, &cfg);
+    cfg.trans_profile = S40_TRANS_CUSTOM_GAIN; cfg.trans_gain_q14 = 22000u; s40_smart_anc_dsp_set_cfg(&st, &cfg);
     s40_smart_anc_dsp_process_4ch(&st, NULL, NULL, NULL, NULL, 64u, false, true, &out);
     CHECK_TRUE(out.eff_lff_q14 == 22000u, "Custom trans gain");
     s40_smart_anc_dsp_process_4ch(&st, NULL, NULL, NULL, NULL, 64u, false, false, &out);
@@ -163,17 +161,26 @@ static void test_hum_tracker_and_speak_to_chat(void)
     CHECK_TRUE(!out.speak_active, "Short FB tap does not trigger speak-to-chat");
 
     /* Sustained voiced occlusion FB >> FF (300 ms) triggers, FF speech slides hold, silence releases */
-    feed_tone_4ch(&st, 220.0, 0.01, 0.20, 0.01, 0.20, 14000u, true, false, &out);
-    CHECK_TRUE(out.speak_active, "Sustained FB occlusion triggers speak-to-chat");
-    feed_tone_4ch(&st, 220.0, 0.06, 0.0, 0.06, 0.0, 46875u * 2u + 8000u, false, true, &out);
-    CHECK_TRUE(out.speak_active, "Ongoing FF speech slides Transparency hold");
-    feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u * 2u + 5000u, false, true, &out);
-    CHECK_TRUE(!out.speak_active, "Speak-to-chat releases after hold");
+    feed_tone_4ch(&st, 220.0, 0.01, 0.20, 0.01, 0.20, 14000u, true, false, &out); CHECK_TRUE(out.speak_active, "Sustained FB occlusion triggers speak-to-chat");
+    feed_tone_4ch(&st, 220.0, 0.06, 0.0, 0.06, 0.0, 46875u * 2u + 8000u, false, true, &out); CHECK_TRUE(out.speak_active, "Ongoing FF speech slides Transparency hold");
+    feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u * 2u + 5000u, false, true, &out); CHECK_TRUE(!out.speak_active, "Speak-to-chat releases after hold");
     s40_smart_anc_dsp_set_media_level(&st, 28000u);
-    feed_tone_4ch(&st, 220.0, 0.025, 0.14, 0.025, 0.14, 14000u, true, false, &out);
-    CHECK_TRUE(!out.speak_active, "Loud media +12dB EQ leakage does not self-trigger");
-    feed_tone_4ch(&st, 220.0, 0.09, 0.26, 0.09, 0.26, 14000u, true, false, &out);
-    CHECK_TRUE(out.speak_active, "Real speech over loud media triggers speak-to-chat"); }
+    feed_tone_4ch(&st, 220.0, 0.025, 0.14, 0.025, 0.14, 14000u, true, false, &out); CHECK_TRUE(!out.speak_active, "Loud media +12dB EQ leakage does not self-trigger");
+    feed_tone_4ch(&st, 220.0, 0.09, 0.26, 0.09, 0.26, 14000u, true, false, &out); CHECK_TRUE(out.speak_active, "Real speech over loud media triggers speak-to-chat");
+    feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u * 2u + 5000u, false, true, &out);
+    s40_smart_anc_dsp_set_media_level(&st, 0u); cfg.speak_sens = 85u; s40_smart_anc_dsp_set_cfg(&st, &cfg);
+    int16_t zff[256] = {0}, m_lfb[256], m_rfb[256]; uint32_t sl = 1u, sr = 987654321u;
+    for (uint32_t s = 0u; s < 18750u; ) {
+        for (size_t i = 0u; i < 256u; i++, s++) {
+            sl = sl * 1664525u + 1013904223u; sr = sr * 1664525u + 1013904223u;
+            double m = 0.04 * sin(2.0 * PI_D * 35.0 * (double)s / (double)S40_SMART_ANC_FS_HZ);
+            m_lfb[i] = f2s16(m + 0.015 * ((double)(int32_t)sl / 2147483648.0));
+            m_rfb[i] = f2s16(-m + 0.015 * ((double)(int32_t)sr / 2147483648.0));
+        }
+        s40_smart_anc_dsp_process_4ch(&st, zff, m_lfb, zff, m_rfb, 256u, true, false, &out);
+    }
+    CHECK_TRUE(!out.speak_active, "85% sens head-shake + earpad friction does not trigger");
+    feed_tone_4ch(&st, 220.0, 0.01, 0.10, 0.01, 0.10, 14000u, true, false, &out); CHECK_TRUE(out.speak_active, "85% sens coherent speech still triggers speak-to-chat"); }
 
 static void test_fit_calib_and_stage1_peq(void)
 {
@@ -236,24 +243,15 @@ static void test_fit_calib_and_stage1_peq(void)
     }
     CHECK_TRUE(s40_peq_process_reference_f32(pl, pr, N_PEQ) == 0, "Process PEQ L/R");
     double el = 0.0, er = 0.0;
-    for (int i = 2048; i < N_PEQ; i++) {
-        el += (double)pl[i] * (double)pl[i];
-        er += (double)pr[i] * (double)pr[i];
-    }
+    for (int i = 2048; i < N_PEQ; i++) { el += (double)pl[i] * (double)pl[i]; er += (double)pr[i] * (double)pr[i]; }
     double diff_db = 10.0 * log10(er / el);
     CHECK_TRUE(diff_db > 4.0 && diff_db < 5.6, "Right ear gets ~+5 dB Fit bass shelf");
 }
 
 int main(void)
 {
-    test_footprint_and_quiet_room();
-    test_wind_and_hood_and_trans();
-    test_hum_tracker_and_speak_to_chat();
-    test_fit_calib_and_stage1_peq();
-    if (g_failures != 0) {
-        fprintf(stderr, "[FAILED] test_smart_anc_dsp: %d failure(s)\n", g_failures);
-        return 1;
-    }
-    printf("[PASS] test_smart_anc_dsp\n");
-    return 0;
+    test_footprint_and_quiet_room(); test_wind_and_hood_and_trans();
+    test_hum_tracker_and_speak_to_chat(); test_fit_calib_and_stage1_peq();
+    if (g_failures != 0) { fprintf(stderr, "[FAILED] test_smart_anc_dsp: %d failure(s)\n", g_failures); return 1; }
+    printf("[PASS] test_smart_anc_dsp\n"); return 0;
 }

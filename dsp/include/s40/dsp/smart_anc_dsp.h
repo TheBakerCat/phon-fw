@@ -121,8 +121,10 @@ typedef struct {
     float               speak_voiced_score;
     float               speak_hold_rem_s;
     float               media_level;
+    float               talk_xcorr;
+    float               talk_pwr;
     float               prev_ff_hood_lp;
-    float               acc[10];
+    float               acc[11];
     uint32_t            sub_cnt;
     bool                wind_active;
     bool                hood_active;
