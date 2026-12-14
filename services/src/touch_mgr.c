@@ -4,7 +4,7 @@
  * Confirmed S40_A hardware: PB00 = P11_LPCTM0 ch 0 (1221 kHz idle -> 808 kHz
  * palm, delta = 413 kHz). Capacitive touch lowers oscillator frequency.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/touch_mgr.h"

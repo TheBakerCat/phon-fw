@@ -1,7 +1,7 @@
 /*
  * Phon S40 Firmware — 12-Point LiPo Telemetry & Low-Bat Detector (E4)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_BATTERY_H

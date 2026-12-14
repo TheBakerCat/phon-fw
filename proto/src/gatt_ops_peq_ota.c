@@ -4,7 +4,7 @@
  * Implements opcodes 0x10..0x13 (64-band float PEQ) and 0x30..0x35 (Dual-Bank
  * OTA, XIP-safe rollback, MaskROM DFU, and 0x1F4000 crash readout).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "gatt_ops_priv.h"

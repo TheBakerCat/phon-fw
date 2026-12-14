@@ -21,7 +21,7 @@
  *   - 64-frame stereo float chunking (in audio-thread-only BSS) keeps every stack
  *     frame strictly < 512 B, with independent 4 ms per-module clickless slews.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "audio_fx_chain.h"

@@ -1,7 +1,7 @@
 /*
  * Phon S40 Firmware — 4-Tier Lay-Flat Smart Sleep & IMU Wear FSM (E3)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_SMART_SLEEP_H

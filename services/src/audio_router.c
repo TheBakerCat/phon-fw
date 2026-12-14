@@ -5,7 +5,7 @@
  * syncs 64-band peq_engine SOS slots -> s40_hal_eq_push_slots(), and streams
  * zero-DC polyphonic audio cues in 256-frame chunks via s40_cue_synth_stream -> s40_hal_audio_write_cue_pcm.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/audio_router.h"

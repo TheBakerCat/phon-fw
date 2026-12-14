@@ -3,7 +3,7 @@
  *
  * Implements opcodes 0x21..0x24 (Smart ANC config/telemetry & Fit seal check).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "gatt_ops_priv.h"

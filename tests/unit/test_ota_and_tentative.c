@@ -1,7 +1,7 @@
 /*
  * Unit Tests: Dual-Bank NOR OTA, NIST P-256 ECDSA, Tentative Boot & Crash Store
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/bsp/board_pins.h"

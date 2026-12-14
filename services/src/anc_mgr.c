@@ -5,7 +5,7 @@
  * mic_cmp_en = 0 VM ID 8 guard) and ANCIF1 (0x1FE100, v0x00A4), and drives
  * s40_hal_anc_apply across OFF, ON [MILD/MOD/DEEP], TRANSPARENCY, and ADAPTIVE.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/anc_mgr.h"

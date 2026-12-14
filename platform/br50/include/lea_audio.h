@@ -4,7 +4,7 @@
  * Internal platform/br50 contract between hal_bt_radio, hal_ble_gatt,
  * lea_unicast, and lea_auracast.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_BR50_LEA_AUDIO_H

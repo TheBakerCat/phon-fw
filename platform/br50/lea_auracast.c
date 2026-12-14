@@ -5,7 +5,7 @@
  * ISO RX forwarding, 16-byte Broadcast_Code decryption, and BASS control-point
  * event forwarding to s40_bt_auracast_on_bass_write().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "lea_audio.h"

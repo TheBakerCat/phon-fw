@@ -4,7 +4,7 @@
  * Streams a ~900 ms 4-tone LF probe via differential DAC cue channel while
  * analyzing 4-ch ANC DMA Goertzel magnitudes and applying per-ear Fit PEQ.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/smart_anc.h"

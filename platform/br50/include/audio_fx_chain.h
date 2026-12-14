@@ -2,7 +2,7 @@
  * Phon S40 (br50) — Live Psychoacoustics (C1-C3), 48 kHz Convolver (C4)
  * and F1 Clickless Transition Audio FX Chain
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_BR50_AUDIO_FX_CHAIN_H

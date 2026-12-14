@@ -6,7 +6,7 @@
  * S40_AURA_STATE_BIG_SYNCED is published strictly on real BIG_SYNC_CREATE +
  * 0x99AA LE_Audio_Sink0 stream open.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/auracast_mgr.h"

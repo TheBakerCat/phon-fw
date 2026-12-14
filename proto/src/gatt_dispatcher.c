@@ -4,7 +4,7 @@
  * Dispatches S40 GATT v1 opcodes (0x01..0x35 + 0x42/0x43 Audio Cue Config)
  * across Services (ANC, Audio/PEQ/Cues, BT/Auracast, Sleep/Gestures, OTA, Crash).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "gatt_ops_priv.h"

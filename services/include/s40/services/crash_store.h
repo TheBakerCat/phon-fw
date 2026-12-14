@@ -1,7 +1,7 @@
 /*
  * Phon S40 Firmware — Append-Only Crash Store (@ 0x1F4000)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_CRASH_STORE_H

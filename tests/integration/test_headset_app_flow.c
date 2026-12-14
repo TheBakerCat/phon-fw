@@ -13,7 +13,7 @@
  *   9. Dual-Bank GATT OTA -> Bank 2 UBoot switch -> reboot -> tentative confirm
  *  10. 3s [Power] button hold -> blocking S40_CUE_POWER_OFF -> hard poweroff
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/app/headset_app.h"

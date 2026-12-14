@@ -4,7 +4,7 @@
  * Implements CRC-16/CCITT-FALSE ("S4" v1 framing), unsolicited 0x7F telemetry
  * frame formatting + HAL dispatch, and the 4 KB sliding-window OTA stream.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "gatt_ops_priv.h"

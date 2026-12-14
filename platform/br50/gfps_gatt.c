@@ -4,7 +4,7 @@
  * Implements GFPS v2 Key-Based Pairing (ECDH P-256 + SHA-256 + AES-128),
  * Passkey verification, and Account Key provisioning over crypto_toolbox_Osize.a.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "gfps_gatt.h"

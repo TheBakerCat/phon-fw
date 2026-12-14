@@ -1,7 +1,7 @@
 /*
  * Phon S40 Firmware — Bluetooth Audio & Auracast Manager
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_BT_AUDIO_MGR_H

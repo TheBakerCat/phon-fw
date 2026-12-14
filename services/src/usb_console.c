@@ -4,7 +4,7 @@
  * Implements lockless 2 KB ring logger (s40_log), Custom HID 0x53 0x34 0x30 0xDF
  * MaskROM DFU escape + 0xC0/0xC1 crash dump readout, and non-blocking CDC RX poll.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/usb_console.h"

@@ -4,7 +4,7 @@
  * Preempts SDK small utility archives on br50 while remaining 100% testable
  * under Mode A ASan + UBSan without SDK headers or hardware dependencies.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/util/r0b_compat.h"

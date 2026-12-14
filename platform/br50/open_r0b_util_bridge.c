@@ -8,7 +8,7 @@
  *   - lib_gain_mix.a    (gain_mix_float.o: GainProcess_16Bit/32Bit, SplitGainProcess_*)
  *   - cbuf.a            (circular_buf.c.o)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/util/r0b_compat.h"

@@ -6,7 +6,7 @@
  *   2. ota_dualbank.c & tentative_boot.c headers, CRCs, seq rollover, flash faults & P-256 (10,000 cases)
  *   3. dsp/src/ir_loader.c WAV/IRS & raw PCM chunked/one-shot parsers (20,000 cases)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/dsp/ir_loader.h"

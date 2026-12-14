@@ -1,7 +1,7 @@
 /*
  * Phon S40 Firmware — Smart ANC v2 & Fit Calibration Service
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_SMART_ANC_H

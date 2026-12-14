@@ -1,7 +1,7 @@
 /*
  * R1 Open Read-Only JieLi SDFILE / JLFS Directory Parser
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/util/jlfs_ro.h"

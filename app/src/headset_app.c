@@ -5,7 +5,7 @@
  * 24-bit Audio/DAC/ANC/PEQ/Cues, ICM-42607-P/Gestures/P11 Sleep, BT/GATT),
  * PB01 button actions, audio cues, 20 ms IMU ticks, and 1 s battery ticks.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/app/headset_app.h"

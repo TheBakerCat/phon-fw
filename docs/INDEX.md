@@ -66,7 +66,7 @@ flowchart TB
      - `S40GattCmdRsp = 3` → Characteristic `50484F4E-5334-3000-0002-000000000000` (`Write` / `Notify` request-response frames)
      - `S40GattTelemetry = 4` → Characteristic `50484F4E-5334-3000-0003-000000000000` (`Notify` unsolicited `0x7F` events)
      - `S40GattOtaStream = 5` → Characteristic `50484F4E-5334-3000-0004-000000000000` (`WriteWithoutResponse` raw `.phonota` chunks)
-   - Widen `CallbackTransport::ch_connected_` from `3` to `6` and widen `huylo_channel_t` in [`../../core/include/phon/c_api.h`](../../core/include/phon/c_api.h) identically.
+   - Widen `CallbackTransport::ch_connected_` from `3` to `6` and widen `phon_channel_t` in [`../../core/include/phon/c_api.h`](../../core/include/phon/c_api.h) identically.
 
 2. **Automatic Firmware Dialect Detection at Discovery / Connect Time**:
    - **Running `phon-fw`**: Advertises 128-bit Service UUID `50484F4E-5334-3000-0001-000000000000` (`"PHONS40\0"`) in BLE advertising data and exposes `0001..0004` in its GATT table (zero Classic SPP `FD3D` or `00001101` SDP records). Route session to **`S40CustomGattDriver`**.

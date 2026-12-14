@@ -1,7 +1,7 @@
 /*
  * Phon S40 Firmware — Top-Level Headset Application
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_APP_HEADSET_APP_H

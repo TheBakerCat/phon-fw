@@ -3,7 +3,7 @@
  *
  * Pure portable C11 service (zero platform #ifdefs, zero synchronous flash I/O).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/ecosystem.h"

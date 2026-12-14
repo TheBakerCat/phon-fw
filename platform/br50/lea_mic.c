@@ -6,7 +6,7 @@
  * get_lc3_enc_ops(), and transmits complete HCI ISO Data Packets (H4 type 0x05)
  * over Peripheral->Central CIS links via hci_send_iso_packet().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "lea_audio.h"

@@ -1,7 +1,7 @@
 /*
  * Phon S40 Firmware — Factory Hybrid ANC & Transparency Mgr
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_ANC_MGR_H

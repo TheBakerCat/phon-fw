@@ -1,7 +1,7 @@
 /*
  * Phon S40 Firmware — 24-Bit Audio Router & Cue Player
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_AUDIO_ROUTER_H

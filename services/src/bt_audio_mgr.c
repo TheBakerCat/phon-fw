@@ -5,7 +5,7 @@
  * LE_UNICAST_CIS, AURACAST_BIS), clean Classic <-> CIS/BIS handover, BT/mode
  * audio cues, and tentative OTA bank confirmation after Classic + GATT ready.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/auracast_mgr.h"

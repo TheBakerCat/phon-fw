@@ -4,7 +4,7 @@
  * Brings up btctrler + btstack (Classic Dual-Conn A2DP LDAC/AAC/SBC + HFP +
  * Inquiry/Page Scan + SSP auto-confirm) and coordinates LE Unicast / Auracast.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include <stdbool.h>

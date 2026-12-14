@@ -7,7 +7,7 @@
  * adjustment (flag bit 5 = 0x20), remaining runtime / time-to-full estimator,
  * and 15% / 5% low-battery alerts.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/battery.h"

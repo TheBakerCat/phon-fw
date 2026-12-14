@@ -5,7 +5,7 @@
  * with a 15-second confirmation window, and performs XIP-safe rollback via
  * s40_hal_flash_zero_xip_safe_32b (0x00*32 -> jl_crypt(0xFFFF) eh=0xDFFF != 0xAC87).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/ota_dualbank.h"

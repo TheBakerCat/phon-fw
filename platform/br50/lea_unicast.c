@@ -5,7 +5,7 @@
  * in LTO, registers the 0x2DFB source plug feeding 0x99AA LE_Audio_Media (LC3
  * -> DAC) and LE_Audio_Sink0 (Auracast BIS), and handles ASE/CIS sink events.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "lea_audio.h"

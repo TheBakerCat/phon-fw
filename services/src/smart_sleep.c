@@ -7,7 +7,7 @@
  *   - Head-shake / shock gating into smart_anc.c Speak-to-Chat
  *   - Automatic PC01 VDD power-down (0 uA) whenever all IMU features are disabled
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/smart_sleep.h"

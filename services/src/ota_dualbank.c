@@ -5,7 +5,7 @@
  * and full TOCTOU-free NOR readback CRC16-XMODEM + SHA-256 + ECDSA P-256
  * verification, arms 0x1F3000 tentative guard, and commits jl_crypt(0xFFFF) h1000.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/ota_dualbank.h"

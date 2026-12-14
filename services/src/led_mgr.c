@@ -6,7 +6,7 @@
  * confirmation double-blink on runtime mode changes, and distinguishes all 4
  * modes (OFF_SILENT, MINIMAL stealth, STANDARD 5 s connected pulse, CHARGING_ONLY).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/led_mgr.h"

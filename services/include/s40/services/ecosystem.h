@@ -8,7 +8,7 @@
  * All setters update RAM & radio state immediately without synchronous flash I/O.
  * Persistence uses export/import snapshot helpers flushed asynchronously by app_core.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_ECOSYSTEM_H

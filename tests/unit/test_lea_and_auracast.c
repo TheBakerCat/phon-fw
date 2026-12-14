@@ -2,7 +2,7 @@
  * Host Unit Test: LE Audio Unicast (CIS 0x99AA), Auracast (BIS + BASS 0x184F),
  * BIG_SYNCED stream gating, Broadcast_Code decryption, and Classic <-> CIS/BIS.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/app/headset_app.h"

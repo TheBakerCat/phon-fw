@@ -5,7 +5,7 @@
  * OTA (50484F4E-...), and registers PACS (0x1850), ASCS (0x184E), BASS (0x184F)
  * in the ATT database via s40_br50_lea_gatt_register().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include <stdbool.h>

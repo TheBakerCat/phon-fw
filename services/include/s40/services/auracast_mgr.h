@@ -5,7 +5,7 @@
  * BASS 0x184F control-point writes, BIG_SYNCED stream gating, and Classic <->
  * LE Audio CIS/BIS runtime transitions.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_AURACAST_MGR_H

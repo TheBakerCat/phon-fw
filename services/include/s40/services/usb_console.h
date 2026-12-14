@@ -1,7 +1,7 @@
 /*
  * Phon S40 Firmware — USB-C CDC CLI & Custom HID Rescue
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_USB_CONSOLE_H

@@ -11,7 +11,7 @@
  * Uses already-linked crypto_toolbox_Osize.a (uECC_secp256r1 / uECC_shared_secret
  * + Rijndael AES-128) and s40_sha256_compute (ota_crypto.c).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_BR50_GFPS_GATT_H

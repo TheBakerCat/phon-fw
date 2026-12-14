@@ -6,7 +6,7 @@
  * (S40_PEQ -> LIMITER -> DAC) graph with full 64-band PEQ, Psychoacoustics,
  * Convolver, and HFP/Fit/A2DP arbitration.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "uac_player.h"

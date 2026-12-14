@@ -10,7 +10,7 @@
  * stream.bin, tone_en, config.dat, cfg_tool.bin, ANCIF, and ANCIF1 with
  * strict CRC16-XMODEM header validation.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include <stdbool.h>

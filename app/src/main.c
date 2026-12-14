@@ -5,7 +5,7 @@
  * and s40_app_tick(); platform RTOS trampolines may override app_main() strongly
  * to spawn dedicated OS tasks around s40_app_init() and s40_app_tick().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/app/headset_app.h"

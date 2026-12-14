@@ -2,7 +2,7 @@
  * Internal opcode handler declarations shared between gatt_dispatcher.c and
  * gatt_ops_peq_ota.c inside s40_proto.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_PROTO_GATT_OPS_PRIV_H

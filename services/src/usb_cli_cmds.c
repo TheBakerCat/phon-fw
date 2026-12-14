@@ -5,7 +5,7 @@
  *   help, status, dfu, rollback, crash, crash clear, dump_maskrom,
  *   key, led_probe [pin], tone <1..16|all>, and cue_volume [0..100].
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/usb_console.h"

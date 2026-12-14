@@ -5,7 +5,7 @@
  * adaptive drift/moisture baseline with hysteresis, detects short tap / hold,
  * and drives seamless Palm-to-Transparency with media ducking and restore.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_TOUCH_MGR_H

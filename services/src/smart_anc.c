@@ -5,7 +5,7 @@
  * per-channel FF/FB gains, Anti-Shock DRC, Hum/Hood/VoiceBoost overlays,
  * and Speak-to-Chat temporary Transparency + media ducking (RAM-only state).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/smart_anc.h"

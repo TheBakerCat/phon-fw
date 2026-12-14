@@ -4,7 +4,7 @@
  * Persists 128-byte "S40!" exception records (32 slots per 4 KB NOR sector)
  * including CPU registers, RETI/RETS/PSR, active bank, and recent log tail.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/crash_store.h"

@@ -1,7 +1,7 @@
 /*
  * Unit Tests: 1% Battery Filter (15%/5% Low-Bat Alerts) & 4-Tier Smart Sleep
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/app/headset_app.h"

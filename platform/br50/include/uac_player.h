@@ -1,7 +1,7 @@
 /*
  * JL7083F6 (br50) USB-C UAC 1.0 Speaker Player (0xDC8D -> 0xD96F S40_PEQ -> DAC)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_BR50_UAC_PLAYER_H

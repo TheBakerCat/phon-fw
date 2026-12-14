@@ -10,7 +10,7 @@
  *
  * Pure C11 with zero HAL/target #ifdefs (passes strict check_hal_isolation).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "gatt_ops_priv.h"

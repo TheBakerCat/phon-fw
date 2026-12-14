@@ -1,7 +1,7 @@
 /*
  * Unit Tests: S40 BLE GATT v1 Wire Codec, Dispatcher, 0x42/0x43 Cue Config & OTA
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/bsp/board.h"

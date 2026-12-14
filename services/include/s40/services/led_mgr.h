@@ -11,7 +11,7 @@
  *   - STANDARD (2)      : Subtle 80 ms / 5 s Connected pulse + Pairing, Low-Bat, Charging, Find-Me.
  *   - CHARGING_ONLY (3) : OFF on battery; Red while VBUS charging, White 3 s when full.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef S40_SERVICES_LED_MGR_H

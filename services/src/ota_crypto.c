@@ -4,7 +4,7 @@
  * Implements CRC16-XMODEM, JieLi LFSR jl_crypt(0xFFFF), streaming FIPS 180-4
  * SHA-256, and pinned NIST P-256 ECDSA verification over s40_hal_ecdsa_p256_verify.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/services/ota_dualbank.h"

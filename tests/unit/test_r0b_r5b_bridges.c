@@ -1,7 +1,7 @@
 /*
  * Unit Test Suite: R0b Open Utility & R5b SHA-256/HMAC Bridge Verification
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "s40/util/r0b_compat.h"
