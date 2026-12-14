@@ -10,20 +10,22 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdatomic.h>
 #include <string.h>
 
 #include "s40/hal/types.h"
 #include "s40/hal/bt_radio.h"
+#include "s40/hal/pm.h"
 #include "s40/hal/usb.h"
 
 #include "app_config.h"
 #include "a2dp_player.h"
+#include "ble_advertising.h"
 #include "lea_audio.h"
 #include "system/includes.h"
 #include "syscfg_id.h"
 #include "btctrler/btctrler_task.h"
 #include "btctrler/classic/hci_lmp.h"
+#include "btstack/a2dp_media_codec.h"
 #include "btstack/avctp_user.h"
 #include "btstack/bluetooth.h"
 #include "btstack/btstack_task.h"
@@ -41,6 +43,8 @@ extern void s40_br50_ble_bind_callbacks(s40_hal_gatt_cmd_cb_t cmd_cb,
                                         s40_hal_bat_pct_cb_t bat_cb);
 extern int s40_br50_ble_start_stack(uint8_t address[6]);
 extern void s40_boot_diag_stage(uint8_t stage, const char *label);
+extern int s40_br50_p11_schedule_findmy_wake(bool enabled, uint16_t wake_interval_s, uint8_t burst_s);
+extern bool s40_br50_p11_was_findmy_wake(void);
 
 extern void bt_pll_para(u32 osc, u32 sys, u8 low_power, u8 xosc);
 extern int bt_fre_offset_storage_init(void) __attribute__((weak));
@@ -60,16 +64,217 @@ extern void bt_make_ble_address(u8 *ble_address, u8 *edr_address);
 
 static u8 g_s40_edr_mac[6] = {0x02u, 'S', '4', '0', 0x00u, 0x01u};
 static u8 g_s40_ble_mac[6] = {0xC2u, 'S', '4', '0', 0x00u, 0x01u};
+static u8 g_s40_lea_mac[6] = {0xC6u, 'S', '4', '0', 0x00u, 0x01u};
 static const struct lp_ws_t k_s40_lp_winsize = {400u, 400u, 400u, 400u, 1u};
 
 const u8 *bt_get_mac_addr(void)     { return g_s40_edr_mac; }
 void bt_update_mac_addr(u8 *addr)   { if (addr != NULL) { memcpy(g_s40_edr_mac, addr, 6u); } }
+const u8 *s40_br50_bt_get_lea_mac(void) { return g_s40_lea_mac; }
 const char *bt_get_local_name(void) { return "S40-OpenFW"; }
 const char *bt_get_pin_code(void)   { return "0000"; }
 
 static s40_hal_bt_event_cb_t g_bt_evt_cb = NULL;
 static s40_hal_bat_pct_cb_t  g_bt_bat_cb = NULL;
-static _Atomic uint32_t g_pairing_status;
+static volatile uint32_t g_pairing_status;
+
+/* D1: Dual-Mode Multipoint (1T2) Host Registry + Auto-Reconnect State */
+static DEFINE_SPINLOCK(g_mp_lock);
+static bool                       g_mp_enabled     = true;
+static s40_bt_multipoint_policy_t g_mp_policy      = S40_BT_MP_POLICY_CALL_PRIO;
+static uint8_t                    g_mp_active_slot = 0xFFu;
+static s40_bt_host_info_t         g_mp_hosts[S40_BT_MAX_HOSTS];
+static bool                       g_mp_slot_valid[S40_BT_MAX_HOSTS];
+static bool                       g_bt_classic_ready;
+bool s40_br50_bt_is_ready(void)         { return g_bt_classic_ready; }
+static bool                       g_fp_keep_classic_discoverable;
+static bool                       g_findmy_fast_burst;
+static volatile bool              g_classic_suppressed_for_lea;
+
+extern bool s40_br50_lea_is_disconnecting(void) __attribute__((weak));
+
+#define S40_RECONN_ATTEMPT_MS      1800u
+#define S40_RECONN_GAP_MS           800u
+#define S40_RECONN_SECOND_DELAY_MS  450u
+#define S40_RECONN_BUDGET_MS      10000u
+
+static uint8_t                    g_last_classic_macs[S40_BT_MAX_HOSTS][6];
+static uint8_t                    g_last_classic_count;
+static uint8_t                    g_reconn_queue[S40_BT_MAX_HOSTS][6];
+static volatile uint8_t           g_reconn_count;
+static volatile bool              g_reconn_paging;
+static volatile bool              g_reconn_start_req;
+static uint32_t                   g_reconn_due_ms;
+static uint32_t                   g_reconn_deadline_ms;
+
+static bool s40_mp_mac_valid(const uint8_t mac[6])
+{
+    if (mac == NULL) { return false; }
+    uint8_t or_acc = 0u, and_acc = 0xFFu;
+    for (unsigned i = 0u; i < 6u; ++i) {
+        or_acc |= mac[i];
+        and_acc &= mac[i];
+    }
+    return (or_acc != 0u) && (and_acc != 0xFFu);
+}
+
+/* le_audio_profile.a(ascs_server_packet_handler @ 0x406b9e6) inserts a virtual
+ * user_conn slot with b[dev+0x0f] |= 0x20 for LE Audio ACLs. Exclude it from
+ * Classic Multipoint so one phone never multiplies into 2 multipoint devices. */
+static bool s40_bt_dev_is_lea_virtual(const void *dev)
+{
+    if (dev == NULL) { return true; }
+    return ((((const uint8_t *)dev)[0x0fu] & 0x20u) != 0u);
+}
+
+static uint8_t s40_bt_count_classic_devs(void)
+{
+    void *devs[S40_BT_MAX_HOSTS + 1u] = {NULL, NULL, NULL};
+    int n = btstack_get_conn_devices(devs, (int)(S40_BT_MAX_HOSTS + 1u));
+    if (n <= 0) { return 0u; }
+    uint8_t cnt = 0u;
+    for (int i = 0; i < n; ++i) {
+        if (!s40_bt_dev_is_lea_virtual(devs[i])) {
+            const u8 *mac = btstack_get_device_mac_addr(devs[i]);
+            if (s40_mp_mac_valid(mac)) { ++cnt; }
+        }
+    }
+    return (cnt > S40_BT_MAX_HOSTS) ? S40_BT_MAX_HOSTS : cnt;
+}
+
+static int s40_mp_find_slot(const uint8_t mac[6])
+{
+    if (!s40_mp_mac_valid(mac)) { return -1; }
+    for (int i = 0; i < (int)S40_BT_MAX_HOSTS; ++i) {
+        if (g_mp_slot_valid[i] && memcmp(g_mp_hosts[i].mac, mac, 6u) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int s40_mp_upsert_slot(const uint8_t mac[6])
+{
+    if (!s40_mp_mac_valid(mac)) { return -1; }
+    int slot = s40_mp_find_slot(mac);
+    if (slot >= 0) { return slot; }
+    for (int i = 0; i < (int)S40_BT_MAX_HOSTS; ++i) {
+        if (!g_mp_slot_valid[i]) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        for (int i = 0; i < (int)S40_BT_MAX_HOSTS; ++i) {
+            if ((g_mp_hosts[i].flags & S40_BT_HOST_FLAG_CONNECTED) == 0u) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot < 0) { slot = 0; }
+    memset(&g_mp_hosts[slot], 0, sizeof(g_mp_hosts[slot]));
+    memcpy(g_mp_hosts[slot].mac, mac, 6u);
+    g_mp_slot_valid[slot] = true;
+    return slot;
+}
+
+static void s40_mp_set_active_slot_internal(uint8_t slot)
+{
+    for (uint8_t i = 0u; i < S40_BT_MAX_HOSTS; ++i) {
+        g_mp_hosts[i].flags &= (uint8_t)~S40_BT_HOST_FLAG_ACTIVE_SRC;
+    }
+    if (slot < S40_BT_MAX_HOSTS && g_mp_slot_valid[slot] &&
+        (g_mp_hosts[slot].flags & S40_BT_HOST_FLAG_CONNECTED) != 0u) {
+        g_mp_hosts[slot].flags |= S40_BT_HOST_FLAG_ACTIVE_SRC;
+        g_mp_active_slot = slot;
+    } else {
+        g_mp_active_slot = 0xFFu;
+    }
+}
+
+static void s40_mp_on_remote_name(const uint8_t mac[6], const char *name)
+{
+    if (!s40_mp_mac_valid(mac) || name == NULL || name[0] == '\0') { return; }
+    spin_lock(&g_mp_lock);
+    const int slot = s40_mp_find_slot(mac);
+    if (slot >= 0) {
+        memset(g_mp_hosts[slot].name, 0, sizeof(g_mp_hosts[slot].name));
+        size_t n = 0u;
+        while (n + 1u < sizeof(g_mp_hosts[slot].name) && name[n] != '\0') {
+            g_mp_hosts[slot].name[n] = name[n];
+            ++n;
+        }
+    }
+    spin_unlock(&g_mp_lock);
+}
+
+static void s40_mp_clear_slot_and_compact_locked(uint8_t slot, uint8_t out_unmute_mac[6], bool *out_do_unmute)
+{
+    if (out_do_unmute != NULL) { *out_do_unmute = false; }
+    if (slot >= S40_BT_MAX_HOSTS) {
+        return;
+    }
+    const bool was_active = (g_mp_active_slot == slot);
+    g_mp_slot_valid[slot] = false;
+    memset(&g_mp_hosts[slot], 0, sizeof(g_mp_hosts[slot]));
+
+    /* Compact valid entries into 0..count-1 so logical slot indices stay 1:1 with get_hosts(). */
+    uint8_t write_idx = 0u;
+    uint8_t new_active = 0xFFu;
+    for (uint8_t i = 0u; i < S40_BT_MAX_HOSTS; ++i) {
+        if (!g_mp_slot_valid[i]) {
+            continue;
+        }
+        if (write_idx != i) {
+            g_mp_hosts[write_idx] = g_mp_hosts[i];
+            g_mp_slot_valid[write_idx] = true;
+            g_mp_slot_valid[i] = false;
+            memset(&g_mp_hosts[i], 0, sizeof(g_mp_hosts[i]));
+        }
+        if (!was_active && g_mp_active_slot == i &&
+            (g_mp_hosts[write_idx].flags & S40_BT_HOST_FLAG_CONNECTED) != 0u) {
+            new_active = write_idx;
+        }
+        ++write_idx;
+    }
+    if (new_active == 0xFFu) {
+        for (uint8_t i = 0u; i < write_idx; ++i) {
+            if ((g_mp_hosts[i].flags & S40_BT_HOST_FLAG_CONNECTED) != 0u) {
+                new_active = i;
+                break;
+            }
+        }
+    }
+    s40_mp_set_active_slot_internal(new_active);
+    if (was_active && new_active < S40_BT_MAX_HOSTS && out_unmute_mac != NULL && out_do_unmute != NULL) {
+        memcpy(out_unmute_mac, g_mp_hosts[new_active].mac, 6u);
+        *out_do_unmute = true;
+    }
+}
+
+static void s40_mp_clear_slot_and_compact(uint8_t slot)
+{
+    uint8_t unmute_mac[6];
+    bool do_unmute = false;
+    spin_lock(&g_mp_lock);
+    s40_mp_clear_slot_and_compact_locked(slot, unmute_mac, &do_unmute);
+    spin_unlock(&g_mp_lock);
+    if (do_unmute) {
+        (void)a2dp_media_unmute(unmute_mac);
+    }
+}
+
+static bool s40_mp_other_slot_has_flag(int slot, uint8_t flag_mask)
+{
+    for (int i = 0; i < (int)S40_BT_MAX_HOSTS; ++i) {
+        if (i != slot && g_mp_slot_valid[i] &&
+            (g_mp_hosts[i].flags & S40_BT_HOST_FLAG_CONNECTED) != 0u &&
+            (g_mp_hosts[i].flags & flag_mask) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
 
 void s40_br50_bt_emit_event(s40_bt_event_id_t event, uint32_t value)
 {
@@ -79,13 +284,17 @@ void s40_br50_bt_emit_event(s40_bt_event_id_t event, uint32_t value)
 void s40_br50_bt_note_hci_status(bool le, uint8_t event, uint16_t status)
 {
     const uint32_t sample = ((uint32_t)le << 24u) | ((uint32_t)event << 16u) | status;
-    atomic_store_explicit(&g_pairing_status, sample, memory_order_relaxed);
+    asm volatile("" ::: "memory");
+    g_pairing_status = sample;
+    asm volatile("" ::: "memory");
 }
 
 void s40_br50_bt_poll_hci_status(void (*log_line)(const char *, ...))
 {
     static uint32_t last_sent;
-    const uint32_t sample = atomic_load_explicit(&g_pairing_status, memory_order_relaxed);
+    asm volatile("" ::: "memory");
+    const uint32_t sample = g_pairing_status;
+    asm volatile("" ::: "memory");
     if (sample == last_sent || !s40_hal_usb_cdc_is_open()) { return; }
     log_line("[S40:HCI %s event=0x%02x status=0x%04x]\n",
              (sample >> 24u) != 0u ? "LE" : "BR", (unsigned)((sample >> 16u) & 0xffu),
@@ -96,7 +305,8 @@ void s40_br50_bt_poll_hci_status(void (*log_line)(const char *, ...))
 static int s40_hfp_get_battery_val(void)
 {
     const uint8_t pct = (g_bt_bat_cb != NULL) ? g_bt_bat_cb() : 100u;
-    return (int)((pct > 99u) ? 9u : (pct / 11u));
+    if (pct == 0u) { return 0; }
+    return (int)((pct >= 100u) ? 9u : ((pct - 1u) / 10u));
 }
 
 static int s40_hfp_get_battery_pct(void)
@@ -105,10 +315,185 @@ static int s40_hfp_get_battery_pct(void)
     return (int)((pct > 100u) ? 100u : pct);
 }
 
+void s40_br50_bt_notify_hfp_battery(void)
+{
+    if (g_bt_classic_ready && s40_bt_count_classic_devs() > 0u) {
+        (void)bt_cmd_prepare(USER_CTRL_HFP_CMD_UPDATE_BATTARY, 0u, NULL);
+    }
+}
+
+static bool s40_reconn_mac_connected(const uint8_t mac[6])
+{
+    void *devs[S40_BT_MAX_HOSTS + 1u] = {NULL, NULL, NULL};
+    int n = btstack_get_conn_devices(devs, (int)(S40_BT_MAX_HOSTS + 1u));
+    for (int i = 0; i < n; ++i) {
+        if (s40_bt_dev_is_lea_virtual(devs[i])) { continue; }
+        const u8 *cmac = btstack_get_device_mac_addr(devs[i]);
+        if (s40_mp_mac_valid(cmac) && memcmp(cmac, mac, 6u) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void s40_reconn_remove_mac(const uint8_t mac[6])
+{
+    if (!s40_mp_mac_valid(mac)) { return; }
+    spin_lock(&g_mp_lock);
+    uint8_t wr = 0u;
+    for (uint8_t i = 0u; i < g_reconn_count; ++i) {
+        if (memcmp(g_reconn_queue[i], mac, 6u) != 0) {
+            if (wr != i) {
+                memcpy(g_reconn_queue[wr], g_reconn_queue[i], 6u);
+            }
+            ++wr;
+        }
+    }
+    g_reconn_count = wr;
+    spin_unlock(&g_mp_lock);
+}
+
+static void s40_reconn_queue_append_unique_locked(const uint8_t mac[6], uint8_t max_targets)
+{
+    if (!s40_mp_mac_valid(mac) || g_reconn_count >= max_targets) {
+        return;
+    }
+    for (uint8_t i = 0u; i < g_reconn_count; ++i) {
+        if (memcmp(g_reconn_queue[i], mac, 6u) == 0) {
+            return;
+        }
+    }
+    memcpy(g_reconn_queue[g_reconn_count], mac, 6u);
+    g_reconn_count++;
+}
+
+static void s40_reconn_build_queue_and_arm(uint32_t now_ms)
+{
+    if (!g_bt_classic_ready || g_classic_suppressed_for_lea || s40_br50_lea_is_enabled()) {
+        return;
+    }
+    const uint8_t max_targets = g_mp_enabled ? S40_BT_MAX_HOSTS : 1u;
+    const uint8_t already = s40_bt_count_classic_devs();
+    if (already >= max_targets) {
+        return;
+    }
+    uint8_t saved_macs[S40_BT_MAX_HOSTS][6];
+    uint8_t saved_cnt = 0u;
+    spin_lock(&g_mp_lock);
+    g_reconn_count = 0u;
+    g_reconn_paging = false;
+    saved_cnt = g_last_classic_count;
+    if (saved_cnt > S40_BT_MAX_HOSTS) { saved_cnt = S40_BT_MAX_HOSTS; }
+    for (uint8_t i = 0u; i < saved_cnt; ++i) {
+        memcpy(saved_macs[i], g_last_classic_macs[i], 6u);
+    }
+    spin_unlock(&g_mp_lock);
+
+    for (uint8_t i = 0u; i < saved_cnt && g_reconn_count < max_targets; ++i) {
+        if (!s40_reconn_mac_connected(saved_macs[i])) {
+            spin_lock(&g_mp_lock);
+            s40_reconn_queue_append_unique_locked(saved_macs[i], max_targets);
+            spin_unlock(&g_mp_lock);
+        }
+    }
+
+    const int num_rec = btstack_get_num_of_remote_device_recorded();
+    /* Only fall back to flash bond history on cold boot (when g_last_classic_count == 0).
+     * On LE -> Classic mode switch, page ONLY the recently disconnected live host(s) so
+     * offline stale flash MACs never stall Page Scan for 5-16 s! */
+    if (saved_cnt == 0u) {
+        for (int i = num_rec - 1; i >= 0 && g_reconn_count < max_targets; --i) {
+            u8 mac[6];
+            memset(mac, 0, sizeof(mac));
+            if (btstack_get_remote_addr(mac, (u8)i) && !s40_reconn_mac_connected(mac)) {
+                spin_lock(&g_mp_lock);
+                s40_reconn_queue_append_unique_locked(mac, max_targets);
+                spin_unlock(&g_mp_lock);
+            }
+        }
+    }
+    if (g_reconn_count > 0u) {
+        g_reconn_due_ms = now_ms + 180u;
+        g_reconn_deadline_ms = now_ms + S40_RECONN_BUDGET_MS;
+        s40_log("[S40:BT auto-reconnect armed targets=%u rec=%d]\n",
+                (unsigned)g_reconn_count, num_rec);
+    }
+}
+
+void s40_br50_bt_cancel_reconnect(void)
+{
+    const bool was_paging = g_reconn_paging;
+    spin_lock(&g_mp_lock);
+    g_reconn_count = 0u;
+    g_reconn_paging = false;
+    g_reconn_start_req = false;
+    spin_unlock(&g_mp_lock);
+    if (was_paging && g_bt_classic_ready) {
+        (void)bt_cmd_prepare(USER_CTRL_PAGE_CANCEL, 0u, NULL);
+    }
+}
+
+bool s40_br50_bt_is_reconnecting(void)
+{
+    return g_reconn_start_req || g_reconn_count > 0u || g_reconn_paging;
+}
+
+#define S40_MP_INQUIRY_TIMEOUT_MS  120000u
+
+static uint32_t g_mp_inq_armed_ms;
+static bool     g_mp_inq_window_active = true;
+
 static void s40_enable_classic_discoverable(void)
 {
+    g_mp_inq_window_active = true;
+    g_mp_inq_armed_ms = s40_hal_uptime_ms();
     (void)bt_cmd_prepare(USER_CTRL_WRITE_SCAN_ENABLE, 0, NULL);
     (void)bt_cmd_prepare(USER_CTRL_WRITE_CONN_ENABLE, 0, NULL);
+}
+
+static void s40_sync_classic_scan_state(void)
+{
+    if (!g_bt_classic_ready) {
+        return;
+    }
+    if (g_classic_suppressed_for_lea || s40_br50_lea_is_enabled()) {
+        g_mp_inq_window_active = false;
+        (void)bt_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
+        (void)bt_cmd_prepare(USER_CTRL_WRITE_CONN_DISABLE, 0, NULL);
+        return;
+    }
+    const bool allow_dual = g_mp_enabled || g_fp_keep_classic_discoverable;
+    const u8 max_con = allow_dual ? 2u : 1u;
+    if (bt_set_user_ctrl_conn_num != NULL) { bt_set_user_ctrl_conn_num(max_con); }
+    if (set_lmp_support_dual_con != NULL)  { set_lmp_support_dual_con(allow_dual ? 2u : 0u); }
+
+    const u8 connected = s40_bt_count_classic_devs();
+    if (connected == 0u) {
+        s40_enable_classic_discoverable();
+    } else if (connected < S40_BT_MAX_HOSTS) {
+        if (g_fp_keep_classic_discoverable) {
+            /* Keep both Inquiry Scan + Page Scan ON when GFP Discoverable is active (<2 hosts) */
+            s40_enable_classic_discoverable();
+        } else if (g_mp_enabled) {
+            /* Keep Page Scan ON for known 2nd-host reconnect; gate Inquiry Scan on 120 s timeout. */
+            if (g_mp_inq_window_active &&
+                (s40_hal_uptime_ms() - g_mp_inq_armed_ms) < S40_MP_INQUIRY_TIMEOUT_MS) {
+                (void)bt_cmd_prepare(USER_CTRL_WRITE_SCAN_ENABLE, 0, NULL);
+            } else {
+                g_mp_inq_window_active = false;
+                (void)bt_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
+            }
+            (void)bt_cmd_prepare(USER_CTRL_WRITE_CONN_ENABLE, 0, NULL);
+        } else {
+            g_mp_inq_window_active = false;
+            (void)bt_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
+            (void)bt_cmd_prepare(USER_CTRL_WRITE_CONN_DISABLE, 0, NULL);
+        }
+    } else {
+        g_mp_inq_window_active = false;
+        (void)bt_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
+        (void)bt_cmd_prepare(USER_CTRL_WRITE_CONN_DISABLE, 0, NULL);
+    }
 }
 
 /* Direct event entrypoint invoked by btstack.a for Classic + HCI link transitions */
@@ -117,38 +502,174 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
     if (type == S40_SYS_BT_EVT_CON_STATUS) {
         switch (event) {
         case BT_STATUS_INIT_OK:
+            g_bt_classic_ready = true;
             lmp_hci_write_local_name("S40-OpenFW");
             if (s40_br50_ble_start_stack(g_s40_ble_mac) == S40_OK) {
                 s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_READY);
             } else {
                 s40_log("[S40:BLE gatt_init_failed]\n");
             }
-            s40_enable_classic_discoverable();
-            s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_PAIRING_STARTED);
+            if (s40_br50_lea_is_enabled()) {
+                /* Booting directly into persisted LE_UNICAST_CIS mode: suppress Classic scan/page
+                 * and start Targeted Announcement so bonded LE Audio host auto-reconnects. */
+                g_classic_suppressed_for_lea = true;
+                s40_sync_classic_scan_state();
+                (void)s40_hal_bt_set_lea_cis_enabled(true);
+                if (!s40_br50_lea_is_connected()) {
+                    s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_PAIRING_STARTED);
+                }
+            } else {
+                g_classic_suppressed_for_lea = false;
+                s40_sync_classic_scan_state();
+                g_reconn_start_req = true;
+                s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_PAIRING_STARTED);
+            }
             break;
         case BT_STATUS_FIRST_CONNECTED:
-        case BT_STATUS_SECOND_CONNECTED:
+        case BT_STATUS_SECOND_CONNECTED: {
+            u8 *peer = (addr != NULL) ? addr : bt_get_current_remote_addr();
+            if (g_classic_suppressed_for_lea || s40_br50_lea_is_enabled()) {
+                /* Late Classic connect arrived after toggling into LE Audio — drop it cleanly. */
+                if (s40_mp_mac_valid(peer)) {
+                    (void)bt_cmd_prepare_for_addr(peer, USER_CTRL_DISCONNECTION_HCI, 0u, NULL);
+                }
+                s40_sync_classic_scan_state();
+                break;
+            }
+            if (s40_mp_mac_valid(peer)) {
+                spin_lock(&g_mp_lock);
+                const int slot = s40_mp_upsert_slot(peer);
+                if (slot >= 0) {
+                    g_mp_hosts[slot].flags |= (uint8_t)(S40_BT_HOST_FLAG_CONNECTED | S40_BT_HOST_FLAG_PAIRED);
+                    if (g_mp_active_slot == 0xFFu) {
+                        s40_mp_set_active_slot_internal((uint8_t)slot);
+                    }
+                }
+                spin_unlock(&g_mp_lock);
+                s40_reconn_remove_mac(peer);
+                g_reconn_paging = false;
+                if (g_reconn_count > 0u) {
+                    g_reconn_due_ms = s40_hal_uptime_ms() + S40_RECONN_SECOND_DELAY_MS;
+                }
+                lmp_hci_remote_name_request(peer, 1u, 0u);
+            }
+            const u8 n_classic = s40_bt_count_classic_devs();
+            if (n_classic == 1u && g_mp_inq_window_active) {
+                /* Start 120 s 1-host connected inquiry window once first host links. */
+                g_mp_inq_armed_ms = s40_hal_uptime_ms();
+            }
+            s40_sync_classic_scan_state();
+            s40_br50_ble_set_classic_connected(n_classic > 0u);
             s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_CONNECTED);
             break;
+        }
         case BT_STATUS_FIRST_DISCONNECT:
-        case BT_STATUS_SECOND_DISCONNECT:
+        case BT_STATUS_SECOND_DISCONNECT: {
+            uint8_t unmute_mac[6];
+            bool do_unmute = false;
+            spin_lock(&g_mp_lock);
+            const int slot = s40_mp_find_slot(addr);
+            if (slot >= 0) {
+                s40_mp_clear_slot_and_compact_locked((uint8_t)slot, unmute_mac, &do_unmute);
+            }
+            spin_unlock(&g_mp_lock);
+            if (do_unmute) {
+                (void)a2dp_media_unmute(unmute_mac);
+            }
+            const u8 n_classic = s40_bt_count_classic_devs();
+            if (!g_classic_suppressed_for_lea && n_classic < S40_BT_MAX_HOSTS) {
+                /* Re-arm 120 s multipoint inquiry window on host disconnect. */
+                g_mp_inq_window_active = true;
+                g_mp_inq_armed_ms = s40_hal_uptime_ms();
+            }
+            s40_br50_ble_set_classic_connected(n_classic > 0u);
             s40_br50_a2dp_post(S40_A2DP_DISCONNECT, addr, value);
-            s40_enable_classic_discoverable();
+            s40_sync_classic_scan_state();
             break;
-        case BT_STATUS_A2DP_MEDIA_START:
-            if (addr == NULL && bt_get_total_connect_dev() == 1u) { addr = bt_get_current_remote_addr(); }
+        }
+        case BT_STATUS_A2DP_MEDIA_START: {
+            if (addr == NULL && s40_bt_count_classic_devs() == 1u) { addr = bt_get_current_remote_addr(); }
+            bool mute_incoming = false;
+            uint8_t pause_macs[S40_BT_MAX_HOSTS][6];
+            uint8_t pause_cnt = 0u;
+            if (s40_mp_mac_valid(addr)) {
+                spin_lock(&g_mp_lock);
+                const int slot = s40_mp_upsert_slot(addr);
+                if (slot >= 0) {
+                    g_mp_hosts[slot].flags |= (uint8_t)(S40_BT_HOST_FLAG_CONNECTED | S40_BT_HOST_FLAG_PAIRED);
+                    if (g_mp_policy == S40_BT_MP_POLICY_CALL_PRIO &&
+                        s40_mp_other_slot_has_flag(slot, S40_BT_HOST_FLAG_HFP)) {
+                        mute_incoming = true;
+                    } else if (g_mp_policy == S40_BT_MP_POLICY_MANUAL_LOCK &&
+                               g_mp_active_slot < S40_BT_MAX_HOSTS &&
+                               g_mp_active_slot != (uint8_t)slot &&
+                               (g_mp_hosts[g_mp_active_slot].flags &
+                                (S40_BT_HOST_FLAG_A2DP | S40_BT_HOST_FLAG_HFP)) != 0u) {
+                        mute_incoming = true;
+                    } else {
+                        for (int i = 0; i < (int)S40_BT_MAX_HOSTS; ++i) {
+                            if (i != slot && g_mp_slot_valid[i] &&
+                                (g_mp_hosts[i].flags & S40_BT_HOST_FLAG_CONNECTED) != 0u &&
+                                (g_mp_hosts[i].flags & S40_BT_HOST_FLAG_A2DP) != 0u) {
+                                memcpy(pause_macs[pause_cnt++], g_mp_hosts[i].mac, 6u);
+                                g_mp_hosts[i].flags &= (uint8_t)~S40_BT_HOST_FLAG_A2DP;
+                            }
+                        }
+                        g_mp_hosts[slot].flags |= S40_BT_HOST_FLAG_A2DP;
+                        s40_mp_set_active_slot_internal((uint8_t)slot);
+                    }
+                }
+                spin_unlock(&g_mp_lock);
+                if (mute_incoming) {
+                    a2dp_media_mute(addr);
+                    break;
+                }
+                for (uint8_t i = 0u; i < pause_cnt; ++i) {
+                    (void)bt_cmd_prepare_for_addr(pause_macs[i], USER_CTRL_AVCTP_OPID_PAUSE, 0u, NULL);
+                    a2dp_media_mute(pause_macs[i]);
+                }
+                (void)a2dp_media_unmute(addr);
+            }
             s40_br50_a2dp_post(S40_A2DP_START, addr, 0u);
             break;
-        case BT_STATUS_A2DP_MEDIA_STOP:
+        }
+        case BT_STATUS_A2DP_MEDIA_STOP: {
+            spin_lock(&g_mp_lock);
+            const int slot = s40_mp_find_slot(addr);
+            if (slot >= 0) {
+                g_mp_hosts[slot].flags &= (uint8_t)~S40_BT_HOST_FLAG_A2DP;
+            }
+            spin_unlock(&g_mp_lock);
             s40_br50_a2dp_post(S40_A2DP_STOP, addr, 0u);
             break;
+        }
         case BT_STATUS_AVRCP_VOL_CHANGE:
             if (addr != NULL) { s40_br50_a2dp_post(S40_A2DP_VOLUME, addr, value); }
             break;
-        case BT_STATUS_SCO_STATUS_CHANGE:
+        case BT_STATUS_SCO_STATUS_CHANGE: {
             if (addr == NULL && value != 0xffu) { addr = lmp_get_esco_link_addr(); }
+            if (s40_mp_mac_valid(addr)) {
+                spin_lock(&g_mp_lock);
+                if (value != 0xffu && value != 0u) {
+                    const int slot = s40_mp_upsert_slot(addr);
+                    if (slot >= 0) {
+                        g_mp_hosts[slot].flags |= (uint8_t)(S40_BT_HOST_FLAG_CONNECTED | S40_BT_HOST_FLAG_HFP);
+                        if (g_mp_policy == S40_BT_MP_POLICY_CALL_PRIO) {
+                            s40_mp_set_active_slot_internal((uint8_t)slot);
+                        }
+                    }
+                } else {
+                    /* Never upsert a ghost slot on SCO disconnect (addr may be stale). */
+                    const int slot = s40_mp_find_slot(addr);
+                    if (slot >= 0) {
+                        g_mp_hosts[slot].flags &= (uint8_t)~S40_BT_HOST_FLAG_HFP;
+                    }
+                }
+                spin_unlock(&g_mp_lock);
+            }
             s40_br50_a2dp_post(S40_HFP_SCO, addr, value);
             break;
+        }
         case BT_STATUS_CALL_VOL_CHANGE:
             s40_br50_a2dp_post(S40_HFP_VOLUME, addr, value);
             break;
@@ -162,8 +683,30 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
         } else if (event == HCI_EVENT_CONNECTION_COMPLETE || event == HCI_EVENT_DISCONNECTION_COMPLETE ||
                    event == HCI_EVENT_AUTHENTICATION_COMPLETE || event == HCI_EVENT_SIMPLE_PAIRING_COMPLETE) {
             s40_br50_bt_note_hci_status(false, event, (uint16_t)value);
+            if (event == HCI_EVENT_CONNECTION_COMPLETE) {
+                if (value == 0u) {
+                    s40_reconn_remove_mac(addr);
+                    g_reconn_paging = false;
+                    if (g_reconn_count > 0u) {
+                        g_reconn_due_ms = s40_hal_uptime_ms() + S40_RECONN_SECOND_DELAY_MS;
+                    }
+                } else if (g_reconn_paging) {
+                    /* Page timeout / rejected: rotate queue and pause with scan open before next try. */
+                    g_reconn_paging = false;
+                    spin_lock(&g_mp_lock);
+                    if (g_reconn_count > 1u) {
+                        uint8_t first[6];
+                        memcpy(first, g_reconn_queue[0], 6u);
+                        memcpy(g_reconn_queue[0], g_reconn_queue[1], 6u);
+                        memcpy(g_reconn_queue[1], first, 6u);
+                    }
+                    spin_unlock(&g_mp_lock);
+                    g_reconn_due_ms = s40_hal_uptime_ms() + S40_RECONN_GAP_MS;
+                    s40_sync_classic_scan_state();
+                }
+            }
             if ((value == S40_HCI_AUTH_FAILURE || value == S40_HCI_PIN_OR_KEY_MISSING) &&
-                bt_get_total_connect_dev() < 2u) {
+                !g_classic_suppressed_for_lea && s40_bt_count_classic_devs() < 2u) {
                 s40_enable_classic_discoverable();
             }
         }
@@ -192,6 +735,7 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
     g_bt_evt_cb = evt_cb;
     g_bt_bat_cb = bat_cb;
     s40_br50_ble_bind_callbacks(cmd_cb, ota_cb, bat_cb);
+    s40_br50_ble_set_remote_name_cb(s40_mp_on_remote_name);
 
     s40_load_factory_mac_readonly();
     if (bt_fre_offset_storage_init != NULL) { (void)bt_fre_offset_storage_init(); }
@@ -218,6 +762,12 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
 
     bt_make_ble_address(g_s40_ble_mac, g_s40_edr_mac);
     if (memcmp(g_s40_ble_mac, g_s40_edr_mac, 6u) == 0) { g_s40_ble_mac[5] ^= 0x01u; }
+    /* Derive a distinct random-static BLE address for LE Audio so Android LeAudioService
+     * never races Classic A2dpService or hijacks AVRCP Absolute Volume on g_s40_edr_mac. */
+    memcpy(g_s40_lea_mac, g_s40_ble_mac, 6u);
+    g_s40_lea_mac[0] ^= 0x04u;
+    g_s40_lea_mac[5] |= 0xC0u;
+    if (memcmp(g_s40_lea_mac, g_s40_ble_mac, 6u) == 0) { g_s40_lea_mac[1] ^= 0x01u; }
     (void)le_controller_set_mac(g_s40_ble_mac);
     (void)btstack_init();
     s40_boot_diag_stage(13u, "bt_init_ok");
@@ -231,3 +781,439 @@ int s40_hal_bt_set_ldac_enabled(bool en)
 }
 
 void s40_hal_bt_pause_a2dp(void) { (void)bt_cmd_prepare(USER_CTRL_AVCTP_OPID_PAUSE, 0, NULL); }
+
+void s40_hal_bt_disconnect_classic_all(void)
+{
+    g_classic_suppressed_for_lea = true;
+    s40_br50_bt_cancel_reconnect();
+    if (!g_bt_classic_ready) {
+        return;
+    }
+    (void)bt_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
+    (void)bt_cmd_prepare(USER_CTRL_WRITE_CONN_DISABLE, 0, NULL);
+
+    void *devs[S40_BT_MAX_HOSTS + 1u] = {NULL, NULL, NULL};
+    int n_conn = btstack_get_conn_devices(devs, (int)(S40_BT_MAX_HOSTS + 1u));
+    uint8_t disc_macs[S40_BT_MAX_HOSTS][6];
+    uint8_t disc_cnt = 0u;
+    for (int i = 0; i < n_conn && disc_cnt < S40_BT_MAX_HOSTS; ++i) {
+        if (s40_bt_dev_is_lea_virtual(devs[i])) { continue; }
+        const u8 *mac = btstack_get_device_mac_addr(devs[i]);
+        if (!s40_mp_mac_valid(mac)) { continue; }
+        bool dup = false;
+        for (uint8_t j = 0u; j < disc_cnt; ++j) {
+            if (memcmp(disc_macs[j], mac, 6u) == 0) { dup = true; break; }
+        }
+        if (!dup) {
+            memcpy(disc_macs[disc_cnt++], mac, 6u);
+        }
+    }
+
+    if (disc_cnt > 0u) {
+        spin_lock(&g_mp_lock);
+        g_last_classic_count = disc_cnt;
+        for (uint8_t i = 0u; i < disc_cnt; ++i) {
+            memcpy(g_last_classic_macs[i], disc_macs[i], 6u);
+        }
+        spin_unlock(&g_mp_lock);
+        for (uint8_t i = 0u; i < disc_cnt; ++i) {
+            (void)bt_cmd_prepare_for_addr(disc_macs[i], USER_CTRL_AVCTP_OPID_PAUSE, 0u, NULL);
+            (void)bt_cmd_prepare_for_addr(disc_macs[i], USER_CTRL_DISCONNECTION_HCI, 0u, NULL);
+        }
+    }
+    spin_lock(&g_mp_lock);
+    for (uint8_t i = 0u; i < S40_BT_MAX_HOSTS; ++i) {
+        g_mp_slot_valid[i] = false;
+        memset(&g_mp_hosts[i], 0, sizeof(g_mp_hosts[i]));
+    }
+    g_mp_active_slot = 0xFFu;
+    spin_unlock(&g_mp_lock);
+    s40_br50_ble_set_classic_connected(false);
+}
+
+void s40_hal_bt_reconnect_last_classic(void)
+{
+    g_classic_suppressed_for_lea = false;
+    if (!g_bt_classic_ready) {
+        g_reconn_start_req = true;
+        return;
+    }
+    if (bt_set_auto_conn_device_num != NULL) { bt_set_auto_conn_device_num(g_mp_enabled ? 2u : 1u); }
+    s40_sync_classic_scan_state();
+    g_reconn_start_req = true;
+}
+
+/* E1: Enter BR/EDR Sniff Mode on A2DP pause / idle ACL (auto-exits on stream/call) */
+#define S40_SNIFF_IDLE_DELAY_MS    5000u
+#define S40_SNIFF_POLL_PERIOD_MS   1000u
+#define S40_SNIFF_MAX_SLOTS        800u  /* 500 ms */
+#define S40_SNIFF_MIN_SLOTS        100u  /* 62.5 ms */
+#define S40_SNIFF_ATTEMPT_SLOTS    4u
+#define S40_SNIFF_TIMEOUT_SLOTS    1u
+
+static uint32_t g_sniff_last_busy_ms;
+static uint32_t g_sniff_last_poll_ms;
+static bool     g_sniff_was_busy;
+static bool     g_sniff_requested;
+
+bool s40_br50_bt_sniff_requested(void)
+{
+    return g_sniff_requested;
+}
+
+static void s40_reconn_poll(uint32_t now_ms)
+{
+    if (!g_bt_classic_ready) {
+        return;
+    }
+    if (g_classic_suppressed_for_lea || s40_br50_lea_is_enabled()) {
+        if (g_reconn_start_req || g_reconn_count > 0u || g_reconn_paging) {
+            s40_br50_bt_cancel_reconnect();
+        }
+        return;
+    }
+    if (g_reconn_start_req) {
+        /* Wait briefly until in-flight LE Audio ACL disconnect completes (0x05 or <=350 ms)
+         * so Classic paging does not collide with LE Audio teardown on the phone. */
+        if (s40_br50_lea_is_disconnecting != NULL && s40_br50_lea_is_disconnecting()) {
+            return;
+        }
+        g_reconn_start_req = false;
+        s40_reconn_build_queue_and_arm(now_ms);
+    }
+    if (g_reconn_count == 0u) {
+        return;
+    }
+    const uint8_t max_targets = g_mp_enabled ? S40_BT_MAX_HOSTS : 1u;
+    if (s40_bt_count_classic_devs() >= max_targets ||
+        (int32_t)(now_ms - g_reconn_deadline_ms) >= 0) {
+        s40_br50_bt_cancel_reconnect();
+        s40_sync_classic_scan_state();
+        return;
+    }
+    if ((int32_t)(now_ms - g_reconn_due_ms) < 0) {
+        return;
+    }
+    if (g_reconn_paging) {
+        g_reconn_paging = false;
+        (void)bt_cmd_prepare(USER_CTRL_PAGE_CANCEL, 0u, NULL);
+        spin_lock(&g_mp_lock);
+        if (g_reconn_count > 1u) {
+            uint8_t first[6];
+            memcpy(first, g_reconn_queue[0], 6u);
+            memcpy(g_reconn_queue[0], g_reconn_queue[1], 6u);
+            memcpy(g_reconn_queue[1], first, 6u);
+        }
+        spin_unlock(&g_mp_lock);
+        g_reconn_due_ms = now_ms + S40_RECONN_GAP_MS;
+        s40_sync_classic_scan_state();
+        return;
+    }
+
+    /* Skip any MAC that connected asynchronously while waiting. */
+    uint8_t target[6];
+    bool have_target = false;
+    while (g_reconn_count > 0u) {
+        spin_lock(&g_mp_lock);
+        if (g_reconn_count == 0u) {
+            spin_unlock(&g_mp_lock);
+            break;
+        }
+        memcpy(target, g_reconn_queue[0], 6u);
+        spin_unlock(&g_mp_lock);
+        if (s40_reconn_mac_connected(target)) {
+            s40_reconn_remove_mac(target);
+            continue;
+        }
+        have_target = true;
+        break;
+    }
+    if (!have_target) {
+        s40_sync_classic_scan_state();
+        return;
+    }
+    g_reconn_paging = true;
+    g_reconn_due_ms = now_ms + S40_RECONN_ATTEMPT_MS;
+    (void)bt_cmd_prepare(USER_CTRL_START_CONNEC_VIA_ADDR, 6u, target);
+}
+
+void s40_br50_bt_poll_sniff(uint32_t now_ms, bool busy)
+{
+    s40_reconn_poll(now_ms);
+    if (g_bt_classic_ready && !g_classic_suppressed_for_lea &&
+        g_mp_inq_window_active && g_mp_enabled &&
+        !g_fp_keep_classic_discoverable && s40_bt_count_classic_devs() == 1u &&
+        (now_ms - g_mp_inq_armed_ms) >= S40_MP_INQUIRY_TIMEOUT_MS) {
+        g_mp_inq_window_active = false;
+        (void)bt_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
+        (void)bt_cmd_prepare(USER_CTRL_WRITE_CONN_ENABLE, 0, NULL);
+    }
+    if (busy) {
+        g_sniff_last_busy_ms = now_ms;
+        if (!g_sniff_was_busy) {
+            g_sniff_was_busy = true;
+            if (g_sniff_requested) {
+                g_sniff_requested = false;
+                (void)bt_cmd_prepare(USER_CTRL_ALL_SNIFF_EXIT, 0, NULL);
+            }
+        }
+        return;
+    }
+    g_sniff_was_busy = false;
+    if ((now_ms - g_sniff_last_busy_ms) < S40_SNIFF_IDLE_DELAY_MS ||
+        (now_ms - g_sniff_last_poll_ms) < S40_SNIFF_POLL_PERIOD_MS) {
+        return;
+    }
+    g_sniff_last_poll_ms = now_ms;
+
+    const u8 devs = s40_bt_count_classic_devs();
+    if (devs == 0u) {
+        g_sniff_requested = false;
+        return;
+    }
+
+    u8 addrs[12];
+    memset(addrs, 0, sizeof(addrs));
+    u8 cnt = bt_api_enter_sniff_status_check(5u, addrs);
+    if (cnt > 2u) { cnt = 2u; }
+    for (u8 i = 0u; i < cnt; i++) {
+        struct sniff_ctrl_config_t cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.sniff_max_interval = S40_SNIFF_MAX_SLOTS;
+        cfg.sniff_mix_interval = S40_SNIFF_MIN_SLOTS;
+        cfg.sniff_attemp       = S40_SNIFF_ATTEMPT_SLOTS;
+        cfg.sniff_timeout      = S40_SNIFF_TIMEOUT_SLOTS;
+        memcpy(cfg.sniff_addr, &addrs[i * 6u], 6u);
+        (void)bt_cmd_prepare(USER_CTRL_SNIFF_IN, sizeof(cfg), (u8 *)&cfg);
+        g_sniff_requested = true;
+    }
+}
+
+/* ==================== Wave 3 D1: Dual-Mode Multipoint (1T2) ==================== */
+
+int s40_hal_bt_multipoint_set_enabled(bool enabled)
+{
+    g_mp_enabled = enabled;
+    /* Never touch Classic BR/EDR scan/auto-conn state while LE Audio Unicast owns
+     * the radio; Classic scan policy is re-synced cleanly upon returning to Classic. */
+    if (g_classic_suppressed_for_lea || s40_br50_lea_is_enabled()) {
+        return S40_OK;
+    }
+    if (enabled) {
+        g_mp_inq_window_active = true;
+        g_mp_inq_armed_ms = s40_hal_uptime_ms();
+    }
+    const u8 max_con = enabled ? 2u : 1u;
+    if (bt_set_auto_conn_device_num != NULL) { bt_set_auto_conn_device_num(max_con); }
+    s40_sync_classic_scan_state();
+    return S40_OK;
+}
+
+int s40_hal_bt_multipoint_set_policy(s40_bt_multipoint_policy_t policy)
+{
+    if ((uint8_t)policy > (uint8_t)S40_BT_MP_POLICY_MANUAL_LOCK) {
+        return S40_ERR_ARG;
+    }
+    g_mp_policy = policy;
+    return S40_OK;
+}
+
+uint8_t s40_hal_bt_multipoint_get_hosts(s40_bt_host_info_t *out, uint8_t max_hosts,
+                                        uint8_t *out_active_slot)
+{
+    void *devs[S40_BT_MAX_HOSTS + 1u] = {NULL, NULL, NULL};
+    int n_conn = btstack_get_conn_devices(devs, (int)(S40_BT_MAX_HOSTS + 1u));
+    if (n_conn < 0) { n_conn = 0; }
+    if (n_conn > (int)(S40_BT_MAX_HOSTS + 1u)) { n_conn = (int)(S40_BT_MAX_HOSTS + 1u); }
+
+    s8 phone_rssi = 0;
+    s8 tws_rssi = 0;
+    (void)get_rssi_api(&phone_rssi, &tws_rssi);
+
+    uint8_t live_macs[S40_BT_MAX_HOSTS][6];
+    uint8_t live_flags[S40_BT_MAX_HOSTS];
+    uint8_t live_cnt = 0u;
+    for (int i = 0; i < n_conn && live_cnt < S40_BT_MAX_HOSTS; ++i) {
+        if (s40_bt_dev_is_lea_virtual(devs[i])) { continue; }
+        u8 *mac = btstack_get_device_mac_addr(devs[i]);
+        if (!s40_mp_mac_valid(mac)) { continue; }
+        bool dup = false;
+        for (uint8_t j = 0u; j < live_cnt; ++j) {
+            if (memcmp(live_macs[j], mac, 6u) == 0) { dup = true; break; }
+        }
+        if (dup) { continue; }
+        uint8_t flags = (uint8_t)(S40_BT_HOST_FLAG_CONNECTED | S40_BT_HOST_FLAG_PAIRED);
+        if (btstack_get_device_a2dp_state(devs[i]) == BT_MUSIC_STATUS_STARTING) {
+            flags |= S40_BT_HOST_FLAG_A2DP;
+        }
+        if (btstack_get_call_esco_status(devs[i]) != 0) {
+            flags |= S40_BT_HOST_FLAG_HFP;
+        }
+        memcpy(live_macs[live_cnt], mac, 6u);
+        live_flags[live_cnt] = flags;
+        ++live_cnt;
+    }
+    /* Include active LE Audio Unicast peer so connection tracking works in BLE mode too. */
+    uint8_t lea_mac[6];
+    bool lea_stream = false, lea_mic = false;
+    if (live_cnt < S40_BT_MAX_HOSTS && s40_br50_lea_get_peer_host(lea_mac, &lea_stream, &lea_mic)) {
+        bool dup = false;
+        for (uint8_t j = 0u; j < live_cnt; ++j) {
+            if (memcmp(live_macs[j], lea_mac, 6u) == 0) {
+                if (lea_stream) { live_flags[j] |= S40_BT_HOST_FLAG_A2DP; }
+                if (lea_mic)    { live_flags[j] |= S40_BT_HOST_FLAG_HFP; }
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            uint8_t flags = (uint8_t)(S40_BT_HOST_FLAG_CONNECTED | S40_BT_HOST_FLAG_PAIRED);
+            if (lea_stream) { flags |= S40_BT_HOST_FLAG_A2DP; }
+            if (lea_mic)    { flags |= S40_BT_HOST_FLAG_HFP; }
+            memcpy(live_macs[live_cnt], lea_mac, 6u);
+            live_flags[live_cnt] = flags;
+            ++live_cnt;
+        }
+    }
+
+    spin_lock(&g_mp_lock);
+    bool seen[S40_BT_MAX_HOSTS] = {false, false};
+    for (uint8_t i = 0u; i < live_cnt; ++i) {
+        const int slot = s40_mp_upsert_slot(live_macs[i]);
+        if (slot < 0) { continue; }
+        seen[slot] = true;
+        uint8_t keep_active = (uint8_t)(g_mp_hosts[slot].flags & S40_BT_HOST_FLAG_ACTIVE_SRC);
+        g_mp_hosts[slot].flags = (uint8_t)(keep_active | live_flags[i]);
+        g_mp_hosts[slot].rssi = (int8_t)phone_rssi;
+    }
+    /* Prune any stale/ghost slot that is no longer present in live Classic connections. */
+    for (int i = (int)S40_BT_MAX_HOSTS - 1; i >= 0; --i) {
+        if (g_mp_slot_valid[i] && !seen[i]) {
+            s40_mp_clear_slot_and_compact_locked((uint8_t)i, NULL, NULL);
+        }
+    }
+    if (g_mp_active_slot == 0xFFu && live_cnt > 0u) {
+        for (uint8_t i = 0u; i < S40_BT_MAX_HOSTS; ++i) {
+            if (g_mp_slot_valid[i] && (g_mp_hosts[i].flags & S40_BT_HOST_FLAG_CONNECTED) != 0u) {
+                s40_mp_set_active_slot_internal(i);
+                break;
+            }
+        }
+    }
+
+    uint8_t count = 0u;
+    uint8_t mapped_active = 0xFFu;
+    for (uint8_t i = 0u; i < S40_BT_MAX_HOSTS; ++i) {
+        if (!g_mp_slot_valid[i]) { continue; }
+        if (g_mp_active_slot == i && (g_mp_hosts[i].flags & S40_BT_HOST_FLAG_CONNECTED) != 0u) {
+            mapped_active = count;
+        }
+        if (out != NULL && count < max_hosts) {
+            out[count] = g_mp_hosts[i];
+        }
+        ++count;
+    }
+    spin_unlock(&g_mp_lock);
+
+    if (out_active_slot != NULL) {
+        *out_active_slot = mapped_active;
+    }
+    return count;
+}
+
+int s40_hal_bt_multipoint_switch_active(uint8_t slot)
+{
+    uint8_t prev_mac[6];
+    uint8_t target_mac[6];
+    bool has_prev = false;
+    spin_lock(&g_mp_lock);
+    if (slot >= S40_BT_MAX_HOSTS || !g_mp_slot_valid[slot] ||
+        (g_mp_hosts[slot].flags & S40_BT_HOST_FLAG_CONNECTED) == 0u) {
+        spin_unlock(&g_mp_lock);
+        return S40_ERR_ARG;
+    }
+    if (g_mp_active_slot < S40_BT_MAX_HOSTS && g_mp_active_slot != slot &&
+        g_mp_slot_valid[g_mp_active_slot] &&
+        (g_mp_hosts[g_mp_active_slot].flags & S40_BT_HOST_FLAG_CONNECTED) != 0u) {
+        memcpy(prev_mac, g_mp_hosts[g_mp_active_slot].mac, 6u);
+        g_mp_hosts[g_mp_active_slot].flags &= (uint8_t)~S40_BT_HOST_FLAG_A2DP;
+        has_prev = true;
+    }
+    s40_mp_set_active_slot_internal(slot);
+    memcpy(target_mac, g_mp_hosts[slot].mac, 6u);
+    spin_unlock(&g_mp_lock);
+
+    if (g_classic_suppressed_for_lea || s40_br50_lea_is_enabled()) {
+        return S40_OK;
+    }
+
+    if (has_prev) {
+        (void)bt_cmd_prepare_for_addr(prev_mac, USER_CTRL_AVCTP_OPID_PAUSE, 0u, NULL);
+        a2dp_media_mute(prev_mac);
+        s40_br50_a2dp_post(S40_A2DP_STOP, prev_mac, 0u);
+    }
+
+    void *dev = btstack_get_conn_device(target_mac);
+    (void)a2dp_media_unmute(target_mac);
+    if (dev != NULL && btstack_get_device_a2dp_state(dev) == BT_MUSIC_STATUS_STARTING) {
+        /* Exact JL708N dual_a2dp_play CMD_A2DP_SWITCH sequence: unmute + flush stale
+         * RX frames without dropping AVDTP so btstack re-emits BT_STATUS_A2DP_MEDIA_START. */
+        a2dp_media_close(target_mac);
+    } else {
+        (void)bt_cmd_prepare_for_addr(target_mac, USER_CTRL_AVCTP_OPID_PLAY, 0u, NULL);
+    }
+    return S40_OK;
+}
+
+int s40_hal_bt_multipoint_disconnect_host(uint8_t slot)
+{
+    uint8_t target_mac[6];
+    spin_lock(&g_mp_lock);
+    if (slot >= S40_BT_MAX_HOSTS || !g_mp_slot_valid[slot] ||
+        (g_mp_hosts[slot].flags & S40_BT_HOST_FLAG_CONNECTED) == 0u) {
+        spin_unlock(&g_mp_lock);
+        return S40_ERR_ARG;
+    }
+    memcpy(target_mac, g_mp_hosts[slot].mac, sizeof(target_mac));
+    spin_unlock(&g_mp_lock);
+    uint8_t lea_mac[6];
+    if (s40_br50_lea_get_peer_host(lea_mac, NULL, NULL) && memcmp(lea_mac, target_mac, 6u) == 0) {
+        s40_br50_lea_disconnect_peer();
+    } else {
+        (void)bt_cmd_prepare_for_addr(target_mac, USER_CTRL_DISCONNECTION_HCI, 0u, NULL);
+    }
+    s40_mp_clear_slot_and_compact(slot);
+    return S40_OK;
+}
+
+/* ==================== Wave 3 D2/D3: Pairing & Find-My HAL ==================== */
+
+int s40_hal_bt_set_pairing_adv(const s40_hal_pairing_adv_cfg_t *cfg)
+{
+    if (cfg == NULL) { return S40_ERR_ARG; }
+    const bool model_nonzero = (cfg->fp_model_id[0] |
+                                cfg->fp_model_id[1] |
+                                cfg->fp_model_id[2]) != 0u;
+    g_fp_keep_classic_discoverable = cfg->fp_enabled && model_nonzero && !cfg->fp_discoverable_only;
+    s40_sync_classic_scan_state();
+    return s40_br50_ble_apply_pairing_adv(cfg, g_s40_edr_mac, s40_bt_count_classic_devs() > 0u);
+}
+
+int s40_hal_bt_set_findmy_adv(const s40_hal_findmy_adv_cfg_t *cfg)
+{
+    return s40_br50_ble_apply_findmy_adv(cfg, g_findmy_fast_burst);
+}
+
+int s40_hal_bt_schedule_findmy_wake(bool enabled, uint16_t wake_interval_s, uint8_t burst_s)
+{
+    return s40_br50_p11_schedule_findmy_wake(enabled, wake_interval_s, burst_s);
+}
+
+bool s40_hal_bt_was_findmy_wake(void)
+{
+    const bool woke = s40_br50_p11_was_findmy_wake();
+    if (woke) {
+        g_findmy_fast_burst = true;
+    }
+    return woke;
+}

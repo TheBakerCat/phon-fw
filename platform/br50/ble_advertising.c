@@ -1,5 +1,6 @@
-/* OpenFW advertising and controller link diagnostics. */
+/* OpenFW advertising, multi-handle D2/D3 beacons, and controller link diagnostics. */
 #include "ble_advertising.h"
+#include "gfps_gatt.h"
 
 #include <string.h>
 
@@ -8,19 +9,33 @@
 #include "app_ble_spp_api.h"
 #include "os/os_api.h"
 #include "s40/hal/pm.h"
+#include "s40/hal/types.h"
 
+#define S40_ADV_EXT_NONCONN_NONSCAN          0x0000u
 #define S40_ADV_LEGACY_CONNECTABLE_SCANNABLE 0x0013u
-#define S40_ADV_INTERVAL_UNITS 160u /* 100 ms */
-#define S40_ADV_PHY_1M 1u
-#define S40_ADV_COMPLETE_DATA 3u
-#define S40_HCI_ADV_PARAMS 0x2036u
-#define S40_HCI_LE_ENH_CONN_V2 0x29u
+#define S40_ADV_GFPS_DISC_UNITS              144u /* 90 ms (<= 100 ms per GFPS spec) */
+#define S40_ADV_INTERVAL_UNITS               160u /* 100 ms default */
+#define S40_ADV_INTERVAL_CONNECTED_UNITS     338u /* 211.25 ms Apple/Android coexistence under Classic A2DP */
+#define S40_ADV_GFPS_ACCT_UNITS              400u /* 250 ms non-discoverable Account Filter */
+#define S40_GFPS_RPA_ROTATE_MS               (15u * 60u * 1000u)
+#define S40_ADV_PHY_1M                       1u
+#define S40_ADV_COMPLETE_DATA                3u
+#define S40_ADV_SID_SWIFT_PAIR               1u
+#define S40_ADV_SID_FINDMY_APPLE             2u
+#define S40_ADV_SID_FINDMY_GOOGLE            3u
+#define S40_HCI_ADV_PARAMS                   0x2036u
+#define S40_HCI_LE_ENH_CONN_V2               0x29u
+#define S40_HCI_REMOTE_NAME_COMPLETE         0x07u
 
 static const uint8_t k_service_adv[] = {
     0x02, 0x01, 0x06,
     0x11, 0x07,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
     0x30, 0x34, 0x53, 0x4F, 0x4C, 0x59, 0x55, 0x48,
+};
+
+static const uint8_t k_local_name_ad[] = {
+    0x0B, 0x09, 'S', '4', '0', '-', 'O', 'p', 'e', 'n', 'F', 'W',
 };
 
 #define S40_OF_FEATURE_HINT_LO 0xFDu /* S40_S40_FEATURE_FLAGS & 0xFF */
@@ -46,6 +61,37 @@ static s40_ble_hci_sample_t g_adv_end;
 static s40_ble_hci_sample_t g_disconnect;
 static s40_ble_hci_sample_t g_phy;
 static bool g_hci_handler_registered;
+static s40_br50_remote_name_cb_t g_remote_name_cb;
+
+/* Lazy multi-handle D2 (Swift Pair) & D3 (Apple / Google Find-My) ext-adv state */
+static void *g_sp_hdl;
+static void *g_fm_apple_hdl;
+static void *g_fm_google_hdl;
+
+static bool g_ble_primary_dirty;
+static bool g_ble_aux_dirty;
+static bool g_fp_legacy_adv_active;
+static uint32_t g_ble_cfg_seq;
+static uint32_t g_last_fp_retry_ms;
+
+extern u8 bt_get_total_connect_dev(void) __attribute__((weak));
+
+static bool g_pair_cfg_valid;
+static s40_hal_pairing_adv_cfg_t g_pair_cfg;
+static uint8_t g_pair_edr_mac[6];
+static bool g_classic_connected;
+
+static bool g_ble_base_mac_valid;
+static uint8_t g_ble_base_mac[6];
+static bool g_rpa_valid;
+static bool g_prev_fp_enabled;
+static uint32_t g_rpa_last_rot_ms;
+static uint8_t g_rpa_primary_le[6];
+static uint8_t g_rpa_secondary_le[6];
+
+static bool g_fm_cfg_valid;
+static s40_hal_findmy_adv_cfg_t g_fm_cfg;
+static bool g_fm_fast_burst;
 
 int s40_br50_ble_state_init(void)
 {
@@ -60,6 +106,11 @@ void s40_br50_ble_state_lock(void)
 void s40_br50_ble_state_unlock(void)
 {
     (void)os_mutex_post(&g_ble_state_lock);
+}
+
+void s40_br50_ble_set_remote_name_cb(s40_br50_remote_name_cb_t cb)
+{
+    g_remote_name_cb = cb;
 }
 
 static uint16_t get_le16(const uint8_t *p)
@@ -90,6 +141,25 @@ static void s40_ble_hci_event(uint8_t type, uint16_t channel, uint8_t *packet, u
     if (type != HCI_EVENT_PACKET || packet == NULL || len < 2u) { return; }
     const unsigned params = packet[1];
     if (len < params + 1u) { return; }
+
+    if (packet[0] == S40_HCI_REMOTE_NAME_COMPLETE && params >= 8u && packet[2] == 0u) {
+        if (g_remote_name_cb != NULL) {
+            uint8_t mac[6];
+            for (size_t i = 0u; i < 6u; ++i) {
+                mac[i] = packet[8u - i];
+            }
+            char name[S40_BT_HOST_NAME_LEN];
+            memset(name, 0, sizeof(name));
+            const unsigned avail = (len > 9u) ? (unsigned)(len - 9u) : 0u;
+            unsigned copy = avail;
+            if (copy >= sizeof(name)) { copy = (unsigned)(sizeof(name) - 1u); }
+            for (unsigned i = 0u; i < copy && packet[9u + i] != 0u; ++i) {
+                name[i] = (char)packet[9u + i];
+            }
+            g_remote_name_cb(mac, name);
+        }
+        return;
+    }
 
     if (packet[0] == HCI_EVENT_COMMAND_COMPLETE && params >= 4u) {
         const unsigned opcode = get_le16(packet + 3u);
@@ -134,6 +204,541 @@ static struct {
     btstack_packet_handler_t callback;
 } g_adv_hci_registration = { .callback = s40_ble_hci_event };
 
+typedef enum {
+    S40_GFPS_ADV_NONE = 0,
+    S40_GFPS_ADV_DISCOVERABLE = 1,
+    S40_GFPS_ADV_ACCOUNT_FILTER = 2,
+} s40_gfps_adv_mode_t;
+
+/* Caller holds s40_br50_ble_state_lock(). */
+static s40_gfps_adv_mode_t s40_ble_eval_gfps_locked(int8_t *out_tx_dbm)
+{
+    int8_t tx = g_pair_cfg.fp_tx_dbm;
+    if (tx < -100) { tx = -100; }
+    if (tx > 20)   { tx = 20; }
+    if (out_tx_dbm != NULL) { *out_tx_dbm = tx; }
+
+    if (!g_pair_cfg_valid || !g_pair_cfg.fp_enabled) {
+        return S40_GFPS_ADV_NONE;
+    }
+    const bool model_nonzero = (g_pair_cfg.fp_model_id[0] |
+                                g_pair_cfg.fp_model_id[1] |
+                                g_pair_cfg.fp_model_id[2]) != 0u;
+    if (model_nonzero && (!g_classic_connected || !g_pair_cfg.fp_discoverable_only)) {
+        return S40_GFPS_ADV_DISCOVERABLE;
+    }
+    if (g_classic_connected && g_pair_cfg.fp_discoverable_only &&
+        g_pair_cfg.fp_account_filter_len > 0u) {
+        return S40_GFPS_ADV_ACCOUNT_FILTER;
+    }
+    return S40_GFPS_ADV_NONE;
+}
+
+/*
+ * Builds primary ADV_IND + SCAN_RSP for g_ble_hdl:
+ *   - Discoverable GFP: [Flags 3B] + [0xFE2C Model ID 7B] + [TX 3B] + [OpenFW UUID128 18B] = 31B exact;
+ *                       scan_rsp = [Complete Name "S40-OpenFW" 12B] + [0x464F beacon 13B] = 25B.
+ *   - Account Filter:   [Flags 3B] + [0xFE2C Bloom+Salt (4+flen)B] + [TX 3B] <= 26B;
+ *                       scan_rsp = [OpenFW UUID128 18B] + [0x464F beacon 13B] = 31B exact.
+ *   - Default (GFP off): k_service_adv (21B) + g_scan_rsp (13B).
+ */
+/* Caller holds s40_br50_ble_state_lock(). */
+static void s40_ble_build_primary_payloads_locked(uint8_t out_adv[31], uint8_t *out_adv_len,
+                                                  uint8_t out_rsp[31], uint8_t *out_rsp_len)
+{
+    int8_t tx_dbm = -18;
+    const s40_gfps_adv_mode_t mode = s40_ble_eval_gfps_locked(&tx_dbm);
+
+    if (mode == S40_GFPS_ADV_DISCOVERABLE) {
+        out_adv[0] = 0x02u; out_adv[1] = 0x01u; out_adv[2] = 0x06u;
+        out_adv[3] = 0x06u; out_adv[4] = 0x16u; out_adv[5] = 0x2Cu; out_adv[6] = 0xFEu;
+        out_adv[7] = g_pair_cfg.fp_model_id[0];
+        out_adv[8] = g_pair_cfg.fp_model_id[1];
+        out_adv[9] = g_pair_cfg.fp_model_id[2];
+        out_adv[10] = 0x02u; out_adv[11] = 0x0Au; out_adv[12] = (uint8_t)tx_dbm;
+        memcpy(&out_adv[13], &k_service_adv[3], 18u);
+        *out_adv_len = 31u;
+
+        memcpy(&out_rsp[0], k_local_name_ad, sizeof(k_local_name_ad));
+        memcpy(&out_rsp[sizeof(k_local_name_ad)], g_scan_rsp, sizeof(g_scan_rsp));
+        *out_rsp_len = (uint8_t)(sizeof(k_local_name_ad) + sizeof(g_scan_rsp));
+    } else if (mode == S40_GFPS_ADV_ACCOUNT_FILTER) {
+        uint8_t flen = g_pair_cfg.fp_account_filter_len;
+        if (flen > 16u) { flen = 16u; }
+        out_adv[0] = 0x02u; out_adv[1] = 0x01u; out_adv[2] = 0x06u;
+        out_adv[3] = (uint8_t)(3u + flen);
+        out_adv[4] = 0x16u; out_adv[5] = 0x2Cu; out_adv[6] = 0xFEu;
+        memcpy(&out_adv[7], g_pair_cfg.fp_account_filter, flen);
+        out_adv[7u + flen] = 0x02u;
+        out_adv[8u + flen] = 0x0Au;
+        out_adv[9u + flen] = (uint8_t)tx_dbm;
+        *out_adv_len = (uint8_t)(10u + flen);
+
+        memcpy(&out_rsp[0], &k_service_adv[3], 18u);
+        memcpy(&out_rsp[18], g_scan_rsp, sizeof(g_scan_rsp));
+        *out_rsp_len = (uint8_t)(18u + sizeof(g_scan_rsp));
+    } else {
+        memcpy(out_adv, k_service_adv, sizeof(k_service_adv));
+        *out_adv_len = (uint8_t)sizeof(k_service_adv);
+        memcpy(out_rsp, g_scan_rsp, sizeof(g_scan_rsp));
+        *out_rsp_len = (uint8_t)sizeof(g_scan_rsp);
+    }
+}
+
+static void s40_ble_build_primary_payloads(uint8_t out_adv[31], uint8_t *out_adv_len,
+                                           uint8_t out_rsp[31], uint8_t *out_rsp_len)
+{
+    s40_br50_ble_state_lock();
+    s40_ble_build_primary_payloads_locked(out_adv, out_adv_len, out_rsp, out_rsp_len);
+    s40_br50_ble_state_unlock();
+}
+
+/* Caller holds s40_br50_ble_state_lock(). */
+static void s40_ble_rotate_rpas_locked(uint32_t now_ms)
+{
+    s40_br50_gfps_generate_rpa(g_rpa_primary_le);
+    s40_br50_gfps_generate_rpa(g_rpa_secondary_le);
+    if (memcmp(g_rpa_primary_le, g_rpa_secondary_le, 6u) == 0) {
+        s40_br50_gfps_generate_rpa(g_rpa_secondary_le);
+    }
+    g_rpa_valid = true;
+    g_rpa_last_rot_ms = now_ms;
+}
+
+void s40_br50_ble_set_base_mac(const uint8_t mac_le[6])
+{
+    if (mac_le == NULL) {
+        return;
+    }
+    s40_br50_ble_state_lock();
+    memcpy(g_ble_base_mac, mac_le, 6u);
+    g_ble_base_mac_valid = true;
+    s40_br50_ble_state_unlock();
+}
+
+static bool s40_ble_build_secondary_fp_payload(uint8_t out_adv[31], uint8_t *out_adv_len,
+                                               uint8_t out_mac_le[6], uint16_t *out_int_ms)
+{
+    bool active = false;
+    s40_br50_ble_state_lock();
+    int8_t tx_dbm = -18;
+    const s40_gfps_adv_mode_t mode = s40_ble_eval_gfps_locked(&tx_dbm);
+    if (!g_rpa_valid) {
+        s40_ble_rotate_rpas_locked(s40_hal_uptime_ms());
+    }
+    memcpy(out_mac_le, g_rpa_secondary_le, 6u);
+
+    if (mode == S40_GFPS_ADV_DISCOVERABLE) {
+        *out_int_ms = 90u; /* 144 units = 90 ms (<= 100 ms per GFPS spec) */
+        out_adv[0] = 0x02u; out_adv[1] = 0x01u; out_adv[2] = 0x06u;
+        out_adv[3] = 0x06u; out_adv[4] = 0x16u; out_adv[5] = 0x2Cu; out_adv[6] = 0xFEu;
+        out_adv[7] = g_pair_cfg.fp_model_id[0];
+        out_adv[8] = g_pair_cfg.fp_model_id[1];
+        out_adv[9] = g_pair_cfg.fp_model_id[2];
+        out_adv[10] = 0x02u; out_adv[11] = 0x0Au; out_adv[12] = (uint8_t)tx_dbm;
+        *out_adv_len = 13u;
+        active = true;
+    } else if (mode == S40_GFPS_ADV_ACCOUNT_FILTER) {
+        *out_int_ms = 250u; /* Non-discoverable Account-Key Bloom mode */
+        uint8_t flen = g_pair_cfg.fp_account_filter_len;
+        if (flen > 16u) { flen = 16u; }
+        out_adv[0] = 0x02u; out_adv[1] = 0x01u; out_adv[2] = 0x06u;
+        out_adv[3] = (uint8_t)(3u + flen);
+        out_adv[4] = 0x16u; out_adv[5] = 0x2Cu; out_adv[6] = 0xFEu;
+        memcpy(&out_adv[7], g_pair_cfg.fp_account_filter, flen);
+        out_adv[7u + flen] = 0x02u;
+        out_adv[8u + flen] = 0x0Au;
+        out_adv[9u + flen] = (uint8_t)tx_dbm;
+        *out_adv_len = (uint8_t)(10u + flen);
+        active = true;
+    } else {
+        *out_int_ms = 100u;
+    }
+    s40_br50_ble_state_unlock();
+    return active;
+}
+
+/*
+ * Non-legacy BLE 5.0 Extended Advertising set (Properties = 0x0000 -> __new_ext_link).
+ * Never touches the shared legacy ll_adv.c.o state used by g_ble_hdl / g_fp_gatt_hdl.
+ */
+static int s40_ble_ext_nonconn_adv_set(void **hdl_slot, uint8_t sid, bool enable,
+                                       const uint8_t mac[6], bool random_addr,
+                                       uint16_t interval_ms,
+                                       const uint8_t *adv_data, uint8_t adv_len)
+{
+    if (!enable || adv_data == NULL || adv_len == 0u || adv_len > 31u) {
+        if (*hdl_slot != NULL) {
+            le_set_ext_adv_en_t dis = { .Enable = 0u, .Number_of_Sets = 1u };
+            (void)app_ble_adv_enable_5_0(*hdl_slot, &dis);
+            (void)app_ble_hdl_free(*hdl_slot);
+            *hdl_slot = NULL;
+        }
+        return S40_OK;
+    }
+
+    if (g_adv_handle == NULL) {
+        return S40_OK;
+    }
+
+    if (*hdl_slot == NULL) {
+        *hdl_slot = app_ble_hdl_alloc();
+        if (*hdl_slot == NULL) {
+            return S40_ERR_IO;
+        }
+    } else {
+        le_set_ext_adv_en_t dis = { .Enable = 0u, .Number_of_Sets = 1u };
+        (void)app_ble_adv_enable_5_0(*hdl_slot, &dis);
+    }
+
+    /* Keep no_profile_flag = 0! In btstack.a's app_ble_hci_event_handler (0x4056638),
+     * bit 0x10 bypasses the adv_handle check on every LE_ADVERTISING_SET_TERMINATED (0x12),
+     * hijacking non-connectable beacon handles, freeing [hdl+0x34]=NULL on the 1st 0x12,
+     * and dereferencing NULL inside app_ble_adv_enable (0x4056402) on the 2nd 0x12! */
+    (void)app_ble_no_profile_flag_set(*hdl_slot, 0u);
+
+    uint8_t addr_buf[6];
+    memcpy(addr_buf, mac, 6u);
+    (void)app_ble_set_mac_addr(*hdl_slot, addr_buf);
+    (void)app_ble_adv_address_type_set(*hdl_slot, random_addr ? 1u : 0u);
+
+    uint32_t units = ((uint32_t)interval_ms * 16u) / 10u;
+    if (units < 32u) { units = 32u; }
+    if (units > 0x00FFFFFFu) { units = 0x00FFFFFFu; }
+
+    le_set_ext_adv_param_t params;
+    memset(&params, 0, sizeof(params));
+    params.Advertising_Event_Properties = S40_ADV_EXT_NONCONN_NONSCAN;
+    params.Primary_Advertising_Interval_Min[0] = (uint8_t)(units & 0xFFu);
+    params.Primary_Advertising_Interval_Min[1] = (uint8_t)((units >> 8u) & 0xFFu);
+    params.Primary_Advertising_Interval_Min[2] = (uint8_t)((units >> 16u) & 0xFFu);
+    params.Primary_Advertising_Interval_Max[0] = params.Primary_Advertising_Interval_Min[0];
+    params.Primary_Advertising_Interval_Max[1] = params.Primary_Advertising_Interval_Min[1];
+    params.Primary_Advertising_Interval_Max[2] = params.Primary_Advertising_Interval_Min[2];
+    params.Primary_Advertising_Channel_Map = APP_ADV_CHANNEL_ALL;
+    params.Own_Address_Type = random_addr ? 1u : 0u;
+    params.Advertising_Tx_Power = 0x7Fu;
+    params.Primary_Advertising_PHY = S40_ADV_PHY_1M;
+    params.Secondary_Advertising_PHY = S40_ADV_PHY_1M;
+    params.Advertising_SID = sid;
+
+    int rc = app_ble_set_adv_param_5_0(*hdl_slot, &params);
+    if (rc != 0) { return S40_ERR_IO; }
+
+    le_set_ext_adv_data_t data;
+    memset(&data, 0, sizeof(data));
+    data.Operation = S40_ADV_COMPLETE_DATA;
+    data.Advertising_Data_Length = adv_len;
+    memcpy(data.Advertising_Data, adv_data, adv_len);
+    rc = app_ble_adv_data_set_5_0(*hdl_slot, &data);
+    if (rc != 0) { return S40_ERR_IO; }
+
+    le_set_ext_adv_en_t en = { .Enable = 1u, .Number_of_Sets = 1u };
+    return (app_ble_adv_enable_5_0(*hdl_slot, &en) == 0) ? S40_OK : S40_ERR_IO;
+}
+
+static int s40_ble_reconcile_aux_ext_sets(void)
+{
+    int rc_sp = S40_OK;
+    if (g_pair_cfg_valid || g_sp_hdl != NULL) {
+        s40_br50_ble_state_lock();
+        const s40_hal_pairing_adv_cfg_t cfg = g_pair_cfg;
+        uint8_t edr_mac[6];
+        memcpy(edr_mac, g_pair_edr_mac, 6u);
+        const bool valid = g_pair_cfg_valid;
+        s40_br50_ble_state_unlock();
+
+        uint8_t sp_adv[31];
+        uint8_t sp_len = 0u;
+        const bool sp_on = valid && cfg.sp_enabled;
+        if (sp_on) {
+            sp_adv[0] = 0x02u; sp_adv[1] = 0x01u; sp_adv[2] = 0x06u;
+            sp_adv[4] = 0xFFu; sp_adv[5] = 0x06u; sp_adv[6] = 0x00u;
+            sp_adv[7] = 0x03u; /* Microsoft Swift Pair */
+            sp_adv[8] = 0x01u; /* Pairing over BR/EDR with CoD + Display Name */
+            sp_adv[9] = 0x80u; /* Reserved RSSI byte */
+            sp_adv[10] = (cfg.sp_icon == 1u) ? 0x04u : 0x18u;
+            sp_adv[11] = 0x04u;
+            sp_adv[12] = 0x24u;
+            size_t name_len = 0u;
+            while (name_len < 18u && name_len < S40_SP_NAME_MAX_LEN &&
+                   cfg.sp_name[name_len] != '\0') {
+                sp_adv[13u + name_len] = (uint8_t)cfg.sp_name[name_len];
+                ++name_len;
+            }
+            sp_adv[3] = (uint8_t)(9u + name_len);
+            sp_len = (uint8_t)(13u + name_len);
+        }
+        rc_sp = s40_ble_ext_nonconn_adv_set(&g_sp_hdl, S40_ADV_SID_SWIFT_PAIR,
+                                            sp_on, edr_mac, false,
+                                            cfg.sp_interval_ms, sp_adv, sp_len);
+    }
+
+    int rc_a = S40_OK;
+    int rc_g = S40_OK;
+    if (g_fm_cfg_valid || g_fm_apple_hdl != NULL || g_fm_google_hdl != NULL) {
+        s40_br50_ble_state_lock();
+        const s40_hal_findmy_adv_cfg_t fm = g_fm_cfg;
+        const bool fm_valid = g_fm_cfg_valid;
+        const uint16_t interval_ms = g_fm_fast_burst ? 200u : 2000u;
+        s40_br50_ble_state_unlock();
+
+        rc_a = s40_ble_ext_nonconn_adv_set(&g_fm_apple_hdl, S40_ADV_SID_FINDMY_APPLE,
+                                           fm_valid && fm.apple_enabled,
+                                           fm.apple_addr, true, interval_ms,
+                                           fm.apple_payload, fm.apple_payload_len);
+        rc_g = s40_ble_ext_nonconn_adv_set(&g_fm_google_hdl, S40_ADV_SID_FINDMY_GOOGLE,
+                                           fm_valid && fm.google_enabled,
+                                           fm.google_addr, true, interval_ms,
+                                           fm.google_payload, fm.google_payload_len);
+    }
+    return (rc_sp != S40_OK) ? rc_sp : ((rc_a != S40_OK) ? rc_a : rc_g);
+}
+
+void s40_br50_ble_mark_adv_dirty(void)
+{
+    s40_br50_ble_state_lock();
+    ++g_ble_cfg_seq;
+    g_ble_primary_dirty = true;
+    s40_br50_ble_state_unlock();
+}
+
+void s40_br50_ble_stop_fp_legacy_adv(void)
+{
+    void *fp_hdl = s40_br50_ble_peek_fp_gatt_hdl();
+    if (fp_hdl != NULL && (g_fp_legacy_adv_active || app_ble_adv_state_get(fp_hdl) == 1)) {
+        le_set_ext_adv_en_t dis = { .Enable = 0u, .Number_of_Sets = 1u };
+        (void)app_ble_adv_enable_5_0(fp_hdl, &dis);
+    }
+    g_fp_legacy_adv_active = false;
+}
+
+static void s40_ble_try_immediate_primary_refresh(void)
+{
+    s40_br50_ble_state_lock();
+    void *primary_hdl = g_adv_handle;
+    s40_br50_ble_state_unlock();
+    if (primary_hdl == NULL) {
+        return;
+    }
+    void *fp_hdl = s40_br50_ble_peek_fp_gatt_hdl();
+    const bool any_ble_conn = (app_ble_get_hdl_con_handle(primary_hdl) != 0u) ||
+                              (fp_hdl != NULL && app_ble_get_hdl_con_handle(fp_hdl) != 0u);
+    if (any_ble_conn || app_ble_adv_state_get(primary_hdl) != 1) {
+        /* A BLE GATT connection is active (possibly inside an ATT callback) or primary is restarting.
+         * Defer advertising transition to s40_br50_ble_reconcile_adv_poll() on app_core. */
+        return;
+    }
+    s40_br50_ble_stop_fp_legacy_adv();
+    le_set_ext_adv_en_t dis = { .Enable = 0u, .Number_of_Sets = 1u };
+    (void)app_ble_adv_enable_5_0(primary_hdl, &dis);
+    if (s40_br50_ble_configure_advertising(primary_hdl) == 0) {
+        (void)s40_br50_ble_enable_advertising(primary_hdl);
+    }
+}
+
+void s40_br50_ble_reconcile_adv_poll(void *primary_hdl, bool primary_connected, uint32_t now_ms)
+{
+    if (primary_hdl == NULL) {
+        return;
+    }
+
+    s40_br50_ble_state_lock();
+    if (bt_get_total_connect_dev != NULL) {
+        const bool live_classic = (bt_get_total_connect_dev() > 0u);
+        if (live_classic != g_classic_connected) {
+            g_classic_connected = live_classic;
+            ++g_ble_cfg_seq;
+            g_ble_primary_dirty = true;
+        }
+    }
+    if (g_pair_cfg_valid && g_pair_cfg.fp_enabled &&
+        (!g_rpa_valid || (now_ms - g_rpa_last_rot_ms >= S40_GFPS_RPA_ROTATE_MS)) &&
+        !s40_br50_gfps_is_session_active()) {
+        s40_ble_rotate_rpas_locked(now_ms);
+        ++g_ble_cfg_seq;
+        g_ble_primary_dirty = true;
+    }
+    if (primary_connected && s40_ble_eval_gfps_locked(NULL) != S40_GFPS_ADV_NONE) {
+        void *cur_fp = s40_br50_ble_peek_fp_gatt_hdl();
+        const bool fp_idle = (cur_fp == NULL) ||
+                             (app_ble_get_hdl_con_handle(cur_fp) == 0u &&
+                              app_ble_adv_state_get(cur_fp) != 1);
+        if (fp_idle && (now_ms - g_last_fp_retry_ms) >= 100u) {
+            g_last_fp_retry_ms = now_ms;
+            g_ble_primary_dirty = true;
+        }
+    }
+    const uint32_t snap_seq = g_ble_cfg_seq;
+    const bool do_aux = g_ble_aux_dirty;
+    const bool do_pri = g_ble_primary_dirty;
+    g_ble_aux_dirty = false;
+    g_ble_primary_dirty = false;
+    s40_br50_ble_state_unlock();
+
+    if (do_aux) {
+        if (s40_ble_reconcile_aux_ext_sets() != S40_OK) {
+            s40_br50_ble_state_lock();
+            g_ble_aux_dirty = true;
+            s40_br50_ble_state_unlock();
+        }
+    }
+    if (!do_pri) {
+        return;
+    }
+
+    if (!primary_connected) {
+        s40_br50_ble_stop_fp_legacy_adv();
+        if (app_ble_adv_state_get(primary_hdl) == 1) {
+            le_set_ext_adv_en_t dis = { .Enable = 0u, .Number_of_Sets = 1u };
+            (void)app_ble_adv_enable_5_0(primary_hdl, &dis);
+            if (s40_br50_ble_configure_advertising(primary_hdl) == 0) {
+                (void)s40_br50_ble_enable_advertising(primary_hdl);
+            }
+        }
+        return;
+    }
+
+    /* primary_hdl IS connected to Huylo app -> ll_adv.c.o is free for secondary GFP GATT handle! */
+    uint8_t fp_adv[31];
+    uint8_t fp_len = 0u;
+    uint8_t fp_mac[6];
+    uint16_t fp_int_ms = 90u;
+    if (!s40_ble_build_secondary_fp_payload(fp_adv, &fp_len, fp_mac, &fp_int_ms)) {
+        s40_br50_ble_stop_fp_legacy_adv();
+        return;
+    }
+
+    void *fp_hdl = s40_br50_ble_get_or_alloc_fp_gatt_hdl(fp_mac);
+    if (fp_hdl == NULL) {
+        s40_br50_ble_state_lock();
+        g_ble_primary_dirty = true;
+        s40_br50_ble_state_unlock();
+        return;
+    }
+    if (app_ble_get_hdl_con_handle(fp_hdl) != 0u) {
+        return;
+    }
+
+    g_last_fp_retry_ms = now_ms;
+    le_set_ext_adv_en_t dis = { .Enable = 0u, .Number_of_Sets = 1u };
+    (void)app_ble_adv_enable_5_0(fp_hdl, &dis);
+
+    uint32_t units = ((uint32_t)fp_int_ms * 16u) / 10u;
+    if (units < 32u) { units = 32u; }
+    le_set_ext_adv_param_t params;
+    memset(&params, 0, sizeof(params));
+    params.Advertising_Event_Properties = S40_ADV_LEGACY_CONNECTABLE_SCANNABLE;
+    params.Primary_Advertising_Interval_Min[0] = (uint8_t)(units & 0xFFu);
+    params.Primary_Advertising_Interval_Min[1] = (uint8_t)((units >> 8u) & 0xFFu);
+    params.Primary_Advertising_Interval_Min[2] = (uint8_t)((units >> 16u) & 0xFFu);
+    params.Primary_Advertising_Interval_Max[0] = params.Primary_Advertising_Interval_Min[0];
+    params.Primary_Advertising_Interval_Max[1] = params.Primary_Advertising_Interval_Min[1];
+    params.Primary_Advertising_Interval_Max[2] = params.Primary_Advertising_Interval_Min[2];
+    params.Primary_Advertising_Channel_Map = APP_ADV_CHANNEL_ALL;
+    params.Own_Address_Type = 1u; /* Cryptographic BLE RPA (0b01 MSB in fp_mac[5] = 0x40..0x7F) */
+    params.Advertising_Tx_Power = 0x7Fu;
+    params.Primary_Advertising_PHY = S40_ADV_PHY_1M;
+    params.Secondary_Advertising_PHY = S40_ADV_PHY_1M;
+
+    bool ok = (app_ble_set_adv_param_5_0(fp_hdl, &params) == 0);
+    if (ok) {
+        le_set_ext_adv_data_t data;
+        memset(&data, 0, sizeof(data));
+        data.Operation = S40_ADV_COMPLETE_DATA;
+        data.Advertising_Data_Length = fp_len;
+        memcpy(data.Advertising_Data, fp_adv, fp_len);
+        ok = (app_ble_adv_data_set_5_0(fp_hdl, &data) == 0);
+        if (ok) {
+            data.Advertising_Data_Length = sizeof(k_local_name_ad);
+            memcpy(data.Advertising_Data, k_local_name_ad, sizeof(k_local_name_ad));
+            ok = (app_ble_rsp_data_set_5_0(fp_hdl, &data) == 0);
+        }
+    }
+    if (ok) {
+        le_set_ext_adv_en_t en = { .Enable = 1u, .Number_of_Sets = 1u };
+        ok = (app_ble_adv_enable_5_0(fp_hdl, &en) == 0);
+    }
+    if (ok) {
+        g_fp_legacy_adv_active = true;
+    }
+
+    s40_br50_ble_state_lock();
+    if (!ok || g_ble_cfg_seq != snap_seq) {
+        g_ble_primary_dirty = true;
+    }
+    s40_br50_ble_state_unlock();
+}
+
+int s40_br50_ble_apply_pairing_adv(const s40_hal_pairing_adv_cfg_t *cfg,
+                                   const uint8_t edr_mac[6],
+                                   bool classic_connected)
+{
+    if (cfg == NULL || edr_mac == NULL) { return S40_ERR_ARG; }
+    s40_br50_ble_state_lock();
+    const bool enabling_fp = cfg->fp_enabled && (!g_prev_fp_enabled || !g_rpa_valid);
+    g_pair_cfg = *cfg;
+    g_prev_fp_enabled = cfg->fp_enabled;
+    memcpy(g_pair_edr_mac, edr_mac, 6u);
+    g_classic_connected = classic_connected;
+    g_pair_cfg_valid = true;
+    if (enabling_fp) {
+        s40_ble_rotate_rpas_locked(s40_hal_uptime_ms());
+    }
+    ++g_ble_cfg_seq;
+    g_ble_primary_dirty = true;
+    g_ble_aux_dirty = true;
+    s40_br50_ble_state_unlock();
+
+    s40_ble_try_immediate_primary_refresh();
+    return S40_OK;
+}
+
+void s40_br50_ble_set_classic_connected(bool classic_connected)
+{
+    s40_br50_ble_state_lock();
+    if (g_classic_connected == classic_connected) {
+        s40_br50_ble_state_unlock();
+        return;
+    }
+    g_classic_connected = classic_connected;
+    ++g_ble_cfg_seq;
+    g_ble_primary_dirty = true;
+    s40_br50_ble_state_unlock();
+
+    s40_ble_try_immediate_primary_refresh();
+}
+
+int s40_br50_ble_apply_findmy_adv(const s40_hal_findmy_adv_cfg_t *cfg, bool fast_burst)
+{
+    if (cfg == NULL) { return S40_ERR_ARG; }
+    s40_br50_ble_state_lock();
+    const bool burst_changed = (g_fm_fast_burst != fast_burst);
+    g_fm_cfg = *cfg;
+    g_fm_fast_burst = fast_burst;
+    g_fm_cfg_valid = true;
+    g_ble_aux_dirty = true;
+    if (burst_changed) {
+        ++g_ble_cfg_seq;
+        g_ble_primary_dirty = true;
+    }
+    void *primary_hdl = g_adv_handle;
+    s40_br50_ble_state_unlock();
+
+    /* When invoked outside any BLE connection (e.g., periodic soft_poweroff wake burst),
+     * apply the Extended Advertising Find-My beacons immediately. */
+    void *fp_hdl = s40_br50_ble_peek_fp_gatt_hdl();
+    const bool any_ble_conn = (primary_hdl != NULL && app_ble_get_hdl_con_handle(primary_hdl) != 0u) ||
+                              (fp_hdl != NULL && app_ble_get_hdl_con_handle(fp_hdl) != 0u);
+    if (primary_hdl != NULL && !any_ble_conn) {
+        s40_br50_ble_state_lock();
+        g_ble_aux_dirty = false;
+        s40_br50_ble_state_unlock();
+        return s40_ble_reconcile_aux_ext_sets();
+    }
+    return S40_OK;
+}
+
 int s40_br50_ble_configure_advertising(void *handle)
 {
     if (!g_hci_handler_registered) {
@@ -141,11 +746,60 @@ int s40_br50_ble_configure_advertising(void *handle)
         g_hci_handler_registered = true;
     }
 
+    uint8_t mac_to_set[6];
+    bool set_mac = false;
+    uint8_t own_addr_type = 0u;
+    uint32_t adv_units = S40_ADV_INTERVAL_UNITS;
+    uint8_t adv_buf[31];
+    uint8_t adv_len = 0u;
+    uint8_t rsp_buf[31];
+    uint8_t rsp_len = 0u;
+
+    s40_br50_ble_state_lock();
+    const uint32_t snap_seq = g_ble_cfg_seq;
+    const s40_gfps_adv_mode_t mode = s40_ble_eval_gfps_locked(NULL);
+    const bool use_rpa = (g_pair_cfg_valid && g_pair_cfg.fp_enabled);
+    if (use_rpa) {
+        if (!g_rpa_valid) {
+            s40_ble_rotate_rpas_locked(s40_hal_uptime_ms());
+        }
+        memcpy(mac_to_set, g_rpa_primary_le, 6u);
+        set_mac = true;
+        own_addr_type = 1u;
+    } else if (g_ble_base_mac_valid) {
+        memcpy(mac_to_set, g_ble_base_mac, 6u);
+        set_mac = true;
+        own_addr_type = 0u;
+    }
+    if (mode == S40_GFPS_ADV_DISCOVERABLE) {
+        adv_units = S40_ADV_GFPS_DISC_UNITS; /* 90 ms (<= 100 ms per GFPS spec) */
+    } else if (mode == S40_GFPS_ADV_ACCOUNT_FILTER) {
+        adv_units = S40_ADV_GFPS_ACCT_UNITS; /* 250 ms non-discoverable Bloom mode */
+    } else if (g_classic_connected && !g_fm_fast_burst) {
+        adv_units = S40_ADV_INTERVAL_CONNECTED_UNITS; /* 600 ms when Classic connected */
+    }
+    s40_ble_build_primary_payloads_locked(adv_buf, &adv_len, rsp_buf, &rsp_len);
+    s40_br50_ble_state_unlock();
+
+    if (set_mac) {
+        (void)app_ble_set_mac_addr(handle, mac_to_set);
+    }
+    (void)app_ble_adv_address_type_set(handle, own_addr_type);
+
     le_set_ext_adv_param_t params = {
         .Advertising_Event_Properties = S40_ADV_LEGACY_CONNECTABLE_SCANNABLE,
-        .Primary_Advertising_Interval_Min = {S40_ADV_INTERVAL_UNITS, 0u, 0u},
-        .Primary_Advertising_Interval_Max = {S40_ADV_INTERVAL_UNITS, 0u, 0u},
+        .Primary_Advertising_Interval_Min = {
+            (uint8_t)(adv_units & 0xFFu),
+            (uint8_t)((adv_units >> 8u) & 0xFFu),
+            (uint8_t)((adv_units >> 16u) & 0xFFu),
+        },
+        .Primary_Advertising_Interval_Max = {
+            (uint8_t)(adv_units & 0xFFu),
+            (uint8_t)((adv_units >> 8u) & 0xFFu),
+            (uint8_t)((adv_units >> 16u) & 0xFFu),
+        },
         .Primary_Advertising_Channel_Map = APP_ADV_CHANNEL_ALL,
+        .Own_Address_Type = own_addr_type,
         .Advertising_Tx_Power = 0x7fu,
         .Primary_Advertising_PHY = S40_ADV_PHY_1M,
         .Secondary_Advertising_PHY = S40_ADV_PHY_1M,
@@ -153,35 +807,60 @@ int s40_br50_ble_configure_advertising(void *handle)
     int rc = app_ble_set_adv_param_5_0(handle, &params);
     if (rc != 0) { return rc; }
 
-    le_set_ext_adv_data_t data = {
-        .Operation = S40_ADV_COMPLETE_DATA,
-        .Advertising_Data_Length = sizeof(k_service_adv),
-    };
-    memcpy(data.Advertising_Data, k_service_adv, sizeof(k_service_adv));
+    le_set_ext_adv_data_t data;
+    memset(&data, 0, sizeof(data));
+    data.Operation = S40_ADV_COMPLETE_DATA;
+    data.Advertising_Data_Length = adv_len;
+    memcpy(data.Advertising_Data, adv_buf, adv_len);
     rc = app_ble_adv_data_set_5_0(handle, &data);
+    if (rc != 0) { return rc; }
+
+    data.Advertising_Data_Length = rsp_len;
+    memcpy(data.Advertising_Data, rsp_buf, rsp_len);
+    rc = app_ble_rsp_data_set_5_0(handle, &data);
     if (rc != 0) { return rc; }
 
     s40_br50_ble_state_lock();
     g_adv_handle = handle;
-    data.Advertising_Data_Length = sizeof(g_scan_rsp);
-    memcpy(data.Advertising_Data, g_scan_rsp, sizeof(g_scan_rsp));
+    if (g_ble_cfg_seq == snap_seq) {
+        g_ble_primary_dirty = false;
+    } else {
+        g_ble_primary_dirty = true;
+    }
+    if (g_pair_cfg_valid || g_fm_cfg_valid) {
+        g_ble_aux_dirty = true;
+    }
     s40_br50_ble_state_unlock();
-    return app_ble_rsp_data_set_5_0(handle, &data);
+    return 0;
 }
 
 int s40_br50_ble_update_beacon(uint8_t battery_pct, uint8_t flags)
 {
-    le_set_ext_adv_data_t data = {
-        .Operation = S40_ADV_COMPLETE_DATA,
-        .Advertising_Data_Length = sizeof(g_scan_rsp),
-    };
     s40_br50_ble_state_lock();
     g_scan_rsp[S40_OF_FLAGS_OFFSET] = (uint8_t)(flags | S40_OF_BEACON_FLAG_CONNECTABLE);
     g_scan_rsp[S40_OF_BATTERY_OFFSET] = battery_pct;
-    memcpy(data.Advertising_Data, g_scan_rsp, sizeof(g_scan_rsp));
     void *handle = g_adv_handle;
     s40_br50_ble_state_unlock();
-    return (handle != NULL) ? app_ble_rsp_data_set_5_0(handle, &data) : 0;
+
+    if (handle == NULL || app_ble_get_hdl_con_handle(handle) != 0u) {
+        /* Do not touch shared legacy ll_adv.c.o while primary handle is connected! */
+        return 0;
+    }
+
+    uint8_t adv_buf[31];
+    uint8_t adv_len = 0u;
+    uint8_t rsp_buf[31];
+    uint8_t rsp_len = 0u;
+    s40_ble_build_primary_payloads(adv_buf, &adv_len, rsp_buf, &rsp_len);
+    (void)adv_buf;
+    (void)adv_len;
+
+    le_set_ext_adv_data_t data;
+    memset(&data, 0, sizeof(data));
+    data.Operation = S40_ADV_COMPLETE_DATA;
+    data.Advertising_Data_Length = rsp_len;
+    memcpy(data.Advertising_Data, rsp_buf, rsp_len);
+    return app_ble_rsp_data_set_5_0(handle, &data);
 }
 
 int s40_br50_ble_enable_advertising(void *handle)

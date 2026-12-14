@@ -7,6 +7,7 @@
  */
 
 #include "gatt_ops_priv.h"
+#include "s40/proto/gatt_ops.h"
 #include "s40/services/smart_anc.h"
 #include "s40/hal/types.h"
 
@@ -78,6 +79,16 @@ void s40_smart_anc_pack_telem_wire(const s40_smart_anc_telem_t *t, uint8_t *out)
     s40_wire_wr_le32(&out[20], t->dma_frames);
 }
 
+bool s40_smart_anc_apply_wire_cfg(const uint8_t wire_cfg[S40_SMART_ANC_CFG_WIRE_BYTES])
+{
+    if (wire_cfg == NULL) {
+        return false;
+    }
+    s40_smart_anc_cfg_t cfg;
+    unpack_smart_anc_cfg(wire_cfg, &cfg);
+    return s40_smart_anc_set_cfg(&cfg) == S40_OK;
+}
+
 s40_gatt_status_t s40_op_smart_anc_set_cfg(const uint8_t *p, uint16_t plen,
                                            uint8_t *r, uint16_t *rl)
 {
@@ -91,6 +102,7 @@ s40_gatt_status_t s40_op_smart_anc_set_cfg(const uint8_t *p, uint16_t plen,
     }
     s40_smart_anc_get_cfg(&cfg);
     pack_smart_anc_cfg(&cfg, &r[*rl]);
+    s40_proto_kv_stage_smart_anc(&r[*rl]);
     *rl += S40_SMART_ANC_CFG_WIRE_BYTES;
     return S40_GATT_STATUS_OK;
 }

@@ -17,6 +17,19 @@ s40_gatt_status_t s40_op_peq_preamp(const uint8_t *p, uint16_t plen, uint8_t *r,
 s40_gatt_status_t s40_op_peq_batch(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 s40_gatt_status_t s40_op_peq_commit(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 s40_gatt_status_t s40_op_peq_comp(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+s40_gatt_status_t s40_op_psycho_cfg(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+s40_gatt_status_t s40_op_sleep_and_periph_cfg(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+s40_gatt_status_t s40_op_multipoint_cmd(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+s40_gatt_status_t s40_op_pairing_proto_cmd(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+s40_gatt_status_t s40_op_find_my_cmd(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+void s40_studio_fx_reset(void);
+void s40_studio_notify_driver_comp_changed(bool enabled);
+bool s40_studio_get_driver_comp_enabled(void);
+void s40_proto_kv_mark_anc_dirty(void);
+void s40_proto_kv_mark_cue_dirty(void);
+void s40_proto_kv_mark_bt_mode_dirty(void);
 
 void s40_gatt_ota_prepare_reset(void);
 s40_gatt_status_t s40_op_ota_begin(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
@@ -25,6 +38,7 @@ s40_gatt_status_t s40_op_ota_finalize(const uint8_t *p, uint16_t plen, uint8_t *
 s40_gatt_status_t s40_op_rollback(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 s40_gatt_status_t s40_op_dfu(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 s40_gatt_status_t s40_op_crash_dump(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+s40_gatt_status_t s40_op_hw1_probe(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 
 s40_gatt_status_t s40_op_smart_anc_set_cfg(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 s40_gatt_status_t s40_op_smart_anc_get_cfg(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);

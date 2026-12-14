@@ -10,6 +10,7 @@
 #include "gatt_ops_priv.h"
 #include "s40/services/ota_dualbank.h"
 #include "s40/hal/bt_radio.h"
+#include "s40/hal/flash.h"
 #include "s40/hal/types.h"
 
 #include <string.h>
@@ -63,8 +64,8 @@ int s40_gatt_build_frame(uint8_t seq, uint8_t opcode, const uint8_t *payload,
     out_frame[3] = seq;
     out_frame[4] = opcode;
     s40_wire_wr_le16(&out_frame[5], payload_len);
-    if (payload_len > 0u) {
-        memcpy(&out_frame[S40_GATT_HEADER_SIZE], payload, payload_len);
+    if (payload_len > 0u && payload != &out_frame[S40_GATT_HEADER_SIZE]) {
+        memmove(&out_frame[S40_GATT_HEADER_SIZE], payload, payload_len);
     }
 
     uint16_t crc = s40_crc16_ccitt(out_frame, (size_t)S40_GATT_HEADER_SIZE + payload_len);
@@ -109,6 +110,7 @@ void s40_gatt_router_reset(void)
 {
     memset(&g_stream, 0, sizeof(g_stream));
     s40_gatt_ota_prepare_reset();
+    s40_studio_fx_reset();
 }
 
 void s40_gatt_ota_session_start(uint32_t total_size)
@@ -138,20 +140,26 @@ void s40_gatt_notify_event(uint8_t event_id, const uint8_t *payload, uint16_t le
         return;
     }
 
-    static uint8_t s_body[S40_GATT_MAX_PAYLOAD];
-    s_body[0] = event_id;
+    bool built = false;
+    s40_hal_proto_lock();
+    uint8_t *const body = &g_stream.last_notify_buf[S40_GATT_HEADER_SIZE];
+    body[0] = event_id;
     if (len > 0u) {
-        memcpy(&s_body[1], payload, len);
+        memcpy(&body[1], payload, len);
     }
 
     uint8_t seq = ++g_stream.notify_seq;
     int flen = s40_gatt_build_frame(seq, (uint8_t)S40_GATT_OP_EVT_NOTIFY,
-                                    s_body, (uint16_t)(1u + len),
+                                    body, (uint16_t)(1u + len),
                                     g_stream.last_notify_buf,
                                     (uint16_t)sizeof(g_stream.last_notify_buf));
     if (flen > 0) {
         g_stream.last_notify_len = (uint16_t)flen;
         g_stream.notify_count++;
+        built = true;
+    }
+    s40_hal_proto_unlock();
+    if (built) {
         (void)s40_hal_gatt_notify_telemetry(event_id, payload, len);
     }
 }
@@ -159,14 +167,18 @@ void s40_gatt_notify_event(uint8_t event_id, const uint8_t *payload, uint16_t le
 uint16_t s40_gatt_get_last_notification(uint8_t *out_buf, uint16_t max_len,
                                         uint32_t *out_count)
 {
+    s40_hal_proto_lock();
     if (out_count != NULL) {
         *out_count = g_stream.notify_count;
     }
-    if (out_buf == NULL || max_len == 0u || g_stream.last_notify_len == 0u) {
-        return g_stream.last_notify_len;
+    const uint16_t cur_len = g_stream.last_notify_len;
+    if (out_buf == NULL || max_len == 0u || cur_len == 0u) {
+        s40_hal_proto_unlock();
+        return cur_len;
     }
-    uint16_t n = (g_stream.last_notify_len < max_len) ? g_stream.last_notify_len : max_len;
+    uint16_t n = (cur_len < max_len) ? cur_len : max_len;
     memcpy(out_buf, g_stream.last_notify_buf, n);
+    s40_hal_proto_unlock();
     return n;
 }
 

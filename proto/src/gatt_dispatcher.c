@@ -8,16 +8,22 @@
  */
 
 #include "gatt_ops_priv.h"
+#include "s40/proto/smart_anc_wire.h"
 #include "s40/services/anc_mgr.h"
 #include "s40/services/audio_router.h"
 #include "s40/services/battery.h"
 #include "s40/services/bt_audio_mgr.h"
+#include "s40/services/crash_store.h"
+#include "s40/services/led_mgr.h"
 #include "s40/services/ota_dualbank.h"
+#include "s40/services/smart_anc.h"
 #include "s40/services/smart_sleep.h"
 #include "s40/bsp/board_pins.h"
 #include "s40/hal/types.h"
 
 #include <string.h>
+
+extern void s40_smart_anc_pack_telem_wire(const s40_smart_anc_telem_t *t, uint8_t *out);
 
 static s40_gatt_status_t op_get_state(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
@@ -35,7 +41,10 @@ static s40_gatt_status_t op_get_state(const uint8_t *p, uint16_t plen, uint8_t *
     r[(*rl)++] = (s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE) ? 2u : 1u;
     r[(*rl)++] = bat_pct;
     s40_wire_wr_le16(&r[*rl], bat_mv); *rl += 2u;
-    r[(*rl)++] = s40_battery_get_charging_flags();
+    uint8_t dev_flags = s40_battery_get_charging_flags();
+    if (s40_crash_has_unread()) { dev_flags |= S40_DEV_FLAG_UNREAD_CRASH; }
+    if (s40_crash_is_silent_boot()) { dev_flags |= S40_DEV_FLAG_SILENT_CRASH_BOOT; }
+    r[(*rl)++] = dev_flags;
     r[(*rl)++] = s40_bt_audio_get_mode();
     r[(*rl)++] = s40_bt_audio_get_active_codec();
     s40_wire_wr_le32(&r[*rl], sr); *rl += 4u;
@@ -64,6 +73,15 @@ static s40_gatt_status_t op_set_anc(const uint8_t *p, uint16_t plen, uint8_t *r,
         };
         (void)s40_cues_play(k_anc_cues[(uint8_t)new_mode], false);
     }
+    s40_proto_kv_mark_anc_dirty();
+    const uint8_t eff_wind = s40_anc_get_wind_noise_cancel() ? 1u : 0u;
+    uint8_t anc_evt[3] = { p[0], p[1], eff_wind };
+    s40_gatt_notify_event((uint8_t)S40_EVT_ANC_MODE_CHANGED, anc_evt, sizeof(anc_evt));
+    s40_smart_anc_telem_t telem;
+    s40_smart_anc_get_telem(&telem);
+    uint8_t telem_pl[S40_SMART_ANC_TELEM_WIRE_BYTES];
+    s40_smart_anc_pack_telem_wire(&telem, telem_pl);
+    s40_gatt_notify_event((uint8_t)S40_EVT_SMART_ANC_STATE, telem_pl, sizeof(telem_pl));
     r[(*rl)++] = p[0]; r[(*rl)++] = p[1]; r[(*rl)++] = wind ? 1u : 0u;
     return S40_GATT_STATUS_OK;
 }
@@ -74,6 +92,7 @@ static s40_gatt_status_t op_set_audio(const uint8_t *p, uint16_t plen, uint8_t *
         return S40_GATT_STATUS_ERR_INVALID_ARG;
     }
     if (s40_bt_audio_set_mode(p[0]) != 0) { return S40_GATT_STATUS_ERR_STATE; }
+    s40_proto_kv_mark_bt_mode_dirty();
     r[(*rl)++] = s40_bt_audio_get_mode();
     s40_wire_wr_le32(&r[*rl], s40_bt_audio_get_sample_rate_hz()); *rl += 4u;
     return S40_GATT_STATUS_OK;
@@ -116,22 +135,13 @@ static s40_gatt_status_t op_auracast(const uint8_t *p, uint16_t plen, uint8_t *r
     return S40_GATT_STATUS_OK;
 }
 
-static s40_gatt_status_t op_sleep_cfg(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
-{
-    (void)r; (void)rl;
-    if (plen != 6u || s40_smart_sleep_set_config(s40_wire_rd_le16(&p[0]),
-                                                 s40_wire_rd_le16(&p[2]), p[4], p[5]) != 0) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
-    }
-    return S40_GATT_STATUS_OK;
-}
-
 static s40_gatt_status_t op_set_cues(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     if (plen != S40_CUE_CONFIG_WIRE_BYTES ||
         s40_cues_set_config(p[0] != 0u, p[1], s40_wire_rd_le32(&p[2])) != 0) {
         return S40_GATT_STATUS_ERR_INVALID_ARG;
     }
+    s40_proto_kv_mark_cue_dirty();
     bool en = false; uint8_t vol = 0u; uint32_t mask = 0u;
     s40_cues_get_config(&en, &vol, &mask);
     r[(*rl)++] = en ? 1u : 0u; r[(*rl)++] = vol;
@@ -174,24 +184,70 @@ static const struct { uint8_t op; s40_op_fn_t fn; } k_ops[] = {
     { S40_OP_SET_AUDIO_MODE,         op_set_audio        },
     { S40_OP_AURACAST_CONTROL,       op_auracast         },
     { S40_OP_GET_CAPABILITIES,       op_get_capabilities },
-    { S40_OP_PEQ_SET_PREAMP,         s40_op_peq_preamp  },
-    { S40_OP_PEQ_SET_BANDS_BATCH,    s40_op_peq_batch   },
-    { S40_OP_PEQ_COMMIT,             s40_op_peq_commit  },
-    { S40_OP_PEQ_DRIVER_COMP_TOGGLE, s40_op_peq_comp    },
-    { S40_OP_SLEEP_AND_GESTURE_CFG,  op_sleep_cfg               },
+    { S40_OP_PEQ_SET_PREAMP,         s40_op_peq_preamp           },
+    { S40_OP_PEQ_SET_BANDS_BATCH,    s40_op_peq_batch            },
+    { S40_OP_PEQ_COMMIT,             s40_op_peq_commit           },
+    { S40_OP_PEQ_DRIVER_COMP_TOGGLE, s40_op_peq_comp             },
+    { S40_OP_PEQ_STUDIO_CMD,         s40_op_peq_studio_cmd       },
+    { S40_OP_PSYCHO_CFG,             s40_op_psycho_cfg           },
+    { S40_OP_CONVOLVER_CMD,          s40_op_convolver_cmd        },
+    { S40_OP_SLEEP_AND_GESTURE_CFG,  s40_op_sleep_and_periph_cfg },
     { S40_OP_SMART_ANC_SET_CFG,      s40_op_smart_anc_set_cfg   },
     { S40_OP_SMART_ANC_GET_CFG,      s40_op_smart_anc_get_cfg   },
     { S40_OP_SMART_ANC_GET_TELEM,    s40_op_smart_anc_get_telem },
     { S40_OP_FIT_CALIB_CMD,          s40_op_fit_calib_cmd       },
+    { S40_OP_MULTIPOINT_CMD,         s40_op_multipoint_cmd      },
+    { S40_OP_PAIRING_PROTO_CMD,      s40_op_pairing_proto_cmd   },
+    { S40_OP_FIND_MY_CMD,            s40_op_find_my_cmd         },
     { S40_OP_OTA_BEGIN,              s40_op_ota_begin   },
     { S40_OP_OTA_DATA,               s40_op_ota_data    },
     { S40_OP_OTA_FINALIZE,           s40_op_ota_finalize},
     { S40_OP_OTA_ROLLBACK,           s40_op_rollback    },
     { S40_OP_REBOOT_MASKROM_DFU,     s40_op_dfu         },
     { S40_OP_READ_CRASH_DUMP,        s40_op_crash_dump  },
+    { S40_OP_HW1_DIAG_PROBE,         s40_op_hw1_probe   },
     { S40_OP_SET_CUE_CONFIG,         op_set_cues        },
     { S40_OP_GET_CUE_CONFIG,         op_get_cues        }
 };
+
+static bool gatt_op_allowed_while_ota_busy(const s40_gatt_parsed_frame_t *req)
+{
+    const uint8_t op = req->opcode;
+    const uint8_t sub = (req->payload_len >= 1u) ? req->payload[0] : 0xFFu;
+    switch (op) {
+    case S40_OP_GET_DEVICE_STATE:
+    case S40_OP_GET_CAPABILITIES:
+    case S40_OP_SMART_ANC_GET_CFG:
+    case S40_OP_SMART_ANC_GET_TELEM:
+    case S40_OP_OTA_BEGIN:
+    case S40_OP_OTA_DATA:
+    case S40_OP_OTA_FINALIZE:
+    case S40_OP_OTA_ROLLBACK:
+    case S40_OP_REBOOT_MASKROM_DFU:
+    case S40_OP_READ_CRASH_DUMP:
+    case S40_OP_HW1_DIAG_PROBE:
+    case S40_OP_GET_CUE_CONFIG:
+        return true;
+    case S40_OP_AURACAST_CONTROL:
+        return sub == (uint8_t)S40_AURACAST_ACT_GET_SOURCES;
+    case S40_OP_PEQ_STUDIO_CMD:
+        return (sub == S40_PEQ_STUDIO_ACT_GET_STATE) || (sub == S40_PEQ_STUDIO_ACT_GET_BANDS);
+    case S40_OP_PSYCHO_CFG:
+    case S40_OP_CONVOLVER_CMD:
+    case S40_OP_FIT_CALIB_CMD:
+        return sub == 0x00u;
+    case S40_OP_SLEEP_AND_GESTURE_CFG:
+        return (req->payload_len == 1u) && (sub == 0x00u);
+    case S40_OP_MULTIPOINT_CMD:
+        return sub == S40_MP_ACT_GET_STATE;
+    case S40_OP_PAIRING_PROTO_CMD:
+        return sub == S40_PAIR_ACT_GET_CFG;
+    case S40_OP_FIND_MY_CMD:
+        return sub == S40_FINDMY_ACT_GET_STATE;
+    default:
+        return false;
+    }
+}
 
 int s40_gatt_handle_packet(const uint8_t *rx, uint16_t rx_len,
                            uint8_t *tx_out, uint16_t *tx_inout_len)
@@ -209,11 +265,15 @@ int s40_gatt_handle_packet(const uint8_t *rx, uint16_t rx_len,
 
     uint16_t rsp_len = 1u;
     if (st == S40_GATT_STATUS_OK) {
-        st = S40_GATT_STATUS_ERR_UNKNOWN_OP;
-        for (size_t i = 0u; i < (sizeof(k_ops) / sizeof(k_ops[0])); i++) {
-            if (k_ops[i].op == req.opcode) {
-                st = k_ops[i].fn(req.payload, req.payload_len, s_rsp_payload, &rsp_len);
-                break;
+        if (s40_gatt_ota_is_busy() && !gatt_op_allowed_while_ota_busy(&req)) {
+            st = S40_GATT_STATUS_ERR_STATE;
+        } else {
+            st = S40_GATT_STATUS_ERR_UNKNOWN_OP;
+            for (size_t i = 0u; i < (sizeof(k_ops) / sizeof(k_ops[0])); i++) {
+                if (k_ops[i].op == req.opcode) {
+                    st = k_ops[i].fn(req.payload, req.payload_len, s_rsp_payload, &rsp_len);
+                    break;
+                }
             }
         }
         if (st != S40_GATT_STATUS_OK) { rsp_len = 1u; }

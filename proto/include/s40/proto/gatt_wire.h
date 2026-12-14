@@ -106,12 +106,18 @@ typedef enum {
     S40_OP_PEQ_SET_BANDS_BATCH    = 0x11,
     S40_OP_PEQ_COMMIT             = 0x12,
     S40_OP_PEQ_DRIVER_COMP_TOGGLE = 0x13,
+    S40_OP_PEQ_STUDIO_CMD         = 0x14,
+    S40_OP_PSYCHO_CFG             = 0x15,
+    S40_OP_CONVOLVER_CMD          = 0x16,
 
     S40_OP_SLEEP_AND_GESTURE_CFG  = 0x20,
     S40_OP_SMART_ANC_SET_CFG      = 0x21,
     S40_OP_SMART_ANC_GET_CFG      = 0x22,
     S40_OP_SMART_ANC_GET_TELEM    = 0x23,
     S40_OP_FIT_CALIB_CMD          = 0x24,
+    S40_OP_MULTIPOINT_CMD         = 0x25,
+    S40_OP_PAIRING_PROTO_CMD      = 0x26,
+    S40_OP_FIND_MY_CMD            = 0x27,
 
     S40_OP_OTA_BEGIN              = 0x30,
     S40_OP_OTA_DATA               = 0x31,
@@ -119,10 +125,112 @@ typedef enum {
     S40_OP_OTA_ROLLBACK           = 0x33,
     S40_OP_REBOOT_MASKROM_DFU     = 0x34,
     S40_OP_READ_CRASH_DUMP        = 0x35,
+    S40_OP_HW1_DIAG_PROBE         = 0x36,
 
     S40_OP_SET_CUE_CONFIG         = 0x42,
     S40_OP_GET_CUE_CONFIG         = 0x43
 } s40_gatt_opcode_t;
+
+/* Actions & flags for S40_OP_PEQ_STUDIO_CMD (0x14) */
+#define S40_PEQ_STUDIO_ACT_GET_STATE        0x00u
+#define S40_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY 0x01u
+#define S40_PEQ_STUDIO_ACT_SAVE_TO_FLASH    0x02u
+#define S40_PEQ_STUDIO_ACT_REVERT_SAVED     0x03u
+#define S40_PEQ_STUDIO_ACT_RESET_FLAT       0x04u
+#define S40_PEQ_STUDIO_ACT_GET_BANDS        0x05u
+#define S40_PEQ_STUDIO_MAX_DELTA_BANDS      30u
+#define S40_PEQ_STUDIO_MAX_READ_BANDS       28u
+
+/* Layer tag in wire band b[2] bits [5:4] (bit 0 = enabled) */
+#define S40_PEQ_STUDIO_BAND_EN_MASK         0x01u
+#define S40_PEQ_STUDIO_LAYER_TAG_SHIFT      4u
+#define S40_PEQ_STUDIO_LAYER_TAG_MASK       0x03u
+#define S40_PEQ_STUDIO_LAYER_TAG_LEGACY     0u
+#define S40_PEQ_STUDIO_LAYER_TAG_USER       1u
+#define S40_PEQ_STUDIO_LAYER_TAG_AUTOEQ     2u
+#define S40_PEQ_STUDIO_LAYER_TAG_EMULATION  3u
+
+#define S40_PEQ_STUDIO_REQ_BYPASS           (1u << 0)
+#define S40_PEQ_STUDIO_REQ_AUTO_PREAMP      (1u << 1)
+#define S40_PEQ_STUDIO_REQ_REPLACE_ALL      (1u << 2)
+#define S40_PEQ_STUDIO_REQ_APPLY_PREAMP     (1u << 3)
+
+#define S40_PEQ_STUDIO_RSP_BYPASS           (1u << 0)
+#define S40_PEQ_STUDIO_RSP_AUTO_PREAMP      (1u << 1)
+#define S40_PEQ_STUDIO_RSP_DIRTY            (1u << 2)
+#define S40_PEQ_STUDIO_RSP_FACTORY_COMP     (1u << 3)
+
+/* Wire constants for S40_OP_PSYCHO_CFG (0x15) */
+#define S40_PSYCHO_CFG_WIRE_BYTES           20u
+#define S40_PSYCHO_FLAG_LOUDNESS_EN         (1u << 0)
+#define S40_PSYCHO_FLAG_SPATIAL_MS_EN       (1u << 1)
+#define S40_PSYCHO_FLAG_TUBE_EN             (1u << 2)
+#define S40_PSYCHO_FLAG_PBASS_EN            (1u << 3)
+#define S40_PSYCHO_FLAG_LOUD_HEADROOM       (1u << 4)
+#define S40_PSYCHO_FLAG_MS_CLIP_PROTECT     (1u << 5)
+#define S40_PSYCHO_VOL_FOLLOW_A2DP          0xFFu
+
+/* Actions & formats for S40_OP_CONVOLVER_CMD (0x16) */
+#define S40_CONV_ACT_GET_STATUS             0x00u
+#define S40_CONV_ACT_SET_PARAMS             0x01u
+#define S40_CONV_ACT_UPLOAD_BEGIN           0x02u
+#define S40_CONV_ACT_UPLOAD_CHUNK           0x03u
+#define S40_CONV_ACT_UPLOAD_COMMIT          0x04u
+#define S40_CONV_ACT_CLEAR_IR               0x05u
+#define S40_CONV_FMT_PCM16_LE               0x00u
+#define S40_CONV_FMT_WAV_IRS                0x01u
+#define S40_CONV_MAX_CHUNK_BYTES            480u
+
+/* Extended S40_OP_SLEEP_AND_GESTURE_CFG (0x20) wire length */
+#define S40_PERIPH_CFG_EXT_WIRE_BYTES       16u
+
+/* Wave 3 Ecosystem wire constants (0x25 Multipoint, 0x26 Fast/Swift Pair, 0x27 Find-My) */
+#define S40_MP_ACT_GET_STATE                0x00u
+#define S40_MP_ACT_SET_CFG                  0x01u
+#define S40_MP_ACT_SWITCH_ACTIVE            0x02u
+#define S40_MP_ACT_DISCONNECT_HOST          0x03u
+#define S40_MP_HOST_WIRE_BYTES              36u
+#define S40_MP_MAX_HOSTS                    2u
+#define S40_MP_POLICY_CALL_PRIO             0u
+#define S40_MP_POLICY_LAST_ACTIVE           1u
+#define S40_MP_POLICY_MANUAL_LOCK           2u
+
+#define S40_PAIR_ACT_GET_CFG                0x00u
+#define S40_PAIR_ACT_SET_CFG                0x01u
+#define S40_PAIR_ACT_SET_FP_KEY             0x02u
+#define S40_PAIR_CFG_WIRE_BYTES             40u
+#define S40_PAIR_FP_KEY_BYTES               32u
+#define S40_PAIR_FLAG_FP_EN                 (1u << 0)
+#define S40_PAIR_FLAG_SP_EN                 (1u << 1)
+#define S40_PAIR_FLAG_FP_KEY_LOADED         (1u << 2)
+#define S40_PAIR_FLAG_FP_DISC_ONLY          (1u << 3)
+
+#define S40_FINDMY_ACT_GET_STATE            0x00u
+#define S40_FINDMY_ACT_SET_SIREN            0x01u
+#define S40_FINDMY_ACT_SET_BEACON_CFG       0x02u
+#define S40_FINDMY_ACT_SET_BEACON_KEY       0x03u
+#define S40_FINDMY_STATE_WIRE_BYTES         16u
+#define S40_FINDMY_NET_APPLE                0u
+#define S40_FINDMY_NET_GOOGLE               1u
+#define S40_FINDMY_FLAG_SIREN_ON            (1u << 0)
+#define S40_FINDMY_FLAG_APPLE_EN            (1u << 1)
+#define S40_FINDMY_FLAG_GOOGLE_EN           (1u << 2)
+#define S40_FINDMY_FLAG_PERIODIC_WAKE       (1u << 3)
+#define S40_FINDMY_FLAG_APPLE_KEY_LOADED    (1u << 4)
+#define S40_FINDMY_FLAG_GOOGLE_KEY_LOADED   (1u << 5)
+
+/* Extra status bits in GET_DEVICE_STATE byte 7 (charging_flags; bits 0..2 = chg/vbus/full) */
+#define S40_DEV_FLAG_UNREAD_CRASH           (1u << 3)
+#define S40_DEV_FLAG_SILENT_CRASH_BOOT      (1u << 4)
+
+/* Sub-commands for S40_OP_READ_CRASH_DUMP (0x35) with 1-byte payload */
+#define S40_CRASH_CMD_CLEAR                 0x01u
+#define S40_CRASH_CMD_MARK_READ             0x02u
+
+/* Actions for S40_OP_HW1_DIAG_PROBE (0x36) */
+#define S40_HW1_ACT_GET_RESULT              0x00u
+#define S40_HW1_ACT_START_PROBE             0x01u
+#define S40_HW1_ACT_GET_POWER               0x02u
 
 typedef enum {
     S40_GATT_STATUS_OK                = 0x00,
@@ -162,7 +270,8 @@ typedef enum {
     S40_EVT_AURACAST_STATE        = 0x05,
     S40_EVT_SLEEP_TIER_CHANGED    = 0x06,
     S40_EVT_OTA_WINDOW_ACK        = 0x07,
-    S40_EVT_SMART_ANC_STATE       = 0x08
+    S40_EVT_SMART_ANC_STATE       = 0x08,
+    S40_EVT_MULTIPOINT_CHANGED    = 0x09
 } s40_gatt_event_id_t;
 
 typedef struct {
@@ -214,7 +323,7 @@ typedef struct {
 #define S40_CODEC_MASK_LC3_BIS  (1u << 4)
 #define S40_CODEC_MASK_HFP_MSBC (1u << 5)
 #define S40_CODEC_MASK_UAC_PCM  (1u << 6)
-#define S40_S40_SUPPORTED_CODECS 0x27u /* SBC | AAC | LDAC | HFP_MSBC */
+#define S40_S40_SUPPORTED_CODECS 0x7Fu /* SBC | AAC | LDAC | LC3_CIS | LC3_BIS | HFP_MSBC | UAC_PCM */
 
 #define S40_CAP_FEAT_SINGLE_BATTERY       (1ULL << 0)
 #define S40_CAP_FEAT_ANC_FIXED            (1ULL << 2)
@@ -241,16 +350,26 @@ typedef struct {
 #define S40_CAP_FEAT_HUM_NOTCH_TRACKER    (1ULL << 24)
 #define S40_CAP_FEAT_SPEAK_TO_CHAT        (1ULL << 25)
 #define S40_CAP_FEAT_TRANSPARENCY_PROFILES (1ULL << 26)
+#define S40_CAP_FEAT_PEQ_STUDIO_FAST_DELTA (1ULL << 27)
+#define S40_CAP_FEAT_PSYCHOACOUSTICS       (1ULL << 28)
+#define S40_CAP_FEAT_CONVOLVER_48K         (1ULL << 29)
+#define S40_CAP_FEAT_TOUCH_PALM_DUAL_LED   (1ULL << 30)
+#define S40_CAP_FEAT_MULTIPOINT            (1ULL << 31)
+#define S40_CAP_FEAT_FAST_SWIFT_PAIR       (1ULL << 32)
+#define S40_CAP_FEAT_FIND_MY_BEACONS       (1ULL << 33)
 #define S40_S40_FEATURE_FLAGS ( \
     S40_CAP_FEAT_SINGLE_BATTERY | S40_CAP_FEAT_ANC_FIXED | S40_CAP_FEAT_ANC_TRANSPARENCY | \
     S40_CAP_FEAT_ANC_ADAPTIVE | S40_CAP_FEAT_ANC_DEPTH | S40_CAP_FEAT_ANC_WIND_CANCEL | \
     S40_CAP_FEAT_HW_PEQ | S40_CAP_FEAT_INDEPENDENT_LR_PEQ | S40_CAP_FEAT_FACTORY_CURVE_TOGGLE | \
-    S40_CAP_FEAT_AUDIO_MODE_SWITCH | \
+    S40_CAP_FEAT_AUDIO_MODE_SWITCH | S40_CAP_FEAT_LE_AUDIO_UNICAST | S40_CAP_FEAT_AURACAST_SINK | \
     S40_CAP_FEAT_IMU_GESTURES | S40_CAP_FEAT_SMART_SLEEP_P11 | S40_CAP_FEAT_CUSTOM_CUES | \
     S40_CAP_FEAT_SIGNED_DUALBANK_OTA | S40_CAP_FEAT_CRASH_DUMP_READ | S40_CAP_FEAT_MASKROM_DFU_REBOOT | \
     S40_CAP_FEAT_QUIET_ROOM_ANC | S40_CAP_FEAT_HOOD_MODE | S40_CAP_FEAT_FIT_SEAL_CALIB | \
     S40_CAP_FEAT_ANTI_SHOCK_DRC | S40_CAP_FEAT_HUM_NOTCH_TRACKER | S40_CAP_FEAT_SPEAK_TO_CHAT | \
-    S40_CAP_FEAT_TRANSPARENCY_PROFILES)
+    S40_CAP_FEAT_TRANSPARENCY_PROFILES | S40_CAP_FEAT_PEQ_STUDIO_FAST_DELTA | \
+    S40_CAP_FEAT_PSYCHOACOUSTICS | S40_CAP_FEAT_CONVOLVER_48K | \
+    S40_CAP_FEAT_TOUCH_PALM_DUAL_LED | S40_CAP_FEAT_MULTIPOINT | \
+    S40_CAP_FEAT_FAST_SWIFT_PAIR | S40_CAP_FEAT_FIND_MY_BEACONS)
 
 #ifdef __cplusplus
 }

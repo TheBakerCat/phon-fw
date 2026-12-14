@@ -33,7 +33,9 @@ typedef void (*s40_hal_bt_event_cb_t)(s40_bt_event_id_t evt, uint32_t arg);
 typedef enum {
     S40_MEDIA_PLAY_PAUSE,
     S40_MEDIA_NEXT,
-    S40_MEDIA_PREVIOUS
+    S40_MEDIA_PREVIOUS,
+    S40_MEDIA_PLAY,
+    S40_MEDIA_PAUSE
 } s40_media_control_t;
 typedef int (*s40_hal_gatt_cmd_cb_t)(const uint8_t *rx, uint16_t rx_len, uint8_t *tx, uint16_t *tx_inout_len);
 typedef int (*s40_hal_gatt_ota_cb_t)(const uint8_t *chunk, uint16_t len);
@@ -124,11 +126,67 @@ typedef struct {
     s40_ble_hci_sample_t phy;
 } s40_ble_diag_t;
 
+/* D1: Dual-Mode Multipoint (1T2) */
+#define S40_BT_MAX_HOSTS             2u
+#define S40_BT_HOST_NAME_LEN         28u
+
+#define S40_BT_HOST_FLAG_CONNECTED   (1u << 0)
+#define S40_BT_HOST_FLAG_A2DP        (1u << 1)
+#define S40_BT_HOST_FLAG_HFP         (1u << 2)
+#define S40_BT_HOST_FLAG_ACTIVE_SRC  (1u << 3)
+#define S40_BT_HOST_FLAG_PAIRED      (1u << 4)
+
+typedef enum {
+    S40_BT_MP_POLICY_CALL_PRIO   = 0,
+    S40_BT_MP_POLICY_LAST_ACTIVE = 1,
+    S40_BT_MP_POLICY_MANUAL_LOCK = 2
+} s40_bt_multipoint_policy_t;
+
+typedef struct {
+    uint8_t mac[6];
+    uint8_t flags;
+    int8_t  rssi;
+    char    name[S40_BT_HOST_NAME_LEN]; /* NUL-padded UTF-8 */
+} s40_bt_host_info_t;
+
+/* D2: Google Fast Pair (0xFE2C) & Microsoft Swift Pair (0xFF 0x06 0x00) */
+#define S40_SP_NAME_MAX_LEN          32u
+
+typedef struct {
+    bool     fp_enabled;
+    bool     fp_discoverable_only;
+    uint8_t  fp_model_id[3];
+    int8_t   fp_tx_dbm;
+    uint8_t  fp_account_filter[16];
+    uint8_t  fp_account_filter_len;
+    bool     sp_enabled;
+    uint16_t sp_interval_ms;
+    uint8_t  sp_icon; /* 0 = Headphones, 1 = Earbuds */
+    char     sp_name[S40_SP_NAME_MAX_LEN];
+} s40_hal_pairing_adv_cfg_t;
+
+/* D3: Offline Find-My Beacons (Apple FMDN / MaclessHaystack & Google FMDN) */
+typedef struct {
+    bool     apple_enabled;
+    uint8_t  apple_addr[6];
+    uint8_t  apple_payload[31];
+    uint8_t  apple_payload_len;
+    bool     google_enabled;
+    uint8_t  google_addr[6];
+    uint8_t  google_payload[31];
+    uint8_t  google_payload_len;
+    int8_t   tx_dbm;
+} s40_hal_findmy_adv_cfg_t;
+
 int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb, s40_hal_gatt_ota_cb_t ota_cb, s40_hal_bat_pct_cb_t bat_cb);
 bool s40_hal_bt_a2dp_snapshot(s40_a2dp_snapshot_t *out);
 bool s40_hal_ble_diag(s40_ble_diag_t *out);
+bool s40_hal_bt_lea_diag(char *out, size_t max);
+bool s40_hal_bt_ldac_diag(char *out, size_t max);
 int s40_hal_bt_set_ldac_enabled(bool en);
 void s40_hal_bt_pause_a2dp(void);
+void s40_hal_bt_disconnect_classic_all(void);
+void s40_hal_bt_reconnect_last_classic(void);
 void s40_hal_bt_prepare_poweroff(void);
 void s40_hal_bt_media_control(s40_media_control_t control);
 void s40_hal_bt_step_media_volume(bool increase);
@@ -136,8 +194,30 @@ int s40_hal_bt_set_lea_cis_enabled(bool en);
 int s40_hal_bt_auracast_scan(bool en);
 int s40_hal_bt_auracast_join(uint32_t broadcast_id, const uint8_t code16[16], bool encrypted);
 int s40_hal_bt_auracast_leave(void);
+#define S40_BEACON_FLAG_CONNECTABLE  (1u << 0)
+#define S40_BEACON_FLAG_TENTATIVE    (1u << 1)
+#define S40_BEACON_FLAG_CHARGING     (1u << 2)
+#define S40_BEACON_FLAG_TWS_DUAL_BAT (1u << 3)
+
 void s40_hal_bt_notify_battery_1pct(uint8_t pct);
+void s40_hal_bt_update_beacon_status(uint8_t pct, uint8_t beacon_flags);
 int s40_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint16_t len);
+
+/* D1: Dual-Mode Multipoint (1T2) */
+int     s40_hal_bt_multipoint_set_enabled(bool enabled);
+int     s40_hal_bt_multipoint_set_policy(s40_bt_multipoint_policy_t policy);
+uint8_t s40_hal_bt_multipoint_get_hosts(s40_bt_host_info_t *out, uint8_t max_hosts,
+                                        uint8_t *out_active_slot);
+int     s40_hal_bt_multipoint_switch_active(uint8_t slot);
+int     s40_hal_bt_multipoint_disconnect_host(uint8_t slot);
+
+/* D2: Google Fast Pair + Microsoft Swift Pair */
+int     s40_hal_bt_set_pairing_adv(const s40_hal_pairing_adv_cfg_t *cfg);
+
+/* D3: Offline Find-My Beacons + P11 soft_poweroff periodic wakeup */
+int     s40_hal_bt_set_findmy_adv(const s40_hal_findmy_adv_cfg_t *cfg);
+int     s40_hal_bt_schedule_findmy_wake(bool enabled, uint16_t wake_interval_s, uint8_t burst_s);
+bool    s40_hal_bt_was_findmy_wake(void);
 
 #ifdef __cplusplus
 }
