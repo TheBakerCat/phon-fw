@@ -199,7 +199,8 @@ static int s40_att_write_cb(void *hdl, uint16_t con_handle, uint16_t att_handle,
         g_cmd_rsp_staging[0] = 0u;
         (void)g_cmd_cb(buf, len, g_cmd_rsp_staging, &tx_len);
         if (tx_len >= 10u && tx_len <= sizeof(g_last_rsp) &&
-            g_cmd_rsp_staging[0] == 0x53u && g_cmd_rsp_staging[1] == 0x34u) {
+            g_cmd_rsp_staging[0] == PHON_FRAME_MAGIC_0 &&
+            g_cmd_rsp_staging[1] == PHON_FRAME_MAGIC_1) {
             s40_br50_ble_state_lock();
             memcpy(g_last_rsp, g_cmd_rsp_staging, tx_len);
             g_last_rsp_n = tx_len;
@@ -258,6 +259,18 @@ static void s40_ble_hci_cb(void *hdl, uint8_t pkt_type, uint16_t ch, uint8_t *pk
 void *s40_br50_ble_peek_fp_gatt_hdl(void)
 {
     return g_fp_gatt_hdl;
+}
+
+bool s40_br50_ble_is_control_con_handle(uint16_t con_handle)
+{
+    if (con_handle == 0u || !g_ble_state_ready) { return false; }
+    s40_br50_ble_state_lock();
+    void *primary = g_ble_hdl;
+    void *fp      = g_fp_gatt_hdl;
+    s40_br50_ble_state_unlock();
+    if (primary != NULL && app_ble_get_hdl_con_handle(primary) == con_handle) { return true; }
+    if (fp != NULL && app_ble_get_hdl_con_handle(fp) == con_handle) { return true; }
+    return false;
 }
 
 void *s40_br50_ble_get_or_alloc_fp_gatt_hdl(const uint8_t mac_le[6])
@@ -476,7 +489,8 @@ int s40_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint16
     if ((len > 0u && payload == NULL) || len > 240u) { return S40_ERR_ARG; }
     uint8_t pkt[256];
     const uint16_t plen = (uint16_t)(1u + len), pkt_n = (uint16_t)(9u + plen);
-    pkt[0] = 0x53u; pkt[1] = 0x34u; pkt[2] = 0x01u; pkt[4] = 0x7Fu;
+    pkt[0] = PHON_FRAME_MAGIC_0; pkt[1] = PHON_FRAME_MAGIC_1;
+    pkt[2] = PHON_PROTO_VER; pkt[4] = PHON_EVT_NOTIFY;
     pkt[5] = (uint8_t)(plen & 0xFFu); pkt[6] = (uint8_t)((plen >> 8u) & 0xFFu); pkt[7] = evt_id;
     if (len > 0u) { memcpy(&pkt[8], payload, len); }
     s40_br50_ble_state_lock();

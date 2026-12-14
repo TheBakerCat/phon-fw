@@ -49,6 +49,7 @@ extern u8 ascs_server_check_profile_connect_ok(u16 con_handle);
 extern u8 check_sink_ase_id_cis_is_streaming(u8 ase_id);
 extern const u8 *s40_br50_bt_get_lea_mac(void);
 extern bool s40_br50_bt_is_ready(void);
+extern bool s40_br50_ble_is_control_con_handle(uint16_t con_handle);
 extern void hci_add_event_handler(void *callback_handler);
 extern void *le_hci_connection_for_handle(u16 con_handle);
 extern uint8_t le_hci_stack[];
@@ -778,10 +779,11 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
         }
         return;
     }
-    if (size < 7u || (packet[2] != 0x12u && packet[2] != 0x0au) || packet[3] != 0x00u) { return; }
-    const u16 con_handle = (packet[2] == 0x12u)
-                               ? (u16)((u16)packet[5] | ((u16)packet[6] << 8))
-                               : (u16)((u16)packet[4] | ((u16)packet[5] << 8));
+    /* Only match LE Advertising Set Terminated (0x12): on 0x0a btstack has NOT updated
+     * conn+0x1c yet, so a reused pool slot still holds stale lea_mac when control GATT connects! */
+    if (size < 7u || packet[2] != 0x12u || packet[3] != 0x00u) { return; }
+    const u16 con_handle = (u16)((u16)packet[5] | ((u16)packet[6] << 8));
+    if (s40_br50_ble_is_control_con_handle(con_handle)) { return; }
     void *conn = le_hci_connection_for_handle(con_handle);
     if (conn == NULL) { return; }
     uint8_t *raw = (uint8_t *)conn;
@@ -805,7 +807,7 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
             g_lea_pacs_notify_req = true;
             battery_service_server_set_battery_value(con_handle, g_lea_bat_pct);
         }
-        if (newly_connected) {
+        if (newly_connected && g_cis_en) {
             spin_lock(&g_lea_req_lock);
             g_lea_acl_evt_req = 1u;
             spin_unlock(&g_lea_req_lock);
