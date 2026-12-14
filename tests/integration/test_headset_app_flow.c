@@ -121,9 +121,15 @@ int main(void)
     phon_sim_icm_configure_chip(PHON_IMU_WHOAMI_ICM42607P, int_pin, -1);
 
     phon_early_boot();
-    CHECK(phon_hal_gpio_read(bd->pin_power_hold), "power-hold latched HIGH in early boot");
+    if (bd->pin_power_hold != PHON_PIN_NONE) {
+        CHECK(phon_hal_gpio_read(bd->pin_power_hold), "power-hold latched HIGH in early boot");
+    }
     CHECK(phon_sim_is_wdt_hw_reset_armed(), "P11 hardware WDT armed in early boot");
     CHECK(phon_app_init() == 0, "phon_app_init succeeded");
+    CHECK(phon_sim_gpio_get_mode(bd->pin_led_red) == PHON_GPIO_HIGHZ,
+          "Red LED strictly High-Z OFF after init");
+    CHECK(phon_sim_gpio_get_mode(bd->pin_led_white) == PHON_GPIO_HIGHZ,
+          "White LED strictly High-Z OFF after init");
     CHECK(phon_sim_gpio_get_pc07_touch_count() == 0u, "PC07 never touched");
     CHECK(phon_sim_audio_is_diff_dac_inited(), "Differential DAC initialized");
     CHECK(phon_cues_get_last_played() == PHON_CUE_POWER_ON &&
@@ -185,11 +191,13 @@ int main(void)
     CHECK(strstr(cdc_out, "VALID=0 SEQ=10") != NULL,
           "Status detects a corrupted payload beyond the first chunk");
     payload[1234] ^= 1u;
+    const uint8_t protected_pin =
+        (bd->pin_power_hold != PHON_PIN_NONE) ? bd->pin_power_hold : bd->pin_imu_vdd_en;
     char cli_cmds[192];
     snprintf(cli_cmds, sizeof(cli_cmds),
              "key\nled_probe\nled_probe %u\ncue_volume 25\ncue_volume 101\ncue_volume\ntone 4\n"
              "a2dp\nsram\nsram stacks\n",
-             (unsigned)bd->pin_power_hold);
+             (unsigned)protected_pin);
     phon_sim_usb_inject_cdc_rx(cli_cmds, strlen(cli_cmds));
     phon_app_tick();
     phon_app_tick();
@@ -198,7 +206,7 @@ int main(void)
           "CLI key reports the unpressed ADC reading and decoded mask");
     CHECK(strstr(cdc_out, red_name) != NULL, "led_probe pulsed primary candidate LED");
     CHECK(phon_sim_gpio_get_pc07_touch_count() == 0u, "PC07 untouched");
-    CHECK(phon_hal_gpio_read(bd->pin_power_hold), "led_probe blocked on protected power_hold pin");
+    CHECK(phon_hal_gpio_read(protected_pin), "led_probe blocked on protected rail/hold pin");
     CHECK(strstr(cdc_out, "cue_volume 25\r\nCUE volume=25%\r\n") != NULL &&
           strstr(cdc_out, "ERR: usage cue_volume [0..100]\r\n") != NULL &&
           strstr(cdc_out, "cue_volume\r\nCUE volume=25%\r\n") != NULL,

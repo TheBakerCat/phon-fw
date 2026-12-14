@@ -41,10 +41,10 @@ extern "C" {
  * ========================================================================== */
 
 /* Board Power, Wakeup, Verified Dual-Color LED, Right Touch & Untouchable RF Bond */
-#define PHON_PIN_POWER_HOLD              PHON_IO_PORTC(3) /* PC03: active-HIGH hold */
+#define PHON_PIN_POWER_HOLD              PHON_PIN_NONE    /* No external GPIO hold; P33 PMU latches power */
 #define PHON_PIN_IMU_VDD_EN              PHON_IO_PORTC(1) /* PC01: active-HIGH IMU rail */
-#define PHON_PIN_LED_RED                 PHON_IO_PORTC(2) /* PC02: Red LED (strict High-Z OFF) */
-#define PHON_PIN_LED_WHITE               PHON_IO_PORTB(4) /* PB04: White LED (strict High-Z OFF) */
+#define PHON_PIN_LED_RED                 PHON_IO_PORTC(3) /* PC03: Red LED (stock v1.0.3.0 led0, strict High-Z OFF) */
+#define PHON_PIN_LED_WHITE               PHON_IO_PORTB(4) /* PB04: White LED (stock v1.0.3.0 led1, strict High-Z OFF) */
 #define PHON_PIN_LED_CANDIDATE           PHON_PIN_LED_RED /* Legacy compatibility alias */
 #define PHON_PIN_TOUCH_RIGHT             PHON_IO_PORTB(0) /* PB00: Right earcup touch (P11 LPCTM0 ch 0) */
 #define PHON_TOUCH_LPCTM_CH              0u
@@ -78,10 +78,10 @@ extern "C" {
 #define PHON_PIN_ADC4_ANCR_FB_N          PHON_IO_PORTD(4) /* PD04: Right FB -N */
 #define PHON_PIN_ANC_MIC_LDO_PWR         PHON_IO_PORTD(9) /* PD09: Shared 4-ANC-mic LDO */
 
-/* Verified Unmapped Port Masks (PA00; PB00,04; PC00,02,05,06; PD00,01,05,06) */
+/* Verified Unmapped/LED Port Masks (PA00; PB00,04; PC00,03,05,06; PD00,01,05,06; PC02 untouched) */
 #define PHON_UNMAPPED_PORTA_MASK         0x0001u
 #define PHON_UNMAPPED_PORTB_MASK         0x0011u
-#define PHON_UNMAPPED_PORTC_MASK         0x0065u
+#define PHON_UNMAPPED_PORTC_MASK         0x0069u
 #define PHON_UNMAPPED_PORTD_MASK         0x0063u
 
 /* ==========================================================================
@@ -101,6 +101,14 @@ _Static_assert(PHON_CHARGER_FULL_V_ENUM <= 8u,
                "S40 safety invariant: internal charger voltage must stay <= 4.20 V");
 _Static_assert(PHON_DAC_VCM_CAP_EN == 0u,
                "S40 safety invariant: capless differential DAC requires vcm_cap_en == 0");
+_Static_assert(PHON_PIN_LED_RED == PHON_IO_PORTC(3),
+               "S40 hardware invariant: Red LED (led0) is PC03 (35)");
+_Static_assert(PHON_PIN_LED_WHITE == PHON_IO_PORTB(4),
+               "S40 hardware invariant: White LED (led1) is PB04 (20)");
+_Static_assert(PHON_PIN_POWER_HOLD == PHON_PIN_NONE ||
+               (PHON_PIN_POWER_HOLD != PHON_PIN_LED_RED &&
+                PHON_PIN_POWER_HOLD != PHON_PIN_LED_WHITE),
+               "S40 hardware invariant: power hold must never collide with LED pins");
 
 /* ==========================================================================
  * 4. PB01 4-Button ADKEY Resistor-Ladder Windows & Press Timings

@@ -58,6 +58,9 @@ static br28_port_regs_t *br28_port_regs(uint8_t port_idx)
  * ========================================================================== */
 void phon_hal_gpio_configure(uint8_t pin, phon_gpio_mode_t mode)
 {
+    if (pin == PHON_PIN_NONE) {
+        return;
+    }
     const uint8_t port = (uint8_t)(pin / 16u);
     const uint32_t bit = 1u << (pin % 16u);
     br28_port_regs_t *regs = br28_port_regs(port);

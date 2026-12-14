@@ -286,10 +286,10 @@ class TestPackAndStream(unittest.TestCase):
 
     def test_07_usb_rescue_led_probe_and_tone_subcommands(self) -> None:
         self.assertEqual(rescue.build_led_probe_cdc_command(None), "led_probe")
-        self.assertEqual(rescue.build_led_probe_cdc_command("PC02"), "led_probe 34")
-        self.assertEqual(rescue.build_led_probe_cdc_command("34"), "led_probe 34")
-        # Forbidden pins (PC07=39 RF bond, PC03=35 hold, PC01=33 IMU, PB01=17 ADKEY, PA05=5 mic)
-        for forbidden in ("PC07", "39", "PC03", "35", "PC01", "33", "PB01", "17", "5"):
+        self.assertEqual(rescue.build_led_probe_cdc_command("PC03"), "led_probe 35")
+        self.assertEqual(rescue.build_led_probe_cdc_command("35"), "led_probe 35")
+        # Forbidden pins (PC07=39 RF bond, PC02=34 ext input, PC01=33 IMU, PB01=17 ADKEY, PA05=5 mic)
+        for forbidden in ("PC07", "39", "PC02", "34", "PC01", "33", "PB01", "17", "5"):
             with self.assertRaises(ValueError):
                 rescue.build_led_probe_cdc_command(forbidden)
 
@@ -303,7 +303,7 @@ class TestPackAndStream(unittest.TestCase):
                 rescue.resolve_tone_cdc_command(bad_cue)
 
         self.assertEqual(rescue.main(["led-probe", "--dry-run"]), 0)
-        self.assertEqual(rescue.main(["led-probe", "PC02", "--dry-run"]), 0)
+        self.assertEqual(rescue.main(["led-probe", "PC03", "--dry-run"]), 0)
         self.assertEqual(rescue.main(["led-probe", "--list"]), 0)
         self.assertEqual(rescue.main(["tone", "anc_on", "--dry-run"]), 0)
         self.assertEqual(rescue.main(["tone", "all", "--dry-run"]), 0)

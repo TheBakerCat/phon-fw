@@ -18,8 +18,6 @@
 extern "C" {
 #endif
 
-#define PHON_MODEL_ID_GENERIC           0u
-
 #define PHON_BOARD_NAME                  "generic_br28"
 #define PHON_BOARD_SLUG                  "generic-br28"
 #define PHON_MODEL_NAME                  "Phon Generic BR28"

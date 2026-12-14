@@ -315,7 +315,9 @@ void phon_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
     phon_br50_usb_shutdown();
     const bool keep_findmy = phon_br50_p11_is_findmy_wake_armed();
     phon_br50_p11_set_sf_keep(false);
-    phon_hal_gpio_configure(imu_pwr_pin, PHON_GPIO_OUT_LOW);
+    if (imu_pwr_pin != PHON_PIN_NONE) {
+        phon_hal_gpio_configure(imu_pwr_pin, PHON_GPIO_OUT_LOW);
+    }
     if (keep_findmy) {
         (void)power_control(PCONTROL_SF_VDDIO_KEEP, VDDIO_KEEP_TYPE_PG);
         (void)power_control(PCONTROL_SF_KEEP_LRC, 1u);
@@ -326,7 +328,9 @@ void phon_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
         (void)power_control(PCONTROL_SF_KEEP_NVDD, 0u);
     }
     phon_br50_wait_pb01_release();
-    phon_hal_gpio_configure(hold_pin, PHON_GPIO_HIGHZ);
+    if (hold_pin != PHON_PIN_NONE) {
+        phon_hal_gpio_configure(hold_pin, PHON_GPIO_HIGHZ);
+    }
     /* power_set_soft_poweroff() runs gpio_config_soft_poweroff() -> phon_br50_arm_soff_wakeups()
      * once cleanly after release settle and before __power_soff_down(). */
     power_set_soft_poweroff();
@@ -547,12 +551,12 @@ static phon_br50_led_pwm_ch_t g_led_pwm_white = {
 static void phon_br50_led_sync_pins(void)
 {
     const phon_board_descriptor_t *bd = phon_board_descriptor();
-    if (g_led_pwm_red.pin_mask == 0u) {
+    if (g_led_pwm_red.pin_mask == 0u && bd->pin_led_red != PHON_PIN_NONE) {
         g_led_pwm_red.port     = phon_pm_gpio_port_enum(bd->pin_led_red);
         g_led_pwm_red.pin_mask = (u16)BIT(bd->pin_led_red % 16u);
         g_led_pwm_red.hal_pin  = bd->pin_led_red;
     }
-    if (g_led_pwm_white.pin_mask == 0u) {
+    if (g_led_pwm_white.pin_mask == 0u && bd->pin_led_white != PHON_PIN_NONE) {
         g_led_pwm_white.port     = phon_pm_gpio_port_enum(bd->pin_led_white);
         g_led_pwm_white.pin_mask = (u16)BIT(bd->pin_led_white % 16u);
         g_led_pwm_white.hal_pin  = bd->pin_led_white;
@@ -575,6 +579,9 @@ static void phon_br50_led_stop_pwm(phon_br50_led_pwm_ch_t *ch)
 
 static void phon_br50_led_apply_ch(phon_br50_led_pwm_ch_t *ch, uint16_t q10k)
 {
+    if (ch->pin_mask == 0u) {
+        return;
+    }
     if (q10k > PHON_HAL_LED_PWM_MAX) {
         q10k = PHON_HAL_LED_PWM_MAX;
     }

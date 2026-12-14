@@ -184,16 +184,24 @@ static void test_hw1_board_and_common_util(void)
           "Red LED pin matches active board");
     CHECK(b->pin_led_white == PHON_PIN_LED_WHITE && b->pin_led_white < 64u,
           "White LED pin matches active board");
+    CHECK(b->pin_power_hold == PHON_PIN_NONE ||
+          (b->pin_power_hold != b->pin_led_red && b->pin_power_hold != b->pin_led_white),
+          "Power hold pin never collides with Red/White LED pins");
+    if (strcmp(b->board_slug, "s40") == 0) {
+        CHECK(b->pin_led_red == PHON_IO_PORTC(3) && b->pin_led_white == PHON_IO_PORTB(4) &&
+              b->pin_power_hold == PHON_PIN_NONE,
+              "S40 confirmed LED pinout: Red=PC03, White=PB04, PowerHold=NONE");
+    }
 
-    /* BSP init strictly extinguishes PC02 & PB04 in High-Z */
+    /* BSP init strictly extinguishes Red & White LEDs in High-Z */
     phon_sim_reset_all();
     phon_hal_led_set_raw(true, true);
     CHECK(phon_bsp_init() == PHON_OK, "phon_bsp_init succeeds");
     bool red = true, white = true;
     phon_sim_led_get_raw(&red, &white);
     CHECK(!red && !white, "Both LEDs OFF after phon_bsp_init");
-    CHECK(phon_sim_gpio_get_mode(PHON_PIN_LED_RED) == PHON_GPIO_HIGHZ, "PC02 Red LED in High-Z");
-    CHECK(phon_sim_gpio_get_mode(PHON_PIN_LED_WHITE) == PHON_GPIO_HIGHZ, "PB04 White LED in High-Z");
+    CHECK(phon_sim_gpio_get_mode(PHON_PIN_LED_RED) == PHON_GPIO_HIGHZ, "Red LED in High-Z");
+    CHECK(phon_sim_gpio_get_mode(PHON_PIN_LED_WHITE) == PHON_GPIO_HIGHZ, "White LED in High-Z");
 
     /* Touch LPCTM0 sim readout (1221 kHz idle -> 808 kHz palm) */
     uint16_t khz = 0u;

@@ -39,8 +39,8 @@ static JL_PORT_TypeDef *phon_port_reg(uint8_t port_idx)
 
 void phon_hal_gpio_configure(uint8_t pin, phon_gpio_mode_t mode)
 {
-    if (phon_is_untouchable_pin(pin)) {
-        return; /* Hardware safety rule: RF/charger bond pin is strictly untouchable */
+    if (pin == PHON_PIN_NONE || phon_is_untouchable_pin(pin)) {
+        return; /* Hardware safety rule: PHON_PIN_NONE or RF/charger bond pin is untouchable */
     }
     JL_PORT_TypeDef *port = phon_port_reg(pin / 16u);
     if (port == NULL) {
@@ -81,7 +81,7 @@ void phon_hal_gpio_configure(uint8_t pin, phon_gpio_mode_t mode)
 
 void phon_hal_gpio_write(uint8_t pin, bool high)
 {
-    if (phon_is_untouchable_pin(pin)) { return; }
+    if (pin == PHON_PIN_NONE || phon_is_untouchable_pin(pin)) { return; }
     JL_PORT_TypeDef *port = phon_port_reg(pin / 16u);
     if (port == NULL) { return; }
     const uint32_t mask = 1u << (pin % 16u);
@@ -90,6 +90,7 @@ void phon_hal_gpio_write(uint8_t pin, bool high)
 
 bool phon_hal_gpio_read(uint8_t pin)
 {
+    if (pin == PHON_PIN_NONE) { return false; }
     JL_PORT_TypeDef *port = phon_port_reg(pin / 16u);
     return (port != NULL) && ((port->IN & (1u << (pin % 16u))) != 0u);
 }

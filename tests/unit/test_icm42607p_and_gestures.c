@@ -76,7 +76,11 @@ static void test_bsp_adkey_rescue_and_led_probe_safety(void)
     phon_sim_reset_all();
     CHECK_TRUE(phon_bsp_init() == PHON_OK, "phon_bsp_init OK");
     CHECK_TRUE(phon_sim_gpio_get_pc07_touch_count() == 0u, "PC07 untouched during bsp_init");
-    CHECK_TRUE(phon_sim_gpio_get_mode(bd->pin_power_hold) == PHON_GPIO_OUT_HIGH, "power hold latched HIGH");
+    if (bd->pin_power_hold != PHON_PIN_NONE) {
+        CHECK_TRUE(phon_sim_gpio_get_mode(bd->pin_power_hold) == PHON_GPIO_OUT_HIGH, "power hold latched HIGH");
+    }
+    CHECK_TRUE(phon_sim_gpio_get_mode(bd->pin_led_red) == PHON_GPIO_HIGHZ, "Red LED strictly High-Z OFF");
+    CHECK_TRUE(phon_sim_gpio_get_mode(bd->pin_led_white) == PHON_GPIO_HIGHZ, "White LED strictly High-Z OFF");
     CHECK_TRUE(phon_sim_gpio_get_mode(bd->pin_adc0_ff_p) == PHON_GPIO_HIGHZ, "ADC0 FF+ High-Z");
     CHECK_TRUE(phon_sim_get_charger_max_ma() <= bd->charger_safety_max_ma, "charger within safety ceiling");
 

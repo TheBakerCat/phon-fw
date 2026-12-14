@@ -4,6 +4,8 @@
  * 0x27 Find-My Locate LEDs, and 0x16 Convolver Upload Cleanup.
  */
 
+#include "phon/board/descriptor.h"
+#include "phon/bsp/board.h"
 #include "phon/proto/gatt_router.h"
 #include "phon/services/anc_mgr.h"
 #include "phon/services/led_mgr.h"
@@ -64,12 +66,18 @@ static int send_gatt_cmd(uint8_t seq, uint8_t op, const uint8_t *pl, uint16_t pl
 
 static void test_led_mgr_strict_off_and_modes(void)
 {
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
     phon_sim_reset_all();
+    CHECK_TRUE(phon_bsp_init() == 0, "phon_bsp_init succeeds before LED init");
     phon_led_mgr_init();
 
     bool red = true, white = true;
     phon_sim_led_get_raw(&red, &white);
     CHECK_TRUE(!red && !white, "LEDs strictly OFF at boot");
+    CHECK_TRUE(phon_sim_gpio_get_mode(bd->pin_led_red) == PHON_GPIO_HIGHZ,
+               "Red LED GPIO strictly High-Z OFF after bsp+led_mgr init");
+    CHECK_TRUE(phon_sim_gpio_get_mode(bd->pin_led_white) == PHON_GPIO_HIGHZ,
+               "White LED GPIO strictly High-Z OFF after bsp+led_mgr init");
 
     /* Idle disconnected ticks keep both LEDs OFF */
     for (uint32_t t = 0u; t < 5000u; t += 100u) {
@@ -77,6 +85,10 @@ static void test_led_mgr_strict_off_and_modes(void)
     }
     phon_sim_led_get_raw(&red, &white);
     CHECK_TRUE(!red && !white, "LEDs strictly OFF during normal idle");
+    CHECK_TRUE(phon_sim_gpio_get_mode(bd->pin_led_red) == PHON_GPIO_HIGHZ,
+               "Red LED GPIO remains High-Z OFF during normal idle");
+    CHECK_TRUE(phon_sim_gpio_get_mode(bd->pin_led_white) == PHON_GPIO_HIGHZ,
+               "White LED GPIO remains High-Z OFF during normal idle");
 
     /* Silent mode suppresses pairing, charging, and find-me */
     const phon_led_cfg_t silent = { PHON_LED_MODE_OFF_SILENT, 100u, PHON_LED_COLOR_BOTH };

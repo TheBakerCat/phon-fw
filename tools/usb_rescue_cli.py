@@ -61,9 +61,9 @@ PHON_CUE_CATALOG: dict[int, tuple[str, str]] = {
     16: ("dfu_or_ota", "Service mode ascending triad (D5-F#5-A5)"),
 }
 
-# Safe unmapped GPIO LED candidates (forbidding PC07 RF bond, PC03 hold, PC01 IMU, PB01..03, ADC0..4)
+# Safe GPIO LED candidates on S40 (PC03 Red LED, PB04 White LED; forbids PC07 RF bond, PC02 ext input, PC01 IMU, PB01..03, ADC0..4)
 PHON_SAFE_LED_PINS: dict[str, int] = {
-    "PC02": 34,
+    "PC03": 35,
     "PA00": 0,
     "PB00": 16,
     "PB04": 20,

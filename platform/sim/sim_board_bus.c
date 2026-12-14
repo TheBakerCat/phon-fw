@@ -92,6 +92,9 @@ static bool sim_icm_eval_int_pin(uint8_t pin, bool *out_lvl)
 
 void phon_hal_gpio_configure(uint8_t pin, phon_gpio_mode_t mode)
 {
+    if (pin == PHON_PIN_NONE) {
+        return;
+    }
     const phon_board_descriptor_t *bd = phon_board_descriptor();
     if (bd->pin_rf_bond_untouchable != PHON_PIN_NONE && pin == bd->pin_rf_bond_untouchable) {
         g_bus.pc07_touch_cnt++;
@@ -114,6 +117,9 @@ void phon_hal_gpio_configure(uint8_t pin, phon_gpio_mode_t mode)
 
 void phon_hal_gpio_write(uint8_t pin, bool high)
 {
+    if (pin == PHON_PIN_NONE) {
+        return;
+    }
     const phon_board_descriptor_t *bd = phon_board_descriptor();
     if (bd->pin_rf_bond_untouchable != PHON_PIN_NONE && pin == bd->pin_rf_bond_untouchable) {
         g_bus.pc07_touch_cnt++;
@@ -128,6 +134,9 @@ void phon_hal_gpio_write(uint8_t pin, bool high)
 
 bool phon_hal_gpio_read(uint8_t pin)
 {
+    if (pin == PHON_PIN_NONE) {
+        return false;
+    }
     phon_gpio_mode_t m = g_bus.gpio_mode[pin];
     if (m == PHON_GPIO_OUT_LOW || m == PHON_GPIO_OUT_HIGH ||
         m == PHON_GPIO_OUT_LOW_2MA4 || m == PHON_GPIO_OUT_HIGH_2MA4) {

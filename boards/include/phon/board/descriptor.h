@@ -81,7 +81,7 @@ typedef struct {
     /* Bluetooth & GATT Identity / Capabilities */
     const char *bt_name_classic;
     const char *bt_name_le;
-    uint8_t     bt_model_id;
+    uint16_t    bt_model_id;
     uint16_t    bt_beacon_model_id;
     uint32_t    bt_supported_codecs;
     uint64_t    bt_feature_flags;

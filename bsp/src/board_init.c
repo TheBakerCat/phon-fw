@@ -25,8 +25,10 @@ uint32_t phon_bsp_early_rescue_check(void)
 {
     const phon_board_descriptor_t *board = phon_board_descriptor();
 
-    /* 1. Latch board power hold active-HIGH & arm non-maskable 8s HW WDT */
-    phon_hal_gpio_configure(board->pin_power_hold, PHON_GPIO_OUT_HIGH);
+    /* 1. Latch optional board power hold active-HIGH & arm non-maskable 8s HW WDT */
+    if (board->pin_power_hold != PHON_PIN_NONE) {
+        phon_hal_gpio_configure(board->pin_power_hold, PHON_GPIO_OUT_HIGH);
+    }
     phon_hal_wdt_arm_hw_reset_8s();
 
     /* 2. Enable ADKEY 10k pull-up + external VBUS wakeup (PC04) 10k pull-down and settle RC filter */
@@ -58,21 +60,30 @@ int phon_bsp_init(void)
 
     if (board->charger_max_ma > board->charger_safety_max_ma ||
         board->charger_full_v_enum > board->charger_safety_full_v_enum ||
-        (board->require_capless_dac != 0u && board->dac_vcm_cap_en != 0u)) {
+        (board->require_capless_dac != 0u && board->dac_vcm_cap_en != 0u) ||
+        (board->pin_power_hold != PHON_PIN_NONE &&
+         (board->pin_power_hold == board->pin_led_red ||
+          board->pin_power_hold == board->pin_led_white))) {
         return PHON_ERR_ARG;
     }
 
-    /* 1. Latch board power hold active-HIGH immediately */
-    phon_hal_gpio_configure(board->pin_power_hold, PHON_GPIO_OUT_HIGH);
+    /* 1. Latch optional board power hold active-HIGH immediately */
+    if (board->pin_power_hold != PHON_PIN_NONE) {
+        phon_hal_gpio_configure(board->pin_power_hold, PHON_GPIO_OUT_HIGH);
+    }
 
     /* 2. Protect ADC0 Left FF ANC differential mic from UART TX */
     phon_hal_gpio_configure(board->pin_adc0_ff_p, PHON_GPIO_HIGHZ);
     phon_hal_gpio_configure(board->pin_adc0_ff_n, PHON_GPIO_HIGHZ);
 
-    /* 3. Explicitly extinguish both Red (PC02) & White (PB04) LEDs in High-Z
-     *    and place remaining unmapped GPIOs in High-Z; strictly never touch PC07. */
-    phon_hal_gpio_configure(board->pin_led_red, PHON_GPIO_HIGHZ);
-    phon_hal_gpio_configure(board->pin_led_white, PHON_GPIO_HIGHZ);
+    /* 3. Explicitly extinguish both Red & White LEDs in High-Z
+     *    and place remaining unmapped GPIOs in High-Z; strictly never touch RF bond. */
+    if (board->pin_led_red != PHON_PIN_NONE) {
+        phon_hal_gpio_configure(board->pin_led_red, PHON_GPIO_HIGHZ);
+    }
+    if (board->pin_led_white != PHON_PIN_NONE) {
+        phon_hal_gpio_configure(board->pin_led_white, PHON_GPIO_HIGHZ);
+    }
     phon_hal_led_all_off();
 
     size_t unmapped_cnt = 0u;

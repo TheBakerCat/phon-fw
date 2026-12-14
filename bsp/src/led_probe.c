@@ -23,15 +23,18 @@ static size_t                        g_probe_cursor = 0u;
 
 static bool is_mapped_protected_pin(const phon_board_descriptor_t *bd, uint8_t pin)
 {
-    return (pin == bd->pin_rf_bond_untouchable) ||
-           (pin == bd->pin_power_hold) ||
-           (pin == bd->pin_imu_vdd_en) ||
-           (pin == bd->pin_ext_wakeup) ||
-           (pin == bd->pin_adkey) ||
-           (pin == bd->pin_i2c0_sda) ||
-           (pin == bd->pin_i2c0_scl) ||
-           (pin == bd->pin_adc0_ff_p) ||
-           (pin == bd->pin_adc0_ff_n);
+    if (pin == PHON_PIN_NONE) {
+        return true;
+    }
+    return (bd->pin_rf_bond_untouchable != PHON_PIN_NONE && pin == bd->pin_rf_bond_untouchable) ||
+           (bd->pin_power_hold != PHON_PIN_NONE && pin == bd->pin_power_hold) ||
+           (bd->pin_imu_vdd_en != PHON_PIN_NONE && pin == bd->pin_imu_vdd_en) ||
+           (bd->pin_ext_wakeup != PHON_PIN_NONE && pin == bd->pin_ext_wakeup) ||
+           (bd->pin_adkey != PHON_PIN_NONE && pin == bd->pin_adkey) ||
+           (bd->pin_i2c0_sda != PHON_PIN_NONE && pin == bd->pin_i2c0_sda) ||
+           (bd->pin_i2c0_scl != PHON_PIN_NONE && pin == bd->pin_i2c0_scl) ||
+           (bd->pin_adc0_ff_p != PHON_PIN_NONE && pin == bd->pin_adc0_ff_p) ||
+           (bd->pin_adc0_ff_n != PHON_PIN_NONE && pin == bd->pin_adc0_ff_n);
 }
 
 static void ensure_candidates_loaded(void)
