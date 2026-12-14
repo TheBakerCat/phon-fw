@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "s40/app/headset_app.h"
+#include "s40/proto/gatt_router.h"
 #include "s40/services/auracast_mgr.h"
 #include "s40/services/audio_router.h"
 #include "s40/services/bt_audio_mgr.h"
@@ -65,11 +67,17 @@ static void test_unicast_cis_and_classic_handover(void)
     s40_bt_lea_on_unicast_event(S40_LEA_UNICAST_EVT_STREAM_START, 48000u, 2u);
     CHECK(s40_bt_audio_is_streaming(), "Streaming true on CIS ASE start");
 
-    /* Classic A2DP stream resuming preempts CIS cleanly */
+    /* Stray Classic A2DP probes MUST NOT kick explicit LE_UNICAST_CIS back to Classic */
     s40_sim_bt_fire_event(S40_BT_EVT_A2DP_FORMAT, (S40_BT_A2DP_CODEC_LDAC << 24u) | 96000u);
     s40_sim_bt_fire_event(S40_BT_EVT_A2DP_STREAMING, 1u);
-    CHECK(s40_bt_audio_get_mode() == S40_BT_MODE_CLASSIC_LDAC, "Handover CIS -> Classic LDAC");
+    CHECK(s40_bt_audio_get_mode() == S40_BT_MODE_LE_UNICAST_CIS, "Explicit LE CIS stays locked on A2DP probe");
+    CHECK(s40_sim_bt_is_lea_cis_enabled(), "HAL CIS remains enabled on stray A2DP probe");
+
+    /* Explicit user mode switch back to Classic LDAC works cleanly */
+    CHECK(s40_bt_audio_set_mode(S40_BT_MODE_CLASSIC_LDAC) == S40_OK, "Explicit switch CIS -> Classic LDAC");
+    CHECK(s40_bt_audio_get_mode() == S40_BT_MODE_CLASSIC_LDAC, "Mode is Classic LDAC");
     CHECK(s40_audio_router_get_active_stream() == S40_STREAM_A2DP, "Router returned to A2DP");
+    s40_sim_bt_fire_event(S40_BT_EVT_A2DP_STREAMING, 1u);
     CHECK(s40_bt_audio_is_streaming(), "A2DP streaming active");
 
     /* Incoming CIS stream from Classic hands over cleanly */
@@ -186,12 +194,84 @@ static void test_call_preemption_and_bis_to_classic(void)
     CHECK(s40_audio_router_get_active_stream() == S40_STREAM_A2DP, "Router back on A2DP");
 }
 
+static void test_lea_reconnect_and_a2dp_isolation_regression(void)
+{
+    setup_env();
+    CHECK(s40_bt_audio_set_mode(S40_BT_MODE_LE_UNICAST_CIS) == S40_OK, "Enable LE CIS");
+    s40_bt_lea_on_unicast_event(S40_LEA_UNICAST_EVT_STREAM_START, 48000u, 2u);
+    CHECK(s40_bt_audio_is_streaming(), "CIS first connection streaming");
+
+    /* Repeated stray Classic A2DP events during active/idle CIS MUST NOT flip mode */
+    for (int i = 0; i < 4; ++i) {
+        s40_sim_bt_fire_event(S40_BT_EVT_A2DP_FORMAT, (S40_BT_A2DP_CODEC_AAC << 24u) | 48000u);
+        s40_sim_bt_fire_event(S40_BT_EVT_A2DP_STREAMING, 1u);
+        CHECK(s40_bt_audio_get_mode() == S40_BT_MODE_LE_UNICAST_CIS, "CIS locked against A2DP probe");
+        CHECK(s40_sim_bt_is_lea_cis_enabled(), "HAL CIS remains enabled");
+    }
+
+    /* CIS stop -> reconnect transition restores cleanly at new sample rate */
+    s40_bt_lea_on_unicast_event(S40_LEA_UNICAST_EVT_STREAM_STOP, 0u, 0u);
+    CHECK(!s40_bt_audio_is_streaming(), "CIS paused after disconnect/stop");
+    CHECK(s40_bt_audio_get_mode() == S40_BT_MODE_LE_UNICAST_CIS, "Stays in LE_UNICAST_CIS across stop");
+
+    s40_bt_lea_on_unicast_event(S40_LEA_UNICAST_EVT_STREAM_START, 24000u, 1u);
+    CHECK(s40_bt_audio_is_streaming(), "CIS reconnects and streams");
+    CHECK(s40_bt_audio_get_sample_rate_hz() == 24000u, "Updated CIS rate 24 kHz propagated");
+}
+
+static void test_lea_classic_teardown_reconnect_and_kv_boot_restore(void)
+{
+    setup_env();
+    CHECK(s40_sim_bt_classic_disconnect_all_count() == 0u, "Initial classic disconnect count 0");
+    CHECK(s40_sim_bt_classic_reconnect_count() == 0u, "Initial classic reconnect count 0");
+
+    /* Entering LE_UNICAST_CIS must tear down Classic BR/EDR links cleanly */
+    CHECK(s40_bt_audio_set_mode(S40_BT_MODE_LE_UNICAST_CIS) == S40_OK, "Switch Classic -> LE CIS");
+    CHECK(s40_sim_bt_classic_disconnect_all_count() == 1u, "LE CIS entry disconnected Classic links");
+    CHECK(s40_sim_bt_classic_reconnect_count() == 0u, "No Classic reconnect on LE CIS entry");
+
+    /* Leaving LE_UNICAST_CIS -> Classic must trigger smooth Classic auto-reconnect */
+    CHECK(s40_bt_audio_set_mode(S40_BT_MODE_CLASSIC_LDAC) == S40_OK, "Switch LE CIS -> Classic LDAC");
+    CHECK(s40_sim_bt_classic_reconnect_count() == 1u, "Leaving LE CIS triggered Classic reconnect");
+
+    /* Silent boot restore must set mode & HAL CIS without teardown/reconnect side effects */
+    uint32_t disc_before = s40_sim_bt_classic_disconnect_all_count();
+    uint32_t rec_before  = s40_sim_bt_classic_reconnect_count();
+    s40_bt_audio_restore_boot_mode((uint8_t)S40_BT_MODE_LE_UNICAST_CIS);
+    CHECK(s40_bt_audio_get_mode() == S40_BT_MODE_LE_UNICAST_CIS, "Boot restore set LE_UNICAST_CIS");
+    CHECK(s40_sim_bt_is_lea_cis_enabled(), "Boot restore enabled HAL CIS");
+    CHECK(s40_sim_bt_classic_disconnect_all_count() == disc_before &&
+          s40_sim_bt_classic_reconnect_count() == rec_before,
+          "Boot restore did not spuriously fire Classic disconnect/reconnect");
+
+    /* Full KV persistence across reboot via GATT OP_SET_AUDIO_MODE -> LE_UNICAST_CIS */
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    CHECK(s40_app_init() == S40_OK, "App init #1");
+    uint8_t req[S40_GATT_MAX_FRAME_SIZE], rsp[S40_GATT_MAX_FRAME_SIZE];
+    const uint8_t pl[1] = { (uint8_t)S40_BT_MODE_LE_UNICAST_CIS };
+    int flen = s40_gatt_build_frame(1u, S40_OP_SET_AUDIO_MODE, pl, sizeof(pl), req, sizeof(req));
+    CHECK(flen > 0, "Build GATT SET_AUDIO_MODE frame");
+    uint16_t rlen = (uint16_t)sizeof(rsp);
+    CHECK(s40_sim_gatt_send_cmd(req, (uint16_t)flen, rsp, &rlen) == S40_OK, "GATT SET_AUDIO_MODE=LE");
+    CHECK(s40_bt_audio_get_mode() == S40_BT_MODE_LE_UNICAST_CIS, "App switched to LE CIS");
+    s40_sim_advance_ms(3000u);
+    s40_app_tick();
+
+    /* Reboot preserving KV flash: must restore LE_UNICAST_CIS on boot */
+    CHECK(s40_app_init() == S40_OK, "App reboot #2");
+    CHECK(s40_bt_audio_get_mode() == S40_BT_MODE_LE_UNICAST_CIS, "LE_UNICAST_CIS persisted across reboot");
+    CHECK(s40_sim_bt_is_lea_cis_enabled(), "HAL CIS restored across reboot");
+}
+
 int main(void)
 {
     test_unicast_cis_and_classic_handover();
     test_auracast_big_synced_gating();
     test_bass_writes_and_broadcast_code();
     test_call_preemption_and_bis_to_classic();
+    test_lea_reconnect_and_a2dp_isolation_regression();
+    test_lea_classic_teardown_reconnect_and_kv_boot_restore();
     printf("test_lea_and_auracast: %s (%d failures)\n", g_failures == 0 ? "PASS" : "FAIL", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

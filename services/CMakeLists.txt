@@ -11,7 +11,10 @@ add_library(s40_services STATIC
     src/audio_router.c
     src/bt_audio_mgr.c
     src/auracast_mgr.c
+    src/ecosystem.c
     src/smart_sleep.c
+    src/touch_mgr.c
+    src/led_mgr.c
     src/usb_console.c
     src/usb_cli_cmds.c
     src/usb_cli_smart_anc.c

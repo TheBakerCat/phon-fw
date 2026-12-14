@@ -11,7 +11,9 @@
 #include "s40/hal/flash.h"
 #include "s40/hal/gpio.h"
 #include "s40/hal/i2c.h"
+#include "s40/hal/led.h"
 #include "s40/hal/pm.h"
+#include "s40/hal/touch.h"
 #include "s40/hal/types.h"
 #include "s40/hal/usb.h"
 
@@ -47,6 +49,11 @@ uint32_t s40_sim_gpio_get_pc07_touch_count(void);
 void s40_sim_adc_set_adkey_raw(uint16_t raw_10bit);
 void s40_sim_adc_set_vbat_vbg(uint16_t vbat_raw, uint16_t vbg_raw);
 void s40_sim_adc_set_hpvdd_mv(uint16_t mv);
+
+void s40_sim_touch_set_khz(uint8_t ch, uint16_t khz);
+void s40_sim_touch_set_ready(uint8_t ch, bool ready);
+void s40_sim_led_get_raw(bool *out_red, bool *out_white);
+void s40_sim_led_get_pwm(uint16_t *out_red_q10k, uint16_t *out_white_q10k);
 
 void s40_sim_icm_configure_chip(uint8_t whoami, int wired_int1_pin, int wired_int2_pin);
 void s40_sim_icm_push_earcup_sample(float acc_up_g, float acc_fwd_g, float acc_right_g,
@@ -90,11 +97,14 @@ int s40_sim_gatt_send_cmd(const uint8_t *rx, uint16_t rx_len, uint8_t *tx, uint1
 int s40_sim_gatt_send_ota_chunk(const uint8_t *chunk, uint16_t len);
 uint8_t s40_sim_bt_poll_bat_cb(void);
 uint8_t s40_sim_bt_get_last_notified_bat_pct(void);
+uint8_t s40_sim_bt_get_last_beacon_flags(void);
 uint16_t s40_sim_gatt_get_last_telemetry(uint8_t *out_evt_id, uint8_t *out_payload,
                                          uint16_t max_len, uint32_t *out_count);
 
 bool s40_sim_bt_is_ldac_enabled(void);
 bool s40_sim_bt_is_lea_cis_enabled(void);
+uint32_t s40_sim_bt_classic_disconnect_all_count(void);
+uint32_t s40_sim_bt_classic_reconnect_count(void);
 bool s40_sim_bt_is_auracast_scanning(void);
 uint32_t s40_sim_bt_get_auracast_joined_id(bool *out_encrypted, uint8_t out_code16[16]);
 

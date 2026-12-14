@@ -9,6 +9,9 @@
 
 #define SIM_PC07_PIN          39u
 #define SIM_PC01_IMU_VDD_PIN  33u
+#define SIM_PC02_LED_RED_PIN  34u
+#define SIM_PB04_LED_WHT_PIN  20u
+#define SIM_TOUCH_MAX_CH       4u
 #define SIM_ICM_I2C_ADDR      0x69u
 #define SIM_FIFO_CAP_PKTS     128u
 
@@ -23,6 +26,13 @@ static struct {
     uint16_t        vbat_raw;
     uint16_t        vbg_raw;
     uint16_t        hpvdd_mv;
+
+    uint16_t        touch_khz[SIM_TOUCH_MAX_CH];
+    bool            touch_ready[SIM_TOUCH_MAX_CH];
+    bool            led_red_on;
+    bool            led_white_on;
+    uint16_t        led_red_q10k;
+    uint16_t        led_white_q10k;
 
     uint32_t        uptime_ms;
     bool            wdt_armed;
@@ -287,6 +297,34 @@ void s40_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
     s40_hal_gpio_configure(hold_pin, S40_GPIO_OUT_LOW);
 }
 
+bool s40_hal_touch_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
+{
+    if (ch >= SIM_TOUCH_MAX_CH || out_khz == NULL || !g_bus.touch_ready[ch]) {
+        return false;
+    }
+    *out_khz = g_bus.touch_khz[ch];
+    return true;
+}
+
+void s40_hal_led_set_pwm(uint16_t red_q10k, uint16_t white_q10k)
+{
+    if (red_q10k > 10000u)   { red_q10k   = 10000u; }
+    if (white_q10k > 10000u) { white_q10k = 10000u; }
+    g_bus.led_red_q10k   = red_q10k;
+    g_bus.led_white_q10k = white_q10k;
+    g_bus.led_red_on     = (red_q10k > 0u);
+    g_bus.led_white_on   = (white_q10k > 0u);
+    s40_hal_gpio_configure(SIM_PC02_LED_RED_PIN,
+                           g_bus.led_red_on ? S40_GPIO_OUT_HIGH_2MA4 : S40_GPIO_HIGHZ);
+    s40_hal_gpio_configure(SIM_PB04_LED_WHT_PIN,
+                           g_bus.led_white_on ? S40_GPIO_OUT_HIGH_2MA4 : S40_GPIO_HIGHZ);
+}
+
+void s40_hal_led_set_raw(bool red_on, bool white_on)
+{
+    s40_hal_led_set_pwm(red_on ? 10000u : 0u, white_on ? 10000u : 0u);
+}
+
 void s40_sim_reset_all(void)
 {
     memset(&g_bus, 0, sizeof(g_bus));
@@ -294,6 +332,8 @@ void s40_sim_reset_all(void)
     g_bus.vbat_raw        = 760u;
     g_bus.vbg_raw         = 200u;
     g_bus.hpvdd_mv        = 1200u;
+    g_bus.touch_khz[0]    = 1221u;
+    g_bus.touch_ready[0]  = true;
     g_bus.icm_whoami      = 0x60u;
     g_bus.icm_int1_pin    = -1;
     g_bus.icm_int2_pin    = -1;
@@ -326,6 +366,41 @@ void s40_sim_gpio_set_ext_input(uint8_t pin, bool high)
 }
 uint32_t s40_sim_gpio_get_pc07_touch_count(void) { return g_bus.pc07_touch_cnt; }
 void s40_sim_adc_set_adkey_raw(uint16_t raw_10bit) { g_bus.adkey_raw = raw_10bit; }
+
+void s40_sim_touch_set_khz(uint8_t ch, uint16_t khz)
+{
+    if (ch < SIM_TOUCH_MAX_CH) {
+        g_bus.touch_khz[ch]   = khz;
+        g_bus.touch_ready[ch] = (khz != 0u);
+    }
+}
+
+void s40_sim_touch_set_ready(uint8_t ch, bool ready)
+{
+    if (ch < SIM_TOUCH_MAX_CH) {
+        g_bus.touch_ready[ch] = ready;
+    }
+}
+
+void s40_sim_led_get_raw(bool *out_red, bool *out_white)
+{
+    if (out_red != NULL) {
+        *out_red = g_bus.led_red_on;
+    }
+    if (out_white != NULL) {
+        *out_white = g_bus.led_white_on;
+    }
+}
+
+void s40_sim_led_get_pwm(uint16_t *out_red_q10k, uint16_t *out_white_q10k)
+{
+    if (out_red_q10k != NULL) {
+        *out_red_q10k = g_bus.led_red_q10k;
+    }
+    if (out_white_q10k != NULL) {
+        *out_white_q10k = g_bus.led_white_q10k;
+    }
+}
 void s40_sim_adc_set_vbat_vbg(uint16_t vbat_raw, uint16_t vbg_raw)
 {
     g_bus.vbat_raw = vbat_raw;

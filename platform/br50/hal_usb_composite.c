@@ -24,6 +24,7 @@
 #include "usb/device/cdc.h"
 #include "usb/device/cdc_defs.h"
 #include "usb/device/custom_hid.h"
+#include "uac_player.h"
 
 static s40_hal_usb_hid_rx_cb_t g_usb_hid_rx_cb = NULL;
 static bool     g_usb_sie_started  = false;
@@ -32,6 +33,9 @@ static volatile bool g_cdc_dtr;
 static u8 g_cdc_control_itf = 0xffu;
 static uint16_t g_last_sof_frame   = 0u;
 static uint32_t g_usb_last_bus_ms  = 0u;
+static uint32_t g_usb_attach_ms    = 0u;
+static uint32_t g_usb_last_vbus_ms = 0u;
+#define S40_USB_IDLE_DETACH_MS       4000u
 static u32      g_usb_host_type[USB_MAX_HW_NUM];
 static u8       g_cdc_ep2_dma[16] __attribute__((aligned(8)));
 
@@ -66,7 +70,7 @@ void get_device_info_to_ota(void *p) { if (p != NULL) { memset(p, 0, 32u); } }
 void usb_reset_host_type(const usb_dev id)     { if (id < USB_MAX_HW_NUM) { g_usb_host_type[id] = HOST_TYPE_UNKNOW; } }
 u32  usb_get_host_type(const usb_dev id)       { return (id < USB_MAX_HW_NUM) ? g_usb_host_type[id] : HOST_TYPE_UNKNOW; }
 void usb_set_host_type(const usb_dev id, u32 t){ if (id < USB_MAX_HW_NUM) { g_usb_host_type[id] = t; } }
-u32  check_ep_vaild(u32 ep)                    { return (ep == 0u || ep == 1u || ep == 2u || ep == 4u) ? 1u : 0u; }
+u32  check_ep_vaild(u32 ep)                    { return (ep <= 4u) ? 1u : 0u; }
 
 static u32 s40_usb_setup_filter(struct usb_device_t *usb_device, struct usb_ctrlrequest *req)
 {
@@ -182,30 +186,48 @@ bool s40_br50_usb_is_host_online(void)
 
 extern bool s40_boot_diag_owns_usb_pins(void);
 
+bool s40_br50_usb_is_active(void)
+{
+    return g_usb_sie_started;
+}
+
 void s40_br50_usb_early_attach(void)
 {
     if (s40_boot_diag_owns_usb_pins()) {
         return;
     }
-    if (!g_usb_sie_started && usb_device_mode(0, CDC_CLASS | CUSTOM_HID_CLASS) == 0) {
-        usb_add_desc_config(0u, 1u, s40_cdc_acm_desc_config);
+    if (!g_usb_sie_started &&
+        usb_device_mode(0, SPEAKER_CLASS | CUSTOM_HID_CLASS | CDC_CLASS) == 0) {
+        /* usb_device.c assigns class indices in order: SPEAKER(0), CUSTOM_HID(1), CDC(2). */
+        usb_add_desc_config(0u, 2u, s40_cdc_acm_desc_config);
         (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
         cdc_set_wakeup_handler(0u, s40_cdc_rx_wakeup);
         custom_hid_set_rx_hook(NULL, s40_custom_hid_rx_trampoline);
         g_last_sof_frame  = (uint16_t)usb_read_sofframe(0);
+        g_usb_attach_ms   = s40_hal_uptime_ms();
         g_usb_sie_started = true;
         s40_hal_wdt_kick();
         s40_hal_delay_ms(150u);
-        (void)s40_br50_usb_is_host_online();
+        if (s40_br50_usb_is_host_online()) {
+            g_usb_last_vbus_ms = s40_hal_uptime_ms();
+        }
     }
 }
 
 void s40_br50_usb_shutdown(void)
 {
     if (g_usb_sie_started) {
+        s40_br50_uac_on_usb_detach();
         g_cdc_configured = false;
         g_cdc_dtr = false;
         (void)usb_device_mode(0, 0);
+        /* Power down USB PHY and release DP/DM to High-Z so no pull-up/PHY current leaks on battery */
+        JL_USB->CON0 = 0u;
+        usb_iomode(1u);
+        JL_PORTUSB->DIR |= (BIT(0) | BIT(1));
+        JL_PORTUSB->DIE &= ~(BIT(0) | BIT(1));
+        JL_PORTUSB->PU0 &= ~(BIT(0) | BIT(1));
+        JL_PORTUSB->PD0 &= ~(BIT(0) | BIT(1));
         g_usb_sie_started = false;
         g_usb_last_bus_ms = 0u;
     }
@@ -213,7 +235,7 @@ void s40_br50_usb_shutdown(void)
 
 static u8 s40_usb_lp_idle_query(void)
 {
-    return s40_hal_pm_is_vbus_present() ? 0u : 1u;
+    return (g_usb_sie_started || s40_hal_pm_is_vbus_present()) ? 0u : 1u;
 }
 
 REGISTER_LP_TARGET(s40_usb_lp_target) = {
@@ -232,11 +254,21 @@ int s40_hal_usb_init(s40_hal_usb_hid_rx_cb_t hid_cb)
 
 void s40_hal_usb_poll_vbus(bool vbus_present)
 {
-    (void)vbus_present;
-    if (!g_usb_sie_started) {
-        s40_br50_usb_early_attach();
+    const uint32_t now_ms = s40_hal_uptime_ms();
+    const bool host_online = s40_br50_usb_is_host_online();
+    if (vbus_present || host_online) {
+        g_usb_last_vbus_ms = now_ms;
+        if (!g_usb_sie_started) {
+            s40_br50_usb_early_attach();
+        }
+        return;
     }
-    (void)s40_br50_usb_is_host_online();
+    /* E1 power saving: detach USB SIE & PHY after boot/unplug grace window when no VBUS/host */
+    if (g_usb_sie_started &&
+        (now_ms - g_usb_attach_ms) >= S40_USB_IDLE_DETACH_MS &&
+        (now_ms - g_usb_last_vbus_ms) >= S40_USB_IDLE_DETACH_MS) {
+        s40_br50_usb_shutdown();
+    }
 }
 
 bool s40_hal_usb_cdc_is_open(void)

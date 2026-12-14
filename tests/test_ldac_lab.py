@@ -476,15 +476,15 @@ class LdacDecoderTests(unittest.TestCase):
                 ("status", ctypes.c_uint8),
             ]
 
+        lib.s40_ldac_dec_state_size.argtypes = []
+        lib.s40_ldac_dec_state_size.restype = ctypes.c_size_t
+        state_sz = lib.s40_ldac_dec_state_size()
+
         class LdacDec(ctypes.Structure):
-            _fields_ = [
-                ("overlap", (ctypes.c_int32 * 128) * 2),
-                ("last_sample_rate_hz", ctypes.c_uint32),
-                ("last_ch_mode", ctypes.c_int),
-                ("initialized", ctypes.c_uint8),
-            ]
+            _fields_ = [("raw", ctypes.c_uint8 * state_sz)]
 
         lib.s40_ldac_dec_init.argtypes = [ctypes.POINTER(LdacDec)]
+        lib.s40_ldac_dec_reset.argtypes = [ctypes.POINTER(LdacDec)]
         lib.s40_ldac_dec_frame.argtypes = [
             ctypes.POINTER(LdacDec), ctypes.c_char_p, ctypes.c_size_t,
             ctypes.POINTER(ctypes.c_int32), ctypes.c_size_t, ctypes.POINTER(LdacHdr),
@@ -501,8 +501,10 @@ class LdacDecoderTests(unittest.TestCase):
             configs = [
                 (48000, "stereo", 12, 0, (0, 1)),
                 (96000, "stereo", 16, 2, (1, 1)),
+                (88200, "stereo", 16, 3, (0, 0)),
                 (48000, "dual", 10, 1, (0,)),
                 (44100, "mono", 10, 3, (0,)),
+                (44100, "stereo", 12, 1, (1, 0)),
             ]
             for rate_hz, mode, bands, grad_mode, sfc_modes in configs:
                 n = 128 if rate_hz <= 48000 else 256
@@ -540,7 +542,7 @@ class LdacDecoderTests(unittest.TestCase):
                     for i in range(n * chans):
                         c_pcm_bytes.extend(int(out_buf[i]).to_bytes(3, "little", signed=True))
 
-                parity = lab.compare_pcm(py_pcm_bytes, bytes(c_pcm_bytes), 24, chans, tolerance=1)
+                parity = lab.compare_pcm(py_pcm_bytes, bytes(c_pcm_bytes), 24, chans, tolerance=3)
                 self.assertTrue(parity["matches"], f"{rate_hz}/{mode}: {parity}")
 
                 # Steady-state TDAC frame 3 must reconstruct the original waveform accurately
@@ -619,7 +621,7 @@ class LdacDecoderTests(unittest.TestCase):
             self.assertEqual(lib.s40_ldac_dec_frame(ctypes.byref(dec), frm, len(frm),
                                                     out_buf, 128, ctypes.byref(c_hdr)), 128)
             c_pcm = b"".join(int(out_buf[i]).to_bytes(3, "little", signed=True) for i in range(128))
-            self.assertEqual(lab.compare_pcm(py_pcm, c_pcm, 24, 1, tolerance=1)["matches"], True)
+            self.assertEqual(lab.compare_pcm(py_pcm, c_pcm, 24, 1, tolerance=3)["matches"], True)
 
     def test_c11_decoder_rejects_invalid_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:

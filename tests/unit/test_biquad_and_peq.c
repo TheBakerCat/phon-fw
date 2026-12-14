@@ -158,7 +158,9 @@ static void test_nyquist_guard_and_64band_lr_and_xfade(void)
     s40_peq_init();
     CHECK_TRUE(s40_peq_get_driver_comp_enabled(), "Stage 1 enabled at init");
     double g6200 = measure_streaming_gain_db(6200.0, 48000u, false);
-    CHECK_TRUE(g6200 < -12.5 && g6200 > -14.2, "Stage 1 S40 curve notches 6.2 kHz");
+    const double expect_6200 = -8.0 + (double)S40_DRIVER_COMP_GLOBAL_GAIN_DB;
+    CHECK_TRUE(g6200 < (expect_6200 + 0.5) && g6200 > (expect_6200 - 1.5),
+               "Stage 1 S40 curve notches 6.2 kHz (-8 dB + global makeup gain)");
 
     /* Live 64-frame raised-cosine crossfade check */
     float xbuf[256];
@@ -215,10 +217,11 @@ static void test_factory_sections_share_hardware_budget(void)
     CHECK_TRUE(s40_peq_pack_slots(packed, driver, S40_DRIVER_COMP_BANDS,
                                   s40_peq_get_slots_l(), S40_PEQ_MAX_BANDS) == S40_PEQ_MAX_BANDS,
                "hardware fills all 64 sections on left");
+    const float global_lin = powf(10.0f, S40_DRIVER_COMP_GLOBAL_GAIN_DB / 20.0f);
     CHECK_TRUE(memcmp(packed[0], driver[0], sizeof(packed[0])) == 0 &&
-               packed[0][0] < 0.52f &&
+               packed[0][0] > (0.95f * global_lin) && packed[0][0] < (1.02f * global_lin) &&
                memcmp(packed[S40_DRIVER_COMP_ACTIVE_BANDS], s40_peq_get_slots_l()[0],
-                      sizeof(packed[0])) == 0, "factory and gain precede first user section");
+                      sizeof(packed[0])) == 0, "factory HPF (+makeup gain) precedes first user section");
     CHECK_TRUE(s40_peq_pack_slots(NULL, driver, S40_DRIVER_COMP_BANDS,
                                   s40_peq_get_slots_r(), S40_PEQ_MAX_BANDS) == S40_DRIVER_COMP_ACTIVE_BANDS,
                "right channel has only factory sections");

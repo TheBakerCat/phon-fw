@@ -65,6 +65,7 @@ static struct {
     bool                    auracast_enc;
     uint8_t                 auracast_code[16];
     uint8_t                 last_bat_pct;
+    uint8_t                 last_beacon_flags;
     uint8_t                 telem_evt_id;
     uint16_t                telem_len;
     uint8_t                 telem_payload[512];
@@ -74,11 +75,29 @@ static struct {
     uint32_t                media_volume_count;
     bool                    last_volume_increase;
     uint32_t                prepare_poweroff_count;
+    uint32_t                classic_disconnect_all_count;
+    uint32_t                classic_reconnect_count;
+
+    /* Wave 3 D1/D2/D3 simulator state */
+    bool                       mp_enabled;
+    s40_bt_multipoint_policy_t mp_policy;
+    uint8_t                    mp_active_slot;
+    uint8_t                    mp_host_count;
+    s40_bt_host_info_t         mp_hosts[S40_BT_MAX_HOSTS];
+    s40_hal_pairing_adv_cfg_t  pairing_adv;
+    s40_hal_findmy_adv_cfg_t   findmy_adv;
+    bool                       findmy_wake_en;
+    uint16_t                   findmy_wake_interval_s;
+    uint8_t                    findmy_burst_s;
+    bool                       findmy_was_wake;
 } g_io;
 
 void s40_sim_bt_audio_usb_reset(void)
 {
     memset(&g_io, 0, sizeof(g_io));
+    g_io.last_beacon_flags = S40_BEACON_FLAG_CONNECTABLE;
+    g_io.mp_enabled = true;
+    g_io.mp_active_slot = 0xFFu;
     s40_sim_smart_anc_reset();
 }
 
@@ -112,6 +131,7 @@ int s40_hal_audio_begin_cue(bool blocking)
 
 void s40_hal_audio_end_cue(void) {}
 int s40_hal_audio_cue_queued_frames(void) { return -1; }
+bool s40_hal_audio_dispatch_async_cue(uint8_t cue_id) { (void)cue_id; return false; }
 
 int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames, uint32_t sr_hz, bool blocking)
 {
@@ -384,8 +404,14 @@ int s40_hal_bt_init(s40_hal_bt_event_cb_t evt_cb, s40_hal_gatt_cmd_cb_t cmd_cb,
 
 int s40_hal_bt_set_ldac_enabled(bool en) { g_io.ldac_en = en; return S40_OK; }
 void s40_hal_bt_pause_a2dp(void) {}
+void s40_hal_bt_disconnect_classic_all(void) { g_io.classic_disconnect_all_count++; }
+void s40_hal_bt_reconnect_last_classic(void) { g_io.classic_reconnect_count++; }
+uint32_t s40_sim_bt_classic_disconnect_all_count(void) { return g_io.classic_disconnect_all_count; }
+uint32_t s40_sim_bt_classic_reconnect_count(void) { return g_io.classic_reconnect_count; }
 bool s40_hal_bt_a2dp_snapshot(s40_a2dp_snapshot_t *out) { (void)out; return false; }
 bool s40_hal_ble_diag(s40_ble_diag_t *out) { (void)out; return false; }
+bool s40_hal_bt_lea_diag(char *out, size_t max) { (void)out; (void)max; return false; }
+bool s40_hal_bt_ldac_diag(char *out, size_t max) { (void)out; (void)max; return false; }
 void s40_hal_bt_prepare_poweroff(void) { g_io.prepare_poweroff_count++; }
 void s40_hal_bt_media_control(s40_media_control_t control)
 {
@@ -431,6 +457,11 @@ int s40_hal_bt_auracast_leave(void)
 }
 
 void s40_hal_bt_notify_battery_1pct(uint8_t pct) { g_io.last_bat_pct = pct; }
+void s40_hal_bt_update_beacon_status(uint8_t pct, uint8_t beacon_flags)
+{
+    g_io.last_bat_pct = pct;
+    g_io.last_beacon_flags = (uint8_t)(beacon_flags | S40_BEACON_FLAG_CONNECTABLE);
+}
 
 int s40_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint16_t len)
 {
@@ -444,6 +475,97 @@ int s40_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint16
     }
     g_io.telem_count++;
     return S40_OK;
+}
+
+int s40_hal_bt_multipoint_set_enabled(bool enabled)
+{
+    g_io.mp_enabled = enabled;
+    return S40_OK;
+}
+
+int s40_hal_bt_multipoint_set_policy(s40_bt_multipoint_policy_t policy)
+{
+    if ((uint8_t)policy > (uint8_t)S40_BT_MP_POLICY_MANUAL_LOCK) {
+        return S40_ERR_ARG;
+    }
+    g_io.mp_policy = policy;
+    return S40_OK;
+}
+
+uint8_t s40_hal_bt_multipoint_get_hosts(s40_bt_host_info_t *out, uint8_t max_hosts,
+                                        uint8_t *out_active_slot)
+{
+    if (out_active_slot != NULL) {
+        *out_active_slot = g_io.mp_active_slot;
+    }
+    uint8_t cnt = g_io.mp_host_count;
+    if (cnt > S40_BT_MAX_HOSTS) { cnt = S40_BT_MAX_HOSTS; }
+    if (out != NULL && max_hosts > 0u) {
+        uint8_t copy = (cnt < max_hosts) ? cnt : max_hosts;
+        if (copy > 0u) {
+            memcpy(out, g_io.mp_hosts, (size_t)copy * sizeof(s40_bt_host_info_t));
+        }
+    }
+    return cnt;
+}
+
+int s40_hal_bt_multipoint_switch_active(uint8_t slot)
+{
+    if (slot >= g_io.mp_host_count ||
+        (g_io.mp_hosts[slot].flags & S40_BT_HOST_FLAG_CONNECTED) == 0u) {
+        return S40_ERR_ARG;
+    }
+    for (uint8_t i = 0u; i < g_io.mp_host_count; ++i) {
+        g_io.mp_hosts[i].flags &= (uint8_t)~S40_BT_HOST_FLAG_ACTIVE_SRC;
+    }
+    g_io.mp_hosts[slot].flags |= S40_BT_HOST_FLAG_ACTIVE_SRC;
+    g_io.mp_active_slot = slot;
+    return S40_OK;
+}
+
+int s40_hal_bt_multipoint_disconnect_host(uint8_t slot)
+{
+    if (slot >= g_io.mp_host_count ||
+        (g_io.mp_hosts[slot].flags & S40_BT_HOST_FLAG_CONNECTED) == 0u) {
+        return S40_ERR_ARG;
+    }
+    g_io.mp_hosts[slot].flags &= (uint8_t)~(S40_BT_HOST_FLAG_CONNECTED |
+                                            S40_BT_HOST_FLAG_A2DP |
+                                            S40_BT_HOST_FLAG_HFP |
+                                            S40_BT_HOST_FLAG_ACTIVE_SRC);
+    if (g_io.mp_active_slot == slot) {
+        g_io.mp_active_slot = 0xFFu;
+    }
+    return S40_OK;
+}
+
+int s40_hal_bt_set_pairing_adv(const s40_hal_pairing_adv_cfg_t *cfg)
+{
+    if (cfg == NULL) { return S40_ERR_ARG; }
+    g_io.pairing_adv = *cfg;
+    return S40_OK;
+}
+
+int s40_hal_bt_set_findmy_adv(const s40_hal_findmy_adv_cfg_t *cfg)
+{
+    if (cfg == NULL) { return S40_ERR_ARG; }
+    g_io.findmy_adv = *cfg;
+    return S40_OK;
+}
+
+int s40_hal_bt_schedule_findmy_wake(bool enabled, uint16_t wake_interval_s, uint8_t burst_s)
+{
+    g_io.findmy_wake_en = enabled;
+    g_io.findmy_wake_interval_s = wake_interval_s;
+    g_io.findmy_burst_s = burst_s;
+    return S40_OK;
+}
+
+bool s40_hal_bt_was_findmy_wake(void)
+{
+    const bool v = g_io.findmy_was_wake;
+    g_io.findmy_was_wake = false;
+    return v;
 }
 
 /* Simulator Inspection & Injection Helpers */
@@ -553,6 +675,7 @@ int s40_sim_gatt_send_ota_chunk(const uint8_t *chunk, uint16_t len)
 }
 uint8_t s40_sim_bt_poll_bat_cb(void) { return (g_io.bat_pct_cb != NULL) ? g_io.bat_pct_cb() : 0u; }
 uint8_t s40_sim_bt_get_last_notified_bat_pct(void) { return g_io.last_bat_pct; }
+uint8_t s40_sim_bt_get_last_beacon_flags(void) { return g_io.last_beacon_flags; }
 uint16_t s40_sim_gatt_get_last_telemetry(uint8_t *out_id, uint8_t *out_pl, uint16_t max_len, uint32_t *out_cnt)
 {
     if (out_id != NULL) { *out_id = g_io.telem_evt_id; }

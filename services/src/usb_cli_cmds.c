@@ -12,14 +12,17 @@
 #include "usb_profile_cmds.h"
 #include "s40/services/audio_router.h"
 #include "s40/services/anc_mgr.h"
+#include "s40/services/battery.h"
 #include "s40/services/smart_anc.h"
 #include "s40/services/bt_audio_mgr.h"
 #include "s40/services/crash_store.h"
+#include "s40/services/led_mgr.h"
 #include "s40/services/ota_dualbank.h"
 #include "s40/services/smart_sleep.h"
 #include "s40/bsp/adkey.h"
 #include "s40/bsp/board_pins.h"
 #include "s40/bsp/led_probe.h"
+#include "s40/hal/gpio.h"
 #include "s40/hal/adc.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/flash.h"
@@ -121,17 +124,22 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
 #endif
 
     if (cmd_eq(buf, clen, "help")) {
-        (void)snprintf(resp_buf, resp_max,
-            "S40 USB-C CLI: help | status | a2dp | a2dp diag | a2dp dac | anc diag | anc smart | anc hum | anc fit | ble diag | sram | sram stacks\n"
-            "PEQ: peq diag | peq selftest [64] | peq worker [on|off]\n"
-            "Device: dfu | rollback | crash | crash clear | dump_maskrom | key | led_probe [pin] | "
-            "tone <1..16|all> | cue_volume [0..100]\n"
 #ifdef S40_AUDIO_TRACE
+        (void)snprintf(resp_buf, resp_max,
+            "S40 USB-C CLI: help | status | a2dp | a2dp diag | a2dp dac | ldac diag | lea diag | anc diag | anc smart | anc hum | anc fit | ble diag | sram | sram stacks\n"
+            "PEQ: peq diag | peq selftest [64] | peq worker [on|off]\n"
+            "Device: dfu | rollback | crash [all|clear] | pwr | hw1_probe [ms|status] | led <red|white|both|off|auto> | dump_maskrom | key | led_probe [pin] | "
+            "tone <1..16|all> | cue_volume [0..100]\n"
             "Profiling: audio profile <start|stop> | peq bench <bands> | peq profile <bands> | "
             "peq clock | peq dac <first|event> | ldac profile | a2dp trace [index] | a2dp waits <index>\n"
-            "DAC: a2dp dac profile | a2dp dac trace <start|history> <index> | a2dp balance [index]\n"
+            "DAC: a2dp dac profile | a2dp dac trace <start|history> <index> | a2dp balance [index]\n");
+#else
+        (void)snprintf(resp_buf, resp_max,
+            "S40 USB-C CLI: help | status | a2dp | a2dp diag | a2dp dac | ldac diag | lea diag | anc diag | anc smart | anc hum | anc fit | ble diag | sram | sram stacks\n"
+            "PEQ: peq diag | peq selftest [64] | peq worker [on|off]\n"
+            "Device: dfu | rollback | crash [all|clear] | pwr | hw1_probe [ms|status] | led <red|white|both|off|auto> | dump_maskrom | key | led_probe [pin] | "
+            "tone <1..16|all> | cue_volume [0..100]\n");
 #endif
-            );
         return S40_OK;
     }
     if (cmd_eq(buf, clen, "peq diag")) {
@@ -140,14 +148,13 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
             (void)snprintf(resp_buf, resp_max, "PEQ diagnostics unavailable\n");
             return S40_ERR_STATE;
         }
+#ifdef S40_AUDIO_TRACE
         (void)snprintf(resp_buf, resp_max,
                        "PEQ active=%u pending=%u fault=%u rate=%u gen=%u/%u frames=%u fades=%u jobs=%u failures=%u "
                        "sections=%u+%u max_input_frames=%u native64=%u\n"
-#ifdef S40_AUDIO_TRACE
                        "PEQ timing peak_us=%u frame_peak_us=%u late=%u clock_errors=%u\n"
                        "PEQ pcm sampled_blocks=%u peak_in=%u/%u peak_out=%u/%u rail_in=%u/%u rail_out=%u/%u\n"
                        "PEQ edge step_in=%u/%u step_out=%u/%u\n"
-#endif
                        "PEQ dac min_frames=%d/%d max_frames=%d/%d samples=%u/%u le64=%u/%u le0=%u/%u\n",
                        (unsigned)diag.active, (unsigned)diag.pending, (unsigned)diag.fault,
                        (unsigned)diag.sample_rate_hz, (unsigned)diag.active_generation,
@@ -155,7 +162,6 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                        (unsigned)diag.crossfades_completed, (unsigned)diag.hardware_jobs,
                        (unsigned)diag.hardware_failures, (unsigned)diag.sections[0],
                        (unsigned)diag.sections[1], (unsigned)diag.max_input_frames, (unsigned)diag.native64,
-#ifdef S40_AUDIO_TRACE
                        (unsigned)diag.peak_us,
                        (unsigned)diag.frame_peak_us, (unsigned)diag.late_blocks,
                        (unsigned)diag.clock_errors, (unsigned)diag.measured_blocks,
@@ -165,12 +171,28 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                        (unsigned)diag.pcm_out.rail_samples[0], (unsigned)diag.pcm_out.rail_samples[1],
                        (unsigned)diag.pcm_in.boundary_step[0], (unsigned)diag.pcm_in.boundary_step[1],
                        (unsigned)diag.pcm_out.boundary_step[0], (unsigned)diag.pcm_out.boundary_step[1],
-#endif
                        diag.dac_before.min_frames, diag.dac_after.min_frames,
                        diag.dac_before.max_frames, diag.dac_after.max_frames,
                        diag.dac_before.samples, diag.dac_after.samples,
                        diag.dac_before.at_most_64, diag.dac_after.at_most_64,
                        diag.dac_before.nonpositive, diag.dac_after.nonpositive);
+#else
+        (void)snprintf(resp_buf, resp_max,
+                       "PEQ active=%u pending=%u fault=%u rate=%u gen=%u/%u frames=%u fades=%u jobs=%u failures=%u "
+                       "sections=%u+%u max_input_frames=%u native64=%u\n"
+                       "PEQ dac min_frames=%d/%d max_frames=%d/%d samples=%u/%u le64=%u/%u le0=%u/%u\n",
+                       (unsigned)diag.active, (unsigned)diag.pending, (unsigned)diag.fault,
+                       (unsigned)diag.sample_rate_hz, (unsigned)diag.active_generation,
+                       (unsigned)diag.requested_generation, (unsigned)diag.frames_processed,
+                       (unsigned)diag.crossfades_completed, (unsigned)diag.hardware_jobs,
+                       (unsigned)diag.hardware_failures, (unsigned)diag.sections[0],
+                       (unsigned)diag.sections[1], (unsigned)diag.max_input_frames, (unsigned)diag.native64,
+                       diag.dac_before.min_frames, diag.dac_after.min_frames,
+                       diag.dac_before.max_frames, diag.dac_after.max_frames,
+                       diag.dac_before.samples, diag.dac_after.samples,
+                       diag.dac_before.at_most_64, diag.dac_after.at_most_64,
+                       diag.dac_before.nonpositive, diag.dac_after.nonpositive);
+#endif
         return S40_OK;
     }
     const bool native_test = cmd_eq(buf, clen, "peq selftest 64");
@@ -262,19 +284,13 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
     if (cmd_eq(buf, clen, "a2dp diag")) {
         s40_a2dp_snapshot_t snapshot;
         if (s40_hal_bt_a2dp_snapshot(&snapshot)) {
+#ifdef S40_AUDIO_TRACE
             (void)snprintf(resp_buf, resp_max,
                 "A2DP uptime_ms=%u stack=%d graph=%u dec_queue=%d mute=%u dac=%u rate=%d frames=%d hrp=%u swp=%u\n"
                 "A2DP fmt source=%u decoder=%u/%u sync=%u/%u->%u/%u convert=%u/%u mixer=%u/%u dac_in=%u/%u dac_sel=%u\n"
                 "A2DP state streaming=%u sleep=%u nodes=0x%x thread=0x%04x source=0x%04x decoder=0x%04x/0x%04x dac=0x%04x/0x%04x\n"
-                "A2DP flow media=%u repair=%u empty=%u seq=%u rtp=%u max_pkt=%u dac=%u"
-#ifdef S40_AUDIO_TRACE
-                " nonzero=%u"
-#endif
-                " dac_mute=%u\n"
-#ifdef S40_AUDIO_TRACE
-                "A2DP pcm dec=%u/%u plc=%u/%u sync=%u/%u vol=%u/%u dec_fill=%u\n"
-#endif
-                ,
+                "A2DP flow media=%u repair=%u empty=%u seq=%u rtp=%u max_pkt=%u dac=%u nonzero=%u dac_mute=%u\n"
+                "A2DP pcm dec=%u/%u plc=%u/%u sync=%u/%u vol=%u/%u dec_fill=%u\n",
                 (unsigned)s40_hal_uptime_ms(), snapshot.stack_state, snapshot.graph_state,
                 snapshot.decoder_queue_frames, (unsigned)snapshot.source_muted, (unsigned)snapshot.dac_running,
                 snapshot.dac_rate_hz, snapshot.dac_frames, snapshot.dac_read_ptr, snapshot.dac_write_ptr,
@@ -290,19 +306,36 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                 snapshot.flow.media_packets, snapshot.flow.repair_packets, snapshot.flow.empty_pulls,
                 snapshot.flow.rtp_sequence, snapshot.flow.rtp_timestamp, snapshot.flow.max_packet_bytes,
                 snapshot.flow.dac_blocks,
-#ifdef S40_AUDIO_TRACE
                 snapshot.flow.dac_signal_blocks,
-#endif
-                snapshot.flow.dac_digital_mute
-#ifdef S40_AUDIO_TRACE
-                ,
+                snapshot.flow.dac_digital_mute,
                 snapshot.flow.decoder_out.blocks, snapshot.flow.decoder_out.nonzero,
                 snapshot.flow.plc_out.blocks, snapshot.flow.plc_out.nonzero,
                 snapshot.flow.sync_out.blocks, snapshot.flow.sync_out.nonzero,
                 snapshot.flow.volume_out.blocks, snapshot.flow.volume_out.nonzero,
-                snapshot.flow.decoder_fill
+                snapshot.flow.decoder_fill);
+#else
+            (void)snprintf(resp_buf, resp_max,
+                "A2DP uptime_ms=%u stack=%d graph=%u dec_queue=%d mute=%u dac=%u rate=%d frames=%d hrp=%u swp=%u\n"
+                "A2DP fmt source=%u decoder=%u/%u sync=%u/%u->%u/%u convert=%u/%u mixer=%u/%u dac_in=%u/%u dac_sel=%u\n"
+                "A2DP state streaming=%u sleep=%u nodes=0x%x thread=0x%04x source=0x%04x decoder=0x%04x/0x%04x dac=0x%04x/0x%04x\n"
+                "A2DP flow media=%u repair=%u empty=%u seq=%u rtp=%u max_pkt=%u dac=%u dac_mute=%u\n",
+                (unsigned)s40_hal_uptime_ms(), snapshot.stack_state, snapshot.graph_state,
+                snapshot.decoder_queue_frames, (unsigned)snapshot.source_muted, (unsigned)snapshot.dac_running,
+                snapshot.dac_rate_hz, snapshot.dac_frames, snapshot.dac_read_ptr, snapshot.dac_write_ptr,
+                snapshot.source_rate_hz, snapshot.decoder_out.rate_hz, snapshot.decoder_out.bits,
+                snapshot.sync_in.rate_hz, snapshot.sync_in.bits, snapshot.sync_out.rate_hz, snapshot.sync_out.bits,
+                snapshot.convert_in.bits, snapshot.convert_out.bits,
+                snapshot.mixer_out.rate_hz, snapshot.mixer_out.bits,
+                snapshot.dac_in.rate_hz, snapshot.dac_in.bits, snapshot.dac_rate_sel,
+                (unsigned)s40_bt_audio_is_streaming(), (unsigned)s40_smart_sleep_get_tier(),
+                snapshot.node_presence, snapshot.thread_state, snapshot.source_node_state,
+                snapshot.decoder_node_state, snapshot.decoder_input_state,
+                snapshot.dac_node_state, snapshot.dac_input_state,
+                snapshot.flow.media_packets, snapshot.flow.repair_packets, snapshot.flow.empty_pulls,
+                snapshot.flow.rtp_sequence, snapshot.flow.rtp_timestamp, snapshot.flow.max_packet_bytes,
+                snapshot.flow.dac_blocks,
+                snapshot.flow.dac_digital_mute);
 #endif
-                );
         } else {
             (void)snprintf(resp_buf, resp_max, "A2DP graph unavailable\n");
         }
@@ -315,19 +348,35 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
             return S40_OK;
         }
         const s40_dac_queue_diag_t *queue = &snapshot.flow.dac_after_write;
+#ifdef S40_AUDIO_TRACE
         (void)snprintf(resp_buf, resp_max,
                        "A2DP DAC queued=%d after_write_min=%d after_write_max=%d samples=%u le64=%u le0=%u "
-#ifdef S40_AUDIO_TRACE
-                       "peak_gap_us=%u gaps_ge20ms=%u "
-#endif
+                       "peak_gap_us=%u gaps_ge20ms=%u sys_hz=%u\n",
+                       snapshot.dac_frames, queue->min_frames, queue->max_frames, queue->samples,
+                       queue->at_most_64, queue->nonpositive,
+                       (unsigned)snapshot.flow.dac_peak_gap_us,
+                       (unsigned)snapshot.flow.dac_gaps_at_least_20ms,
+                       (unsigned)snapshot.sys_clock_hz);
+#else
+        (void)snprintf(resp_buf, resp_max,
+                       "A2DP DAC queued=%d after_write_min=%d after_write_max=%d samples=%u le64=%u le0=%u "
                        "sys_hz=%u\n",
                        snapshot.dac_frames, queue->min_frames, queue->max_frames, queue->samples,
                        queue->at_most_64, queue->nonpositive,
-#ifdef S40_AUDIO_TRACE
-                       (unsigned)snapshot.flow.dac_peak_gap_us,
-                       (unsigned)snapshot.flow.dac_gaps_at_least_20ms,
-#endif
                        (unsigned)snapshot.sys_clock_hz);
+#endif
+        return S40_OK;
+    }
+    if (cmd_eq(buf, clen, "lea diag")) {
+        if (!s40_hal_bt_lea_diag(resp_buf, resp_max)) {
+            (void)snprintf(resp_buf, resp_max, "LEA diagnostics unavailable\n");
+        }
+        return S40_OK;
+    }
+    if (cmd_eq(buf, clen, "ldac diag")) {
+        if (!s40_hal_bt_ldac_diag(resp_buf, resp_max)) {
+            (void)snprintf(resp_buf, resp_max, "LDAC diagnostics unavailable\n");
+        }
         return S40_OK;
     }
     if (cmd_eq(buf, clen, "ble diag")) {
@@ -477,16 +526,130 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
         (void)snprintf(resp_buf, resp_max, "Crash sector 0x1f4000 cleared.\n");
         return S40_OK;
     }
+    if (cmd_eq(buf, clen, "crash all")) {
+        const uint8_t cnt = s40_crash_slot_count();
+        if (cnt == 0u) {
+            (void)snprintf(resp_buf, resp_max, "CRASH: 0 slots recorded in 0x1f4000\n");
+            return S40_OK;
+        }
+        size_t used = (size_t)snprintf(resp_buf, resp_max,
+            "CRASH slots=%u unread=%u silent_boot=%u\n",
+            (unsigned)cnt, s40_crash_has_unread() ? 1u : 0u,
+            s40_crash_is_silent_boot() ? 1u : 0u);
+        for (uint8_t i = 0u; i < cnt && used < resp_max; i++) {
+            if (s40_crash_read_slot(i, (uint8_t *)&s_cli_crash, (uint32_t)sizeof(s_cli_crash)) <= 0) {
+                break;
+            }
+            const int n = snprintf(resp_buf + used, resp_max - used,
+                "  #%u bank=0x%06x up=%ums RETI=0x%08x RETS=0x%08x PSR=0x%08x LOG=\"%s\"\n",
+                (unsigned)i, (unsigned)s_cli_crash.active_bank_base,
+                (unsigned)s_cli_crash.uptime_ms, (unsigned)s_cli_crash.reti,
+                (unsigned)s_cli_crash.rets, (unsigned)s_cli_crash.psr, s_cli_crash.last_log);
+            if (n < 0 || (size_t)n >= resp_max - used) { break; }
+            used += (size_t)n;
+        }
+        s40_crash_mark_read();
+        return S40_OK;
+    }
     if (cmd_eq(buf, clen, "crash")) {
-        if (s40_crash_read_last((uint8_t *)&s_cli_crash, (uint32_t)sizeof(s_cli_crash)) <= 0) {
+        const uint8_t cnt = s40_crash_slot_count();
+        if (cnt == 0u ||
+            s40_crash_read_last((uint8_t *)&s_cli_crash, (uint32_t)sizeof(s_cli_crash)) <= 0) {
             (void)snprintf(resp_buf, resp_max, "CRASH: none recorded in 0x1f4000\n");
         } else {
             (void)snprintf(resp_buf, resp_max,
-                "CRASH @0x1f4000: bank=0x%06x up=%ums RETI=0x%08x RETS=0x%08x PSR=0x%08x LOG=\"%s\"\n",
+                "CRASH @0x1f4000 (slots=%u unread=%u silent=%u): bank=0x%06x up=%ums RETI=0x%08x RETS=0x%08x PSR=0x%08x LOG=\"%s\"\n",
+                (unsigned)cnt, s40_crash_has_unread() ? 1u : 0u,
+                s40_crash_is_silent_boot() ? 1u : 0u,
                 (unsigned)s_cli_crash.active_bank_base, (unsigned)s_cli_crash.uptime_ms,
                 (unsigned)s_cli_crash.reti, (unsigned)s_cli_crash.rets,
                 (unsigned)s_cli_crash.psr, s_cli_crash.last_log);
+            s40_crash_mark_read();
         }
+        return S40_OK;
+    }
+    if (cmd_eq(buf, clen, "pwr")) {
+        s40_hw1_power_snap_t pwr;
+        (void)s40_hw1_probe_capture_power(&pwr);
+        (void)s40_hw1_probe_format_power(&pwr, resp_buf, resp_max);
+        return S40_OK;
+    }
+    if (cmd_eq(buf, clen, "bat") || cmd_eq(buf, clen, "bat diag")) {
+        s40_battery_telemetry_t bt;
+        s40_battery_get_telemetry(&bt);
+        const uint16_t vbat_raw = s40_hal_adc_read_vbat_raw();
+        const uint16_t vbg_raw  = s40_hal_adc_read_vbg_raw();
+        (void)snprintf(resp_buf, resp_max,
+            "BAT pct=%u%% term=%umV vocv=%umV raw=%u/%u load=%umA rem=%umin flags=0x%02x vbus=%u\n",
+            (unsigned)bt.percent_1pct, (unsigned)bt.terminal_mv, (unsigned)bt.vocv_mv,
+            (unsigned)vbat_raw, (unsigned)vbg_raw, (unsigned)bt.est_load_ma,
+            (unsigned)bt.remaining_min, (unsigned)bt.charging_flags,
+            s40_hal_pm_is_vbus_present() ? 1u : 0u);
+        return S40_OK;
+    }
+    if (strncmp(buf, "led", 3u) == 0 && (buf[3] == '\0' || isspace((unsigned char)buf[3]))) {
+        const char *arg = &buf[3];
+        while (*arg != '\0' && isspace((unsigned char)*arg)) { arg++; }
+        if (strcmp(arg, "off") == 0) {
+            s40_led_mgr_set_manual(true, false, false);
+            (void)snprintf(resp_buf, resp_max, "LED: MANUAL OFF (PC03=HIGHZ PB04=HIGHZ)\n");
+            return S40_OK;
+        }
+        if (strcmp(arg, "red") == 0) {
+            s40_led_mgr_set_manual(true, true, false);
+            (void)snprintf(resp_buf, resp_max, "LED: MANUAL RED (PC03=HIGH_2MA4 PB04=HIGHZ)\n");
+            return S40_OK;
+        }
+        if (strcmp(arg, "white") == 0) {
+            s40_led_mgr_set_manual(true, false, true);
+            (void)snprintf(resp_buf, resp_max, "LED: MANUAL WHITE (PC03=HIGHZ PB04=HIGH_2MA4)\n");
+            return S40_OK;
+        }
+        if (strcmp(arg, "both") == 0) {
+            s40_led_mgr_set_manual(true, true, true);
+            (void)snprintf(resp_buf, resp_max, "LED: MANUAL BOTH (PC03=HIGH_2MA4 PB04=HIGH_2MA4)\n");
+            return S40_OK;
+        }
+        if (strcmp(arg, "auto") == 0) {
+            s40_led_mgr_set_manual(false, false, false);
+            (void)snprintf(resp_buf, resp_max, "LED: AUTO (managed by led_mgr)\n");
+            return S40_OK;
+        }
+        (void)snprintf(resp_buf, resp_max, "ERR: usage led <red|white|both|off|auto>\n");
+        return S40_ERR_ARG;
+    }
+    if (strncmp(buf, "hw1_probe", 9u) == 0 && (buf[9] == '\0' || isspace((unsigned char)buf[9]))) {
+        static s40_hw1_probe_result_t s_cli_hw1;
+        const char *arg = &buf[9];
+        while (*arg != '\0' && isspace((unsigned char)*arg)) { arg++; }
+        if (strcmp(arg, "status") == 0) {
+            if (s40_hw1_probe_is_running()) {
+                (void)snprintf(resp_buf, resp_max, "HW1: running\n");
+                return S40_OK;
+            }
+            if (!s40_hw1_probe_get_last(&s_cli_hw1)) {
+                (void)snprintf(resp_buf, resp_max, "HW1: no result yet (run 'hw1_probe')\n");
+                return S40_OK;
+            }
+            (void)s40_hw1_probe_format_report(&s_cli_hw1, resp_buf, resp_max);
+            return S40_OK;
+        }
+        uint32_t dur_ms = S40_HW1_DEFAULT_DURATION_MS;
+        if (*arg != '\0') {
+            char *endp = NULL;
+            long val = strtol(arg, &endp, 10);
+            if (endp == arg || *endp != '\0' || val < 100 || val > 15000) {
+                (void)snprintf(resp_buf, resp_max, "ERR: usage hw1_probe [100..15000|status]\n");
+                return S40_ERR_ARG;
+            }
+            dur_ms = (uint32_t)val;
+        }
+        int hrc = s40_hw1_probe_run(dur_ms, &s_cli_hw1);
+        if (hrc != S40_OK) {
+            (void)snprintf(resp_buf, resp_max, "HW1: busy (rc=%d)\n", hrc);
+            return hrc;
+        }
+        (void)s40_hw1_probe_format_report(&s_cli_hw1, resp_buf, resp_max);
         return S40_OK;
     }
     if (cmd_eq(buf, clen, "dump_maskrom")) {

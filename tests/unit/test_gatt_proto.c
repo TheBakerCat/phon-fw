@@ -487,7 +487,7 @@ static void test_smart_anc_and_fit_calib_0x21_0x24(void)
     /* 0x22 GET_CFG default 24B */
     CHECK(exec_cmd(60u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
           rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_SMART_ANC_CFG_WIRE_BYTES &&
-          rsp[8] == S40_QUIET_MODE_AUTO && rsp[13] == 35u,
+          rsp[8] == S40_QUIET_MODE_AUTO && rsp[13] == 55u && rsp[18] == 0u && rsp[20] == 0u,
           "GET_CFG returns 24B default Smart ANC config");
 
     /* 0x21 SET_CFG validation + round-trip */
@@ -513,11 +513,36 @@ static void test_smart_anc_and_fit_calib_0x21_0x24(void)
           s40_wire_rd_le16(&rsp[9]) == 12000u && rsp[25] == S40_TRANS_PROFILE_VOICE_BOOST,
           "SET_CFG round-trips Geek + VoiceBoost + SpeakToChat");
 
-    /* 0x02 SET_ANC_MODE(ADAPTIVE) switches quiet_room_mode back to AUTO */
+    /* 0x02 SET_ANC_MODE(ADAPTIVE, wind=1) preserves user quiet_room_mode & WIND_MANUAL_CUT */
     uint8_t anc_adapt[3] = {(uint8_t)S40_ANC_ADAPTIVE, (uint8_t)S40_ANC_DEPTH_DEEP, 1u};
     CHECK(exec_cmd(64u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "SET_ANC_MODE ADAPTIVE");
     CHECK(exec_cmd(65u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_QUIET_MODE_AUTO, "ADAPTIVE switches quiet_room_mode to AUTO");
+          rsp[8] == S40_QUIET_MODE_MANUAL_GEEK && rsp[14] == S40_WIND_MODE_MANUAL_CUT,
+          "ADAPTIVE preserves MANUAL_GEEK and WIND_MANUAL_CUT");
+
+    /* Balanced & Deep quiet_room_mode also preserved across ANC mode switches + KV round-trip */
+    cfg[0] = S40_QUIET_MODE_BALANCED;
+    cfg[6] = S40_WIND_MODE_MANUAL_CUT;
+    cfg[10] = 0u; /* anti_shock_en = 0 */
+    cfg[20] = 1u; /* speak_to_chat_en = 1 */
+    cfg[22] = 7u; /* speak_hold_s = 7 */
+    CHECK(exec_cmd(65u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0,
+          "SET_CFG Balanced + ManualWind + SpeakToChat");
+    CHECK(exec_cmd(65u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "Re-enter ADAPTIVE");
+    CHECK(exec_cmd(65u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[8] == S40_QUIET_MODE_BALANCED && rsp[14] == S40_WIND_MODE_MANUAL_CUT,
+          "ADAPTIVE preserves BALANCED + WIND_MANUAL_CUT");
+
+    s40_proto_kv_flush_now();
+    (void)s40_smart_anc_init(); /* Reset RAM state to defaults (AUTO, speak=0) */
+    s40_proto_restore_saved_configs();
+    CHECK(exec_cmd(65u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[8] == S40_QUIET_MODE_BALANCED &&
+          rsp[14] == S40_WIND_MODE_MANUAL_CUT &&
+          rsp[18] == 0u &&
+          rsp[28] == 1u &&
+          rsp[30] == 7u,
+          "Smart ANC config persists and restores cleanly from KV flash");
 
     /* 0x23 GET_TELEM 24B */
     CHECK(exec_cmd(66u, S40_OP_SMART_ANC_GET_TELEM, NULL, 0u, rsp, &rlen) == 0 &&
@@ -590,7 +615,12 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
     (void)s40_smart_anc_tick(now_ms);
     CHECK(s40_sim_anc_is_dma_enabled(), "DMA enabled during ANC_ADAPTIVE");
 
-    /* 1. Hum Tracker locks onto 120 Hz tone + sets FB[5] overlay */
+    /* 1. Hum Tracker (opt-in) locks onto 120 Hz tone + sets FB[5] overlay */
+    CHECK(exec_cmd(79u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0, "GET_CFG before hum");
+    uint8_t hum_cfg[S40_SMART_ANC_CFG_WIRE_BYTES];
+    memcpy(hum_cfg, &rsp[8], sizeof(hum_cfg));
+    hum_cfg[12] = 1u; /* opt-in hum_en = 1 */
+    CHECK(exec_cmd(80u, S40_OP_SMART_ANC_SET_CFG, hum_cfg, sizeof(hum_cfg), rsp, &rlen) == 0, "Enable hum_en");
     uint32_t hum_sample = 0u;
     int16_t hff[960], hfb[960];
     for (int i = 0; i < 40; i++) {
@@ -630,16 +660,24 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
           ov.trans_extra[0][0].enabled && ov.trans_extra[0][1].enabled && ov.trans_extra[0][2].enabled,
           "Transparency VOICE_BOOST sets 120% gain and TRANS[7..9] overlay");
 
-    /* 3. Fit Calibration: CAPTURE_REF -> RUN_CHECK (L leak 0.45x, R sealed 1.0x) -> per-ear PEQ */
+    /* 3. Fit Calibration: CAPTURE_REF -> 80 ms mute + 80 ms pre-warm PREPARE -> RUN_CHECK -> per-ear PEQ */
     CHECK(exec_cmd(85u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "Back to ADAPTIVE");
     now_ms += 20u; s40_sim_set_uptime_ms(now_ms);
     (void)s40_smart_anc_tick(now_ms);
+    const uint32_t cue_writes_before_fit = s40_sim_audio_get_cue_write_count();
     uint8_t fit_req[4] = {S40_FIT_ACT_CAPTURE_REF, 1u, 40u, 0u};
     CHECK(exec_cmd(86u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_FIT_STATE_CAPTURING_REF, "CAPTURE_REF started");
-    now_ms += 20u; s40_sim_set_uptime_ms(now_ms);
+          rsp[8] == S40_FIT_STATE_CAPTURING_REF && s40_fit_calib_is_running(),
+          "CAPTURE_REF started");
+    now_ms += 60u; s40_sim_set_uptime_ms(now_ms);
     (void)s40_smart_anc_tick(now_ms);
-    pump_fit_probe_ms(&now_ms, 960u, 1.0f, 1.0f);
+    CHECK(s40_sim_audio_get_cue_write_count() == cue_writes_before_fit,
+          "Fit PREPARE holds cue open for first 80 ms while A2DP/ANC settles");
+    now_ms += 40u; s40_sim_set_uptime_ms(now_ms);
+    (void)s40_smart_anc_tick(now_ms);
+    CHECK(s40_sim_audio_get_cue_write_count() > cue_writes_before_fit,
+          "Fit PREPARE pre-warms cue DAC with zero-PCM silence at t >= 80 ms");
+    pump_fit_probe_ms(&now_ms, 1140u, 1.0f, 1.0f);
     fit_req[0] = S40_FIT_ACT_GET_STATUS;
     CHECK(exec_cmd(87u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
           rsp[8] == S40_FIT_STATE_READY && (rsp[9] & S40_FIT_RSP_FLAG_REF_VALID) != 0u,
@@ -648,9 +686,9 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
     fit_req[0] = S40_FIT_ACT_RUN_CHECK;
     CHECK(exec_cmd(88u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
           rsp[8] == S40_FIT_STATE_CHECKING, "RUN_CHECK started");
-    now_ms += 20u; s40_sim_set_uptime_ms(now_ms);
+    now_ms += 100u; s40_sim_set_uptime_ms(now_ms);
     (void)s40_smart_anc_tick(now_ms);
-    pump_fit_probe_ms(&now_ms, 960u, 0.45f, 1.0f);
+    pump_fit_probe_ms(&now_ms, 1140u, 0.45f, 1.0f);
     fit_req[0] = S40_FIT_ACT_GET_STATUS;
     CHECK(exec_cmd(89u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
           rsp[8] == S40_FIT_STATE_READY && rsp[11] < rsp[12] && rsp[18] > 0u && rsp[19] == 0u,
@@ -681,6 +719,320 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
     }
     CHECK(s40_anc_get_mode() == S40_ANC_ADAPTIVE && s40_sim_audio_get_media_duck_pct() == 0u,
           "Speak-to-Chat restored ANC_ADAPTIVE + 0% duck after 2s hold");
+
+    /* 5. Studio PEQ (0x14) + Fit Calibration (0x24) + Driver Comp (0x13) compose without clobber */
+    uint8_t studio_req[13u + S40_GATT_PEQ_WIRE_BAND_BYTES];
+    memset(studio_req, 0, sizeof(studio_req));
+    studio_req[0]  = S40_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY;
+    studio_req[1]  = S40_PEQ_STUDIO_REQ_APPLY_PREAMP;
+    studio_req[12] = 1u; /* 1 user band at slot 0 */
+    uint32_t pre_bits = 0u, fc_bits = 0u, q_bits = 0u, g_bits = 0u;
+    const float pre_v = -3.0f, fc_v = 1000.0f, q_v = 1.4f, g_v = 6.0f;
+    memcpy(&pre_bits, &pre_v, 4u);
+    memcpy(&fc_bits,  &fc_v,  4u);
+    memcpy(&q_bits,   &q_v,   4u);
+    memcpy(&g_bits,   &g_v,   4u);
+    s40_wire_wr_le32(&studio_req[4], pre_bits);
+    s40_wire_wr_le32(&studio_req[8], pre_bits);
+    uint8_t *wb = &studio_req[13];
+    wb[0] = 0u; wb[1] = S40_PEQ_CH_BOTH; wb[2] = 1u; wb[3] = S40_BIQUAD_PEAKING;
+    s40_wire_wr_le32(&wb[4], fc_bits);
+    s40_wire_wr_le32(&wb[8], q_bits);
+    s40_wire_wr_le32(&wb[12], g_bits);
+    CHECK(exec_cmd(91u, S40_OP_PEQ_STUDIO_CMD, studio_req, sizeof(studio_req), rsp, &rlen) == 0,
+          "Apply 0x14 Studio user band +6 dB @ 1kHz");
+    float st_sos_before[5];
+    memcpy(st_sos_before, s40_peq_get_slots_l()[0], sizeof(st_sos_before));
+    CHECK(st_sos_before[0] > 1.01f && st_sos_before[1] != 0.0f,
+          "Studio user band compiled in slot 0");
+
+    /* Trigger Fit Comp update via 0x24 SET_COMP_CFG -> must preserve Studio slot 0 & preamp */
+    fit_req[0] = S40_FIT_ACT_SET_COMP_CFG; fit_req[1] = 1u; fit_req[2] = 40u;
+    CHECK(exec_cmd(92u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0, "Re-apply Fit Comp");
+    float pl_chk = 0.0f, pr_chk = 0.0f;
+    (void)s40_peq_get_preamp(&pl_chk, &pr_chk);
+    CHECK(memcmp(st_sos_before, s40_peq_get_slots_l()[0], sizeof(st_sos_before)) == 0 &&
+          fabsf(pl_chk - (-3.0f + S40_DRIVER_COMP_GLOBAL_GAIN_DB)) < 1.0e-4f,
+          "Fit Comp update preserves Studio PEQ bands and (-3 + Base 0 = -3 dB) preamp");
+
+    /* Toggle 0x13 Driver Comp OFF while Studio active -> syncs Studio Base layer cleanly */
+    uint8_t comp_off = 0u;
+    CHECK(exec_cmd(93u, S40_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_off, 1u, rsp, &rlen) == 0 &&
+          memcmp(st_sos_before, s40_peq_get_slots_l()[0], sizeof(st_sos_before)) == 0,
+          "0x13 Driver Comp OFF syncs Studio Base layer without wiping user band");
+    (void)s40_peq_get_preamp(&pl_chk, &pr_chk);
+    CHECK(fabsf(pl_chk - (-3.0f)) < 1.0e-4f,
+          "0x13 Driver Comp OFF preserves exact -3 dB user preamp");
+
+    /* #273 regression (a): AUTO_PREAMP + APPLY_PREAMP(-5.0) + +5 dB peak must NOT double-count to -10 dB */
+    studio_req[1] = S40_PEQ_STUDIO_REQ_REPLACE_ALL |
+                    S40_PEQ_STUDIO_REQ_AUTO_PREAMP |
+                    S40_PEQ_STUDIO_REQ_APPLY_PREAMP;
+    const float pre_dup = -5.0f, g_five = 5.0f;
+    memcpy(&pre_bits, &pre_dup, 4u);
+    memcpy(&g_bits,   &g_five,  4u);
+    s40_wire_wr_le32(&studio_req[4], pre_bits);
+    s40_wire_wr_le32(&studio_req[8], pre_bits);
+    s40_wire_wr_le32(&wb[12], g_bits);
+    CHECK(exec_cmd(97u, S40_OP_PEQ_STUDIO_CMD, studio_req, sizeof(studio_req), rsp, &rlen) == 0,
+          "Apply 0x14 Studio +5 dB peak with AUTO_PREAMP + APPLY_PREAMP(-5.0)");
+    uint8_t get_st[1] = {S40_PEQ_STUDIO_ACT_GET_STATE};
+    CHECK(exec_cmd(98u, S40_OP_PEQ_STUDIO_CMD, get_st, 1u, rsp, &rlen) == 0,
+          "GET_STATE after AUTO_PREAMP + APPLY_PREAMP");
+    uint32_t wl_bits = s40_wire_rd_le32(&rsp[12]);
+    float wire_pre_l = 0.0f;
+    memcpy(&wire_pre_l, &wl_bits, 4u);
+    (void)s40_peq_get_preamp(&pl_chk, &pr_chk);
+    CHECK(fabsf(wire_pre_l - (-5.0f)) < 0.25f && fabsf(pl_chk - (-5.0f)) < 0.25f,
+          "AUTO_PREAMP clears manual_preamp so +5 dB peak yields ~-5 dB (no -10 dB double-count)");
+
+    /* #273/#291 regression (b): Flat EQ with BASE enabled + AUTO_PREAMP reports 0.0 dB wire & HW preamp */
+    uint8_t comp_on = 1u;
+    CHECK(exec_cmd(99u, S40_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_on, 1u, rsp, &rlen) == 0,
+          "Re-enable 0x13 Driver Comp (mode-5 BASE 0.0 dB)");
+    uint8_t rst_flat[1] = {S40_PEQ_STUDIO_ACT_RESET_FLAT};
+    CHECK(exec_cmd(100u, S40_OP_PEQ_STUDIO_CMD, rst_flat, 1u, rsp, &rlen) == 0,
+          "RESET_FLAT with BASE enabled");
+    CHECK(exec_cmd(101u, S40_OP_PEQ_STUDIO_CMD, get_st, 1u, rsp, &rlen) == 0,
+          "GET_STATE on flat EQ with BASE enabled");
+    wl_bits = s40_wire_rd_le32(&rsp[12]);
+    memcpy(&wire_pre_l, &wl_bits, 4u);
+    (void)s40_peq_get_preamp(&pl_chk, &pr_chk);
+    CHECK(fabsf(wire_pre_l) < 1.0e-4f && fabsf(pl_chk - S40_DRIVER_COMP_GLOBAL_GAIN_DB) < 1.0e-4f,
+          "GET_STATE reports 0.0 dB on flat EQ and hardware DSP matches mode-5 BASE 0.0 dB gain");
+
+    /* 6. Convolver 0x16 auto-load default preset on enable & built-in presets [0x05, 0..2] */
+    uint8_t conv_en[4] = {S40_CONV_ACT_SET_PARAMS, 1u, 65u, 0u};
+    CHECK(exec_cmd(94u, S40_OP_CONVOLVER_CMD, conv_en, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == 1u && rsp[9] == 2u && s40_wire_rd_le16(&rsp[12]) == 256u,
+          "0x16 SET_PARAMS(en=1) auto-loads 256-tap Studio Nearfield when taps==0");
+    uint8_t conv_p1[2] = {0x05u, 1u};
+    CHECK(exec_cmd(95u, S40_OP_CONVOLVER_CMD, conv_p1, 2u, rsp, &rlen) == 0 &&
+          rsp[8] == 1u && rsp[9] == 2u && s40_wire_rd_le16(&rsp[12]) == 384u,
+          "0x16 [0x05, 1] loads 384-tap Warm Mastering Room preset");
+    uint8_t conv_clr[1] = {S40_CONV_ACT_CLEAR_IR};
+    CHECK(exec_cmd(96u, S40_OP_CONVOLVER_CMD, conv_clr, 1u, rsp, &rlen) == 0 &&
+          rsp[8] == 0u && s40_wire_rd_le16(&rsp[12]) == 0u,
+          "0x16 [0x05] 1-byte CLEAR_IR clears loaded taps");
+}
+
+static void write_f32_le(uint8_t *dst, float v)
+{
+    uint32_t bits = 0u;
+    memcpy(&bits, &v, sizeof(bits));
+    s40_wire_wr_le32(dst, bits);
+}
+
+static float read_f32_le(const uint8_t *src)
+{
+    uint32_t bits = s40_wire_rd_le32(src);
+    float v = 0.0f;
+    memcpy(&v, &bits, sizeof(v));
+    return v;
+}
+
+static void test_peq_studio_get_bands_and_persist_0x14(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    CHECK(s40_bsp_init() == 0 && s40_audio_router_init() == 0, "Init for 0x14 GET_BANDS & persist");
+    s40_gatt_router_reset();
+
+    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+
+    /* Invalid GET_BANDS length rejected */
+    uint8_t bad_get[1] = {S40_PEQ_STUDIO_ACT_GET_BANDS};
+    CHECK(exec_cmd(110u, S40_OP_PEQ_STUDIO_CMD, bad_get, 1u, rsp, &rlen) != 0 &&
+          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "0x14 GET_BANDS rejects plen != 2");
+
+    /* Apply 32 bands (20 with REPLACE_ALL + 12 appended) covering legacy/USER/AUTOEQ/EMULATION */
+    uint8_t req[13u + 20u * S40_GATT_PEQ_WIRE_BAND_BYTES];
+    memset(req, 0, sizeof(req));
+    req[0] = S40_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY;
+    req[1] = S40_PEQ_STUDIO_REQ_AUTO_PREAMP | S40_PEQ_STUDIO_REQ_REPLACE_ALL;
+    req[12] = 20u;
+    for (uint8_t i = 0u; i < 20u; i++) {
+        uint8_t *b = &req[13u + (uint16_t)i * S40_GATT_PEQ_WIRE_BAND_BYTES];
+        b[0] = i;
+        b[1] = (i == 3u) ? S40_PEQ_CH_LEFT : S40_PEQ_CH_BOTH;
+        if (i == 0u)      { b[2] = 0x01u; } /* legacy USER enabled */
+        else if (i == 1u) { b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_USER << 4u)); }
+        else if (i == 2u) { b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_AUTOEQ << 4u)); }
+        else if (i == 3u) { b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_EMULATION << 4u)); }
+        else if (i == 4u) { b[2] = (uint8_t)(0x00u | (S40_PEQ_STUDIO_LAYER_TAG_EMULATION << 4u)); }
+        else              { b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_USER << 4u)); }
+        b[3] = (uint8_t)S40_BIQUAD_PEAKING;
+        write_f32_le(&b[4], 60.0f + (float)i * 50.0f);
+        write_f32_le(&b[8], 1.2f);
+        write_f32_le(&b[12], 1.5f);
+    }
+    CHECK(exec_cmd(111u, S40_OP_PEQ_STUDIO_CMD, req, sizeof(req), rsp, &rlen) == 0,
+          "0x14 LIVE_DELTA_APPLY batch 1 (20 bands)");
+
+    /* Save first 20 bands, then add unsaved band & verify REVERT_SAVED still works live */
+    uint8_t save_cmd[1] = {S40_PEQ_STUDIO_ACT_SAVE_TO_FLASH};
+    CHECK(exec_cmd(112u, S40_OP_PEQ_STUDIO_CMD, save_cmd, 1u, rsp, &rlen) == 0, "SAVE 20 bands");
+
+    uint8_t req2[13u + 12u * S40_GATT_PEQ_WIRE_BAND_BYTES];
+    memset(req2, 0, sizeof(req2));
+    req2[0] = S40_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY;
+    req2[1] = S40_PEQ_STUDIO_REQ_AUTO_PREAMP;
+    req2[12] = 12u;
+    for (uint8_t i = 0u; i < 12u; i++) {
+        uint8_t *b = &req2[13u + (uint16_t)i * S40_GATT_PEQ_WIRE_BAND_BYTES];
+        b[0] = (uint8_t)(20u + i);
+        b[1] = S40_PEQ_CH_BOTH;
+        b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_AUTOEQ << 4u));
+        b[3] = (uint8_t)S40_BIQUAD_PEAKING;
+        write_f32_le(&b[4], 1500.0f + (float)i * 100.0f);
+        write_f32_le(&b[8], 1.4f);
+        write_f32_le(&b[12], -1.0f);
+    }
+    CHECK(exec_cmd(113u, S40_OP_PEQ_STUDIO_CMD, req2, sizeof(req2), rsp, &rlen) == 0,
+          "0x14 LIVE_DELTA_APPLY batch 2 (+12 unsaved bands = 32 total)");
+
+    /* REVERT_SAVED restores back to 20 bands before flush */
+    uint8_t rev_cmd[1] = {S40_PEQ_STUDIO_ACT_REVERT_SAVED};
+    CHECK(exec_cmd(114u, S40_OP_PEQ_STUDIO_CMD, rev_cmd, 1u, rsp, &rlen) == 0, "REVERT_SAVED");
+    uint8_t get_b[2] = {S40_PEQ_STUDIO_ACT_GET_BANDS, 0u};
+    CHECK(exec_cmd(115u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 && rsp[8] == 20u,
+          "REVERT_SAVED still restores saved 20 bands during live editing");
+
+    /* Re-apply batch 2 (+12 unsaved bands -> 32 total, dirty=1) and verify chunked GET_BANDS */
+    CHECK(exec_cmd(116u, S40_OP_PEQ_STUDIO_CMD, req2, sizeof(req2), rsp, &rlen) == 0,
+          "Re-apply +12 unsaved bands (32 total)");
+    get_b[1] = 0u;
+    CHECK(exec_cmd(117u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+          rsp[8] == 32u && rsp[9] == 0u && rsp[10] == 28u &&
+          rlen == S40_GATT_OVERHEAD_SIZE + 1u + 4u + 28u * S40_GATT_PEQ_WIRE_BAND_BYTES,
+          "GET_BANDS chunk 0 returns 28 of 32 bands");
+    const uint8_t *b0 = &rsp[12u + 0u * 16u];
+    const uint8_t *b1 = &rsp[12u + 1u * 16u];
+    const uint8_t *b2 = &rsp[12u + 2u * 16u];
+    const uint8_t *b3 = &rsp[12u + 3u * 16u];
+    const uint8_t *b4 = &rsp[12u + 4u * 16u];
+    CHECK(b0[0] == 0u && b0[2] == 0x11u &&
+          b1[0] == 1u && b1[2] == 0x11u &&
+          b2[0] == 2u && b2[2] == 0x21u &&
+          b3[0] == 3u && b3[1] == S40_PEQ_CH_LEFT && b3[2] == 0x31u &&
+          fabsf(read_f32_le(&b3[4]) - 210.0f) < 1.0e-3f &&
+          b4[0] == 4u && b4[2] == 0x30u,
+          "GET_BANDS preserves legacy->USER, USER, AUTOEQ, EMULATION(en/dis) tags & fields");
+
+    get_b[1] = 28u;
+    CHECK(exec_cmd(118u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+          rsp[8] == 32u && rsp[9] == 28u && rsp[10] == 4u &&
+          rsp[12u] == 28u && rsp[12u + 2u] == 0x21u && rsp[12u + 3u * 16u] == 31u,
+          "GET_BANDS chunk 1 returns tail 4 bands (slots 28..31)");
+    get_b[1] = 32u;
+    CHECK(exec_cmd(119u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+          rsp[8] == 32u && rsp[9] == 32u && rsp[10] == 0u,
+          "GET_BANDS past end returns chunk_count=0");
+
+    /* s40_proto_kv_flush_now() auto-commits unsaved live edits on graceful power-off */
+    s40_proto_kv_flush_now();
+    s40_gatt_router_reset();
+    s40_proto_restore_saved_configs();
+    get_b[1] = 0u;
+    CHECK(exec_cmd(120u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+          rsp[8] == 32u && rsp[10] == 28u &&
+          rsp[12u + 2u * 16u + 2u] == 0x21u &&
+          rsp[12u + 3u * 16u + 2u] == 0x31u &&
+          rsp[12u + 4u * 16u + 2u] == 0x30u,
+          "s40_proto_kv_flush_now auto-commits unsaved bands & layer tags across reboot");
+
+    /* 0x13 Stock Base toggle persists across reboot without losing bands */
+    uint8_t comp_off = 0u;
+    CHECK(exec_cmd(121u, S40_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_off, 1u, rsp, &rlen) == 0 &&
+          rsp[8] == 0u, "0x13 toggle Base OFF");
+    s40_proto_kv_flush_now();
+    s40_gatt_router_reset();
+    s40_proto_restore_saved_configs();
+    uint8_t get_st[1] = {S40_PEQ_STUDIO_ACT_GET_STATE};
+    CHECK(exec_cmd(122u, S40_OP_PEQ_STUDIO_CMD, get_st, 1u, rsp, &rlen) == 0 &&
+          (rsp[8] & S40_PEQ_STUDIO_RSP_FACTORY_COMP) == 0u,
+          "0x13 Base OFF persists across reboot");
+    CHECK(exec_cmd(123u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 && rsp[8] == 32u,
+          "All 32 Studio bands remain intact after 0x13 Base toggle persist");
+
+    /* 0x14 RESET_FLAT persists across reboot */
+    uint8_t rst_flat[1] = {S40_PEQ_STUDIO_ACT_RESET_FLAT};
+    CHECK(exec_cmd(124u, S40_OP_PEQ_STUDIO_CMD, rst_flat, 1u, rsp, &rlen) == 0 &&
+          (rsp[10] & S40_PEQ_STUDIO_RSP_DIRTY) == 0u,
+          "RESET_FLAT commits clean saved state");
+    s40_proto_kv_flush_now();
+    s40_gatt_router_reset();
+    s40_proto_restore_saved_configs();
+    CHECK(exec_cmd(125u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+          rsp[8] == 0u && rsp[10] == 0u,
+          "RESET_FLAT persists 0 bands across reboot");
+}
+
+static void test_stage2_kv_anc_cues_ota_busy_abort_and_a2dp_notify(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    s40_gatt_router_reset();
+    CHECK(s40_bt_audio_mgr_init(NULL, NULL) == 0, "init bt_audio_mgr");
+
+    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+
+    /* 1. ANC (0x02) + Cues (0x42) persist across KV flush & simulated reboot */
+    uint8_t anc_req[3] = { (uint8_t)S40_ANC_TRANSPARENCY, (uint8_t)S40_ANC_DEPTH_MODERATE, 1u };
+    CHECK(exec_cmd(201u, S40_OP_SET_ANC_MODE, anc_req, 3u, rsp, &rlen) == 0, "0x02 SET_ANC");
+    uint8_t cue_req[S40_CUE_CONFIG_WIRE_BYTES] = { 1u, 72u, 0xA5u, 0x00u, 0x00u, 0x00u };
+    CHECK(exec_cmd(202u, S40_OP_SET_CUE_CONFIG, cue_req, sizeof(cue_req), rsp, &rlen) == 0, "0x42 SET_CUES");
+    s40_proto_kv_flush_now();
+
+    s40_anc_mgr_init();
+    s40_cues_set_config(false, 10u, 0u);
+    s40_gatt_router_reset();
+    s40_proto_restore_saved_configs();
+
+    CHECK(exec_cmd(203u, S40_OP_GET_DEVICE_STATE, NULL, 0u, rsp, &rlen) == 0, "0x01 GET_STATE post-restore");
+    CHECK(rsp[7u + 15u] == (uint8_t)S40_ANC_TRANSPARENCY &&
+          rsp[7u + 16u] == (uint8_t)S40_ANC_DEPTH_MODERATE &&
+          rsp[7u + 17u] == 1u,
+          "ANC config restored from KV across reboot");
+    CHECK(exec_cmd(204u, S40_OP_GET_CUE_CONFIG, NULL, 0u, rsp, &rlen) == 0, "0x43 GET_CUES post-restore");
+    CHECK(rsp[8] == 1u && rsp[9] == 72u && s40_wire_rd_le32(&rsp[10]) == 0xA5u,
+          "Cue config restored from KV across reboot");
+
+    /* 2. A2DP format change emits AUDIO_MODE (0x04) telemetry */
+    uint8_t evt_id = 0u;
+    uint8_t evt_pl[16];
+    uint32_t evt_cnt0 = 0u, evt_cnt1 = 0u;
+    (void)s40_sim_gatt_get_last_telemetry(&evt_id, evt_pl, sizeof(evt_pl), &evt_cnt0);
+    s40_sim_bt_fire_event(S40_BT_EVT_A2DP_FORMAT, ((uint32_t)S40_CODEC_AAC << 24u) | 48000u);
+    uint16_t evt_len = s40_sim_gatt_get_last_telemetry(&evt_id, evt_pl, sizeof(evt_pl), &evt_cnt1);
+    CHECK(evt_cnt1 > evt_cnt0 && evt_id == 0x04u && evt_len == 6u &&
+          evt_pl[1] == (uint8_t)S40_CODEC_AAC &&
+          s40_wire_rd_le32(&evt_pl[2]) == 48000u,
+          "A2DP format update emits 0x04 telemetry");
+
+    /* 3. OTA busy rejects mutating opcodes while allowing reads; 0x30 {0xAB} aborts cleanly */
+    uint8_t ota_begin_pl[39];
+    memset(ota_begin_pl, 0, sizeof(ota_begin_pl));
+    s40_wire_wr_le32(&ota_begin_pl[0], 4096u);
+    s40_wire_wr_le16(&ota_begin_pl[4], 0x1234u);
+    (void)exec_cmd(205u, S40_OP_OTA_BEGIN, ota_begin_pl, 39u, rsp, &rlen);
+    CHECK(s40_gatt_ota_is_busy(), "OTA prepare marks router busy");
+
+    uint8_t anc_block[3] = { (uint8_t)S40_ANC_OFF, (uint8_t)S40_ANC_DEPTH_MILD, 0u };
+    CHECK(exec_cmd(206u, S40_OP_SET_ANC_MODE, anc_block, 3u, rsp, &rlen) != 0 &&
+          rsp[7] == (uint8_t)S40_GATT_STATUS_ERR_STATE,
+          "0x02 rejected with ERR_STATE while OTA busy");
+    CHECK(exec_cmd(207u, S40_OP_GET_DEVICE_STATE, NULL, 0u, rsp, &rlen) == 0,
+          "0x01 read still permitted while OTA busy");
+
+    uint8_t ota_abort_pl[1] = { 0xABu };
+    CHECK(exec_cmd(208u, S40_OP_OTA_BEGIN, ota_abort_pl, 1u, rsp, &rlen) == 0,
+          "0x30 {0xAB} cooperative abort succeeds");
+    CHECK(!s40_gatt_ota_is_busy(), "OTA abort clears busy state");
+    CHECK(exec_cmd(209u, S40_OP_SET_ANC_MODE, anc_block, 3u, rsp, &rlen) == 0,
+          "0x02 permitted again after cooperative OTA abort");
 }
 
 int main(void)
@@ -694,6 +1046,8 @@ int main(void)
     test_staged_gatt_ota_offload_and_backpressure();
     test_smart_anc_and_fit_calib_0x21_0x24();
     test_smart_anc_dma_fit_hum_voice_and_speak();
+    test_peq_studio_get_bands_and_persist_0x14();
+    test_stage2_kv_anc_cues_ota_busy_abort_and_a2dp_notify();
     printf("PASS: test_gatt_proto\n");
     return 0;
 }

@@ -16,11 +16,13 @@ if(NOT DEFINED JIELI_SDK_ROOT OR "${JIELI_SDK_ROOT}" STREQUAL "")
     endif()
 endif()
 
-# Read-only JieLi USB SIE / CDC-ACM / Custom-HID device drivers
+# Read-only JieLi USB SIE / UAC 1.0 / CDC-ACM / Custom-HID device drivers
 add_library(s40_br50_sdk_usb OBJECT
     "${JIELI_SDK_ROOT}/apps/common/device/usb/usb_config.c"
     "${JIELI_SDK_ROOT}/apps/common/device/usb/usb_epbuf_manager.c"
     "${JIELI_SDK_ROOT}/apps/common/device/usb/device/usb_device.c"
+    "${JIELI_SDK_ROOT}/apps/common/device/usb/device/uac1.c"
+    "${JIELI_SDK_ROOT}/apps/common/device/usb/device/uac_stream.c"
     "${JIELI_SDK_ROOT}/apps/common/device/usb/device/cdc.c"
     "${JIELI_SDK_ROOT}/apps/common/device/usb/device/custom_hid.c"
 )
@@ -35,12 +37,27 @@ target_include_directories(s40_br50_sdk_usb PRIVATE
     "${JIELI_SDK_ROOT}/interface/driver/cpu/periph"
     "${JIELI_SDK_ROOT}/interface/media"
     "${JIELI_SDK_ROOT}/interface/media/cpu/br50"
+    "${JIELI_SDK_ROOT}/interface/media/framework/include"
+    "${JIELI_SDK_ROOT}/interface/lib_config/earphone"
+    "${JIELI_SDK_ROOT}/audio"
+    "${JIELI_SDK_ROOT}/audio/cpu/br50"
+    "${JIELI_SDK_ROOT}/audio/common"
+    "${JIELI_SDK_ROOT}/audio/common/power"
+    "${JIELI_SDK_ROOT}/audio/effect"
+    "${JIELI_SDK_ROOT}/audio/interface/include"
+    "${JIELI_SDK_ROOT}/audio/framework/include"
+    "${JIELI_SDK_ROOT}/audio/framework/plugs/source"
+    "${JIELI_SDK_ROOT}/apps/common/config/include"
+    "${JIELI_SDK_ROOT}/apps/earphone/include"
+    "${JIELI_SDK_ROOT}/apps/earphone/board/br50"
     "${JIELI_SDK_ROOT}/interface/system"
     "${JIELI_SDK_ROOT}/interface/system/generic"
     "${JIELI_SDK_ROOT}/interface/system/device"
     "${JIELI_SDK_ROOT}/interface/utils"
     "${JIELI_SDK_ROOT}/interface/utils/generic"
     "${JIELI_SDK_ROOT}/interface/utils/device"
+    "${JIELI_SDK_ROOT}/interface/utils/fs"
+    "${JIELI_SDK_ROOT}/interface/utils/math"
     "${JIELI_SDK_ROOT}/cpu"
     "${JIELI_SDK_ROOT}/cpu/br50"
     "${JIELI_SDK_ROOT}/apps/common"
@@ -86,10 +103,13 @@ add_library(s40_platform_br50 STATIC
     hal_pm_wdt.c
     hal_flash_sfc.c
     hal_usb_composite.c
+    uac_player.c
     hal_audio_hw.c
     peq_selftest.c
     peq_engine.c
     peq_node.c
+    audio_fx_chain.c
+    open_limiter_plc_bridge.c
     anc_backend.c
     anc_dma_drc.c
     anc_overlay.c
@@ -106,6 +126,7 @@ add_library(s40_platform_br50 STATIC
     hal_ble_gatt.c
     ble_advertising.c
     lea_unicast.c
+    lea_mic.c
     lea_auracast.c
     $<TARGET_OBJECTS:s40_br50_sdk_usb>
 )
@@ -128,4 +149,10 @@ target_include_directories(s40_platform_br50 BEFORE PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
-target_link_libraries(s40_platform_br50 PUBLIC s40_hal PRIVATE s40_dsp)
+target_include_directories(s40_platform_br50 PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../bsp/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../services/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../proto/include"
+)
+
+target_link_libraries(s40_platform_br50 PUBLIC s40_hal PRIVATE s40_dsp s40_common_util)

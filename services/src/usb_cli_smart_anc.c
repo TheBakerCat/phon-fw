@@ -19,6 +19,33 @@ static bool arg_is(const char *s, const char *lit)
     return (s != NULL) && (strcmp(s, lit) == 0);
 }
 
+static bool parse_u32_token(const char **p, unsigned *out)
+{
+    if (p == NULL || *p == NULL || out == NULL) { return false; }
+    const char *s = *p;
+    while (*s == ' ') { s++; }
+    if (*s < '0' || *s > '9') { return false; }
+    unsigned val = 0u;
+    while (*s >= '0' && *s <= '9') {
+        const unsigned digit = (unsigned)(*s - '0');
+        if (val > 100000u) { return false; }
+        val = val * 10u + digit;
+        s++;
+    }
+    if (*s != '\0' && *s != ' ') { return false; }
+    *out = val;
+    *p = s;
+    return true;
+}
+
+static bool match_prefix(const char *s, const char *pfx, const char **rest)
+{
+    const size_t n = strlen(pfx);
+    if (s == NULL || strncmp(s, pfx, n) != 0) { return false; }
+    *rest = s + n;
+    return true;
+}
+
 static int handle_fit(const char *arg, char *resp, size_t max)
 {
     s40_fit_calib_status_t st;
@@ -84,12 +111,15 @@ static int handle_smart(const char *arg, char *resp, size_t max)
     int rc = S40_OK;
 
     if (arg != NULL && *arg != '\0') {
+        const char *rest = NULL;
         unsigned a = 0u, b = 0u;
         if (arg_is(arg, "qr auto"))          { cfg.quiet_room_mode = S40_QR_AUTO; }
         else if (arg_is(arg, "qr deep"))     { cfg.quiet_room_mode = S40_QR_DEEP; }
         else if (arg_is(arg, "qr balanced")) { cfg.quiet_room_mode = S40_QR_BALANCED; }
         else if (arg_is(arg, "qr quiet"))    { cfg.quiet_room_mode = S40_QR_QUIET_ROOM; }
-        else if (sscanf(arg, "qr geek %u %u", &a, &b) == 2 && a <= 100u && b <= 100u) {
+        else if (match_prefix(arg, "qr geek ", &rest) &&
+                 parse_u32_token(&rest, &a) && parse_u32_token(&rest, &b) &&
+                 a <= 100u && b <= 100u) {
             cfg.quiet_room_mode = S40_QR_MANUAL_GEEK;
             cfg.manual_ff_q14 = (uint16_t)((a * 16384u) / 100u);
             cfg.manual_fb_q14 = (uint16_t)((b * 16384u) / 100u);
@@ -106,7 +136,8 @@ static int handle_smart(const char *arg, char *resp, size_t max)
         else if (arg_is(arg, "speak off"))   { cfg.speak_to_chat_en = 0u; }
         else if (arg_is(arg, "trans natural")) { cfg.trans_profile = S40_TRANS_NATURAL; }
         else if (arg_is(arg, "trans voice"))   { cfg.trans_profile = S40_TRANS_VOICE_BOOST; }
-        else if (sscanf(arg, "trans custom %u", &a) == 1 && a <= 150u) {
+        else if (match_prefix(arg, "trans custom ", &rest) &&
+                 parse_u32_token(&rest, &a) && a <= 150u) {
             cfg.trans_profile = S40_TRANS_CUSTOM_GAIN;
             cfg.trans_gain_q14 = (uint16_t)((a * 16384u) / 100u);
         } else {

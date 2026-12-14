@@ -62,6 +62,10 @@ static void test_footprint_and_quiet_room(void)
     s40_smart_anc_dsp_t st;
     s40_smart_anc_out_t out;
     s40_smart_anc_dsp_cfg_defaults(&cfg);
+    CHECK_TRUE(cfg.anti_shock_en == 0u && cfg.hum_en == 0u && cfg.quiet_min_fb_pct == 55u &&
+               cfg.quiet_room_mode == S40_QR_AUTO && cfg.wind_mode == S40_WIND_AUTO &&
+               cfg.hood_mode == S40_HOOD_AUTO,
+               "Sprint #292 defaults: anti_shock=0, hum=0, quiet_min_fb=55%, AUTO wind/hood/qr");
 
     cfg.quiet_room_mode = S40_QR_BALANCED;
     s40_smart_anc_dsp_init(&st, &cfg);
@@ -74,13 +78,28 @@ static void test_footprint_and_quiet_room(void)
     s40_smart_anc_dsp_process_4ch(&st, NULL, NULL, NULL, NULL, 64u, true, false, &out);
     CHECK_TRUE(out.eff_lff_q14 == 14000u && out.eff_lfb_q14 == 9000u, "Manual Geek gains");
 
-    cfg.quiet_room_mode = S40_QR_AUTO;
-    cfg.quiet_min_fb_pct = 30u;
+    /* Fixed ANC_ON (adaptive_mode=false) with S40_QR_AUTO MUST deliver FULL 16384/16384
+     * even in a -56 dB quiet room (never throttles FB in fixed Noise Control). */
+    s40_smart_anc_dsp_cfg_defaults(&cfg);
     s40_smart_anc_dsp_init(&st, &cfg);
+    s40_smart_anc_dsp_set_adaptive_mode(&st, false);
+    feed_tone_4ch(&st, 80.0, 0.0022, 0.001, 0.0022, 0.001, 46875u * 2u, true, false, &out);
+    CHECK_TRUE(!out.quiet_room_active && out.eff_lff_q14 == 16384u && out.eff_lfb_q14 == 16384u,
+               "Fixed ANC_ON delivers full 16384/16384 in -56 dB quiet room");
+
+    /* ANC_ADAPTIVE (adaptive_mode=true) scales FB & FF smoothly: -56 dB room -> ~80% FB,
+     * <= -68 dB silence -> ~55% FB, >= -46 dB transit surge -> 100% fast recovery. */
+    s40_smart_anc_dsp_set_adaptive_mode(&st, true);
+    feed_tone_4ch(&st, 80.0, 0.0022, 0.001, 0.0022, 0.001, 46875u * 2u, true, false, &out);
+    CHECK_TRUE(out.quiet_room_active && out.eff_lfb_q14 > 11500u && out.eff_lfb_q14 < 14500u &&
+               out.eff_lff_q14 > 15200u && out.eff_lff_q14 < 16384u,
+               "ANC_ADAPTIVE scales FB (~80%) & FF cleanly in -56 dB room");
     feed_tone_4ch(&st, 2000.0, 0.05, 0.05, 0.05, 0.05, 46875u * 2u, true, false, &out);
-    CHECK_TRUE(out.quiet_room_active && out.eff_lfb_q14 < 6500u, "Quiet/HF-only scales FB down");
-    feed_tone_4ch(&st, 70.0, 0.25, 0.25, 0.25, 0.25, 46875u / 4u, true, false, &out);
-    CHECK_TRUE(!out.quiet_room_active && out.eff_lfb_q14 > 14500u, "LF surge recovers FB fast");
+    CHECK_TRUE(out.quiet_room_active && out.eff_lfb_q14 >= 8800u && out.eff_lfb_q14 < 10500u,
+               "ANC_ADAPTIVE settles near quiet_min_fb_pct (55%) when LF <= -68 dB");
+    feed_tone_4ch(&st, 70.0, 0.02, 0.02, 0.02, 0.02, 46875u / 4u, true, false, &out);
+    CHECK_TRUE(!out.quiet_room_active && out.eff_lfb_q14 > 15200u && out.eff_lff_q14 > 16000u,
+               "ANC_ADAPTIVE LF transit surge (>= -46 dB) recovers FB & FF fast");
 }
 
 static void test_wind_and_hood_and_trans(void)
@@ -96,28 +115,41 @@ static void test_wind_and_hood_and_trans(void)
     feed_tone_4ch(&st, 80.0, 0.20, 0.05, 0.20, 0.05, 20000u, true, false, &out);
     CHECK_TRUE(!out.wind_mitigating, "Coherent LF does not trigger wind");
 
-    /* Anti-phase turbulent wind on FF only triggers wind mitigation */
-    feed_tone_4ch(&st, 80.0, 0.25, 0.0, -0.25, 0.0, 12000u, true, false, &out);
-    CHECK_TRUE(out.wind_mitigating && out.wind_level_pct > 50u && out.eff_lff_q14 < 8000u,
-               "Anti-phase FF excess triggers wind cut");
+    /* Realistic active-ANC wind with earcup bleed (fb_lf ~= 0.75 * ff_lf) triggers
+     * BOTH FF (-85%) and FB (-35%) mitigation in ANC and FF (-65%) in Transparency */
+    feed_tone_4ch(&st, 80.0, 0.04, 0.03, -0.04, 0.03, 12000u, true, false, &out);
+    CHECK_TRUE(out.wind_mitigating && out.wind_level_pct > 50u &&
+               out.eff_lff_q14 < 8000u && out.eff_lfb_q14 < 13500u,
+               "Realistic active-ANC wind (fb=0.75*ff) attenuates both FF and FB");
+    s40_smart_anc_dsp_process_4ch(&st, NULL, NULL, NULL, NULL, 64u, false, true, &out);
+    CHECK_TRUE(out.eff_lff_q14 < 10000u && out.eff_lfb_q14 == 0u,
+               "Active wind attenuates Transparency FF gain cleanly");
 
-    /* Release over ~650 ms silence */
+    /* Release over ~750 ms silence */
     feed_tone_4ch(&st, 80.0, 0.0, 0.0, 0.0, 0.0, 35000u, true, false, &out);
     CHECK_TRUE(!out.wind_mitigating, "Wind releases after hysteresis");
 
-    /* Hood impulse bursts (300..4000 Hz) on FF with quiet FB */
+    /* Realistic active-ANC hood impulse bursts (fb_hood ~= 0.70 * ff_hood) trigger
+     * FF attenuation (-70%) with hood_cut_db == 0 (no FF biquad overwrite) & Trans cut */
     int16_t lff[256], lfb[256], rff[256], rfb[256];
-    memset(lfb, 0, sizeof(lfb)); memset(rfb, 0, sizeof(rfb));
     for (int blk = 0; blk < 60; blk++) {
         for (size_t i = 0u; i < 256u; i++) {
-            double env = ((i % 64u) < 8u) ? 0.50 : 0.02;
+            double env = ((i % 64u) < 8u) ? 0.12 : 0.005;
             double s = env * sin(2.0 * PI_D * 2200.0 * (double)i / (double)S40_SMART_ANC_FS_HZ);
             lff[i] = rff[i] = f2s16(s);
+            lfb[i] = rfb[i] = f2s16(0.70 * s);
         }
         s40_smart_anc_dsp_process_4ch(&st, lff, lfb, rff, rfb, 256u, true, false, &out);
     }
-    CHECK_TRUE(out.hood_mitigating && out.hood_cut_db < -2.0f && out.eff_lff_q14 < 14000u,
-               "Hood friction triggers attenuation & HF cut");
+    CHECK_TRUE(out.hood_mitigating && out.hood_cut_db == 0.0f && out.eff_lff_q14 < 11000u,
+               "Realistic hood friction (fb=0.70*ff) attenuates FF without FF biquad overwrite");
+    s40_smart_anc_dsp_process_4ch(&st, NULL, NULL, NULL, NULL, 64u, false, true, &out);
+    CHECK_TRUE(out.eff_lff_q14 < 12000u && out.eff_lfb_q14 == 0u,
+               "Active hood friction attenuates Transparency FF gain");
+
+    /* Release hood over silence before checking clean unattenuated Transparency profiles */
+    feed_tone_4ch(&st, 2200.0, 0.0, 0.0, 0.0, 0.0, 46875u, true, false, &out);
+    CHECK_TRUE(!out.hood_mitigating, "Hood releases after hysteresis");
 
     /* Transparency profiles & off */
     cfg.trans_profile = S40_TRANS_VOICE_BOOST; s40_smart_anc_dsp_set_cfg(&st, &cfg);
@@ -134,7 +166,7 @@ static void test_hum_tracker_and_speak_to_chat(void)
 {
     s40_smart_anc_cfg_t cfg; s40_smart_anc_dsp_t st; s40_smart_anc_out_t out;
     s40_smart_anc_dsp_cfg_defaults(&cfg);
-    cfg.hum_interval_ms = 80u; cfg.hum_max_boost_db_x10 = 45u; cfg.hum_q_x10 = 70u;
+    cfg.hum_en = 1u; cfg.hum_interval_ms = 80u; cfg.hum_max_boost_db_x10 = 45u; cfg.hum_q_x10 = 70u;
     cfg.speak_to_chat_en = 1u; cfg.speak_hold_s = 2u;
     s40_smart_anc_dsp_init(&st, &cfg);
 
@@ -160,9 +192,9 @@ static void test_hum_tracker_and_speak_to_chat(void)
     feed_tone_4ch(&st, 220.0, 0.0, 0.25, 0.0, 0.25, 1172u, true, false, &out);
     CHECK_TRUE(!out.speak_active, "Short FB tap does not trigger speak-to-chat");
 
-    /* Sustained voiced occlusion FB >> FF (300 ms) triggers, FF speech slides hold, silence releases */
+    /* Sustained voiced occlusion FB >> FF (300 ms) triggers, own voice in Transparency slides hold, silence releases */
     feed_tone_4ch(&st, 220.0, 0.01, 0.20, 0.01, 0.20, 14000u, true, false, &out); CHECK_TRUE(out.speak_active, "Sustained FB occlusion triggers speak-to-chat");
-    feed_tone_4ch(&st, 220.0, 0.06, 0.0, 0.06, 0.0, 46875u * 2u + 8000u, false, true, &out); CHECK_TRUE(out.speak_active, "Ongoing FF speech slides Transparency hold");
+    feed_tone_4ch(&st, 220.0, 0.10, 0.25, 0.10, 0.25, 46875u * 2u + 8000u, false, true, &out); CHECK_TRUE(out.speak_active, "Ongoing own speech (FB > 1.45*ratio*FF) slides Transparency hold");
     feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u * 2u + 5000u, false, true, &out); CHECK_TRUE(!out.speak_active, "Speak-to-chat releases after hold");
     s40_smart_anc_dsp_set_media_level(&st, 28000u);
     feed_tone_4ch(&st, 220.0, 0.025, 0.14, 0.025, 0.14, 14000u, true, false, &out); CHECK_TRUE(!out.speak_active, "Loud media +12dB EQ leakage does not self-trigger");
@@ -180,7 +212,88 @@ static void test_hum_tracker_and_speak_to_chat(void)
         s40_smart_anc_dsp_process_4ch(&st, zff, m_lfb, zff, m_rfb, 256u, true, false, &out);
     }
     CHECK_TRUE(!out.speak_active, "85% sens head-shake + earpad friction does not trigger");
-    feed_tone_4ch(&st, 220.0, 0.01, 0.10, 0.01, 0.10, 14000u, true, false, &out); CHECK_TRUE(out.speak_active, "85% sens coherent speech still triggers speak-to-chat"); }
+    feed_tone_4ch(&st, 220.0, 0.01, 0.10, 0.01, 0.10, 14000u, true, false, &out); CHECK_TRUE(out.speak_active, "85% sens coherent speech still triggers speak-to-chat");
+
+    /* Reset to default 50% sensitivity and verify 1-earcup rub rejection + 80-deg phase-asymmetric speech trigger */
+    feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u * 2u + 5000u, false, true, &out);
+    cfg.speak_sens = 50u;
+    s40_smart_anc_dsp_set_cfg(&st, &cfg);
+    feed_tone_4ch(&st, 215.0, 0.005, 0.15, 0.005, 0.01, 16000u, true, false, &out);
+    CHECK_TRUE(!out.speak_active, "Single-earcup rub/scratch rejected by binaural envelope balance");
+
+    int16_t p_ff[256], p_lfb[256], p_rfb[256];
+    const double phase_80deg = (80.0 * PI_D) / 180.0;
+    for (uint32_t s = 0u; s < 16000u; ) {
+        for (size_t i = 0u; i < 256u; i++, s++) {
+            const double w = 2.0 * PI_D * 215.0 * (double)s / (double)S40_SMART_ANC_FS_HZ;
+            p_ff[i]  = f2s16(0.008 * sin(w));
+            p_lfb[i] = f2s16(0.055 * sin(w));
+            p_rfb[i] = f2s16(0.050 * sin(w + phase_80deg));
+        }
+        s40_smart_anc_dsp_process_4ch(&st, p_ff, p_lfb, p_ff, p_rfb, 256u, true, false, &out);
+    }
+    CHECK_TRUE(out.speak_active, "50% sens 80-deg phase-asymmetric normal speech triggers speak-to-chat");
+
+    /* Steady ambient room/HVAC noise (-38 dBFS) must NOT hold Transparency open past hold_s */
+    feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u * 2u + 5000u, false, true, &out);
+    CHECK_TRUE(!out.speak_active, "Reset speak_active before ambient HVAC linger test");
+    /* Establish steady ambient room noise (~0.012 RMS on FF, low FB) while in ANC */
+    feed_tone_4ch(&st, 220.0, 0.012, 0.002, 0.012, 0.002, 46875u, true, false, &out);
+    CHECK_TRUE(!out.speak_active, "Steady ambient HVAC noise does not trigger speak-to-chat");
+    /* User speaks briefly -> triggers Transparency */
+    feed_tone_4ch(&st, 220.0, 0.015, 0.12, 0.015, 0.12, 16000u, true, false, &out);
+    CHECK_TRUE(out.speak_active, "Speech over ambient HVAC triggers speak-to-chat");
+    /* User stops speaking, same ambient HVAC continues in Transparency -> must release after 2s */
+    feed_tone_4ch(&st, 220.0, 0.012, 0.002, 0.012, 0.002, 46875u * 2u + 8000u, false, true, &out);
+    CHECK_TRUE(!out.speak_active, "Ambient HVAC noise does not linger Speak-to-Chat past hold_s");
+
+    /* #272 regression: speak_sens=100% with Transparency speaker->FB coupling (ff~-37 dBFS, fb=0.95*ff)
+     * must cleanly exit Transparency after speak_hold_s + 0.5 s and must NOT re-trigger in Transparency. */
+    cfg.speak_sens = 100u;
+    cfg.speak_hold_s = 2u;
+    s40_smart_anc_dsp_set_cfg(&st, &cfg);
+    feed_tone_4ch(&st, 220.0, 0.010, 0.120, 0.010, 0.120, 14000u, true, false, &out);
+    CHECK_TRUE(out.speak_active, "100% sens own speech triggers speak-to-chat in ANC");
+    feed_tone_4ch(&st, 220.0, 0.014, 0.0133, 0.014, 0.0133, 46875u * 2u + 23438u, false, true, &out);
+    CHECK_TRUE(!out.speak_active, "100% sens Transparency speaker->FB coupling exits after hold_s + 0.5s");
+    feed_tone_4ch(&st, 220.0, 0.040, 0.038, 0.040, 0.038, 46875u, false, true, &out);
+    CHECK_TRUE(!out.speak_active, "100% sens loud ambient/coupling in Transparency cannot re-trigger onset");
+
+    /* #289 (1): S40 +5 dB Transparency coupling (fb_talk = 1.6 * ff_talk) exits cleanly at speak_hold_s */
+    feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u, true, false, &out);
+    feed_tone_4ch(&st, 220.0, 0.010, 0.120, 0.010, 0.120, 14000u, true, false, &out);
+    CHECK_TRUE(out.speak_active, "#289(1): trigger Speak-to-Chat before S40 +5 dB coupling test");
+    feed_tone_4ch(&st, 620.0, 0.030, 0.048, 0.030, 0.048, 46875u * 2u + 6000u, false, true, &out);
+    CHECK_TRUE(!out.speak_active, "#289(1): S40 +5 dB Transparency coupling (fb=1.6*ff) exits at hold_s");
+
+    /* #289 (2): Single-subblock transients do NOT reset Transparency hold countdown */
+    feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u, true, false, &out);
+    feed_tone_4ch(&st, 220.0, 0.010, 0.120, 0.010, 0.120, 14000u, true, false, &out);
+    CHECK_TRUE(out.speak_active, "#289(2): trigger Speak-to-Chat before transient burst test");
+    for (int rep = 0; rep < 12; rep++) {
+        feed_tone_4ch(&st, 220.0, 0.080, 0.300, 0.080, 0.300, 128u, false, true, &out);
+        feed_tone_4ch(&st, 220.0, 0.005, 0.007, 0.005, 0.007, 9247u, false, true, &out);
+    }
+    CHECK_TRUE(!out.speak_active, "#289(2): periodic single-subblock transients do NOT reset hold timer");
+
+    /* #289 (3): Active media playback + bleed in Transparency still exits cleanly */
+    s40_smart_anc_dsp_set_media_level(&st, 20000u);
+    feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u, true, false, &out);
+    feed_tone_4ch(&st, 220.0, 0.080, 0.250, 0.080, 0.250, 14000u, true, false, &out);
+    CHECK_TRUE(out.speak_active, "#289(3): trigger Speak-to-Chat over active media");
+    feed_tone_4ch(&st, 220.0, 0.025, 0.075, 0.025, 0.075, 46875u * 2u + 8000u, false, true, &out);
+    CHECK_TRUE(!out.speak_active, "#289(3): active media bleed in Transparency exits cleanly at hold_s");
+    s40_smart_anc_dsp_set_media_level(&st, 0u);
+
+    /* #289 (4): s40_smart_anc_dsp_advance_idle exits cleanly when DMA yields 0 frames */
+    feed_tone_4ch(&st, 220.0, 0.0, 0.0, 0.0, 0.0, 46875u, true, false, &out);
+    feed_tone_4ch(&st, 220.0, 0.010, 0.120, 0.010, 0.120, 14000u, true, false, &out);
+    CHECK_TRUE(out.speak_active, "#289(4): trigger Speak-to-Chat before 0-frame DMA idle test");
+    for (int step = 0; step < 25; step++) {
+        s40_smart_anc_dsp_advance_idle(&st, 0.10f, true, &out);
+    }
+    CHECK_TRUE(!out.speak_active, "#289(4): advance_idle exits cleanly when DMA produces 0 frames");
+}
 
 static void test_fit_calib_and_stage1_peq(void)
 {

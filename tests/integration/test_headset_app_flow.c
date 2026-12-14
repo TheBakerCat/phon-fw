@@ -24,6 +24,7 @@
 #include "s40/services/anc_mgr.h"
 #include "s40/services/audio_router.h"
 #include "s40/services/bt_audio_mgr.h"
+#include "s40/services/ecosystem.h"
 #include "s40/services/ota_dualbank.h"
 #include "s40/services/smart_sleep.h"
 #include "s40/services/usb_console.h"
@@ -191,15 +192,25 @@ int main(void)
     CHECK(send_gatt(2u, S40_OP_GET_CUE_CONFIG, NULL, 0u, rsp, &rlen) == 0 && rsp[9] == 75u,
           "GET_CUE_CONFIG verified vol_pct=75");
 
-    /* 5. PB01 [ANC] button press -> cycles OFF -> ON + plays S40_CUE_ANC_ON */
-    s40_sim_adc_set_adkey_raw(455u); /* Measured ANC button */
-    s40_sim_advance_ms(20u);
-    s40_app_tick();
-    s40_sim_adc_set_adkey_raw(S40_ADKEY_MAX_ADC);
-    s40_sim_advance_ms(20u);
-    s40_app_tick();
+    /* 5. PB01 [ANC] button press -> cycles OFF -> ON -> TRANS -> ADAPTIVE -> OFF -> ON */
+    CHECK(s40_anc_get_wind_noise_cancel(), "ANC wind_noise_cancel defaults true");
+    key_tick(455u, 20u);
+    key_tick(S40_ADKEY_MAX_ADC, 20u);
     CHECK(s40_anc_get_mode() == S40_ANC_ON &&
           s40_cues_get_last_played() == S40_CUE_ANC_ON, "PB01 [ANC] -> ANC_ON + cue");
+    key_tick(455u, 20u); key_tick(S40_ADKEY_MAX_ADC, 20u);
+    CHECK(s40_anc_get_mode() == S40_ANC_TRANSPARENCY &&
+          s40_cues_get_last_played() == S40_CUE_ANC_TRANSPARENCY, "PB01 [ANC] -> TRANSPARENCY + cue");
+    key_tick(455u, 20u); key_tick(S40_ADKEY_MAX_ADC, 20u);
+    CHECK(s40_anc_get_mode() == S40_ANC_ADAPTIVE &&
+          s40_cues_get_last_played() == S40_CUE_ANC_ADAPTIVE, "PB01 [ANC] -> ADAPTIVE + cue");
+    key_tick(455u, 20u); key_tick(S40_ADKEY_MAX_ADC, 20u);
+    CHECK(s40_anc_get_mode() == S40_ANC_OFF &&
+          s40_cues_get_last_played() == S40_CUE_ANC_OFF &&
+          s40_anc_get_wind_noise_cancel(), "PB01 [ANC] -> OFF preserves wind_noise_cancel");
+    key_tick(455u, 20u); key_tick(S40_ADKEY_MAX_ADC, 20u);
+    CHECK(s40_anc_get_mode() == S40_ANC_ON &&
+          s40_cues_get_last_played() == S40_CUE_ANC_ON, "PB01 [ANC] wraps back to ANC_ON");
 
     key_tick(2u, 20u);
     key_tick(1023u, 20u);
@@ -399,6 +410,42 @@ int main(void)
     s40_sim_advance_ms(3100u);
     s40_app_tick();
     CHECK(s40_sim_did_enter_hard_poweroff(), "Subsequent 3s Power hold powers off cleanly");
+
+    /* 12. Ecosystem Find-My normal-boot & persist round-trip check */
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(10u);
+    s40_sim_adc_set_adkey_raw(S40_ADKEY_MAX_ADC);
+    s40_sim_adc_set_vbat_vbg(240u, 200u);
+    s40_sim_icm_configure_chip(S40_IMU_WHOAMI_ICM42607P, 37, -1);
+    s40_early_boot();
+    CHECK(s40_app_init() == 0, "Cold boot for Find-My check succeeded");
+    CHECK(!s40_ecosystem_findmy_is_burst_active() &&
+          !s40_ecosystem_findmy_should_reenter_soff(),
+          "Normal boot does not arm Find-My silent burst or soff re-entry");
+    CHECK(s40_cues_get_last_played() == S40_CUE_POWER_ON,
+          "Normal boot plays S40_CUE_POWER_ON");
+    uint8_t apple_key[S40_ECO_FM_APPLE_KEY_LEN];
+    for (unsigned i = 0u; i < S40_ECO_FM_APPLE_KEY_LEN; ++i) {
+        apple_key[i] = (uint8_t)(0xA0u + i);
+    }
+    CHECK(s40_ecosystem_findmy_set_key(S40_ECO_FM_NET_APPLE, apple_key,
+                                       S40_ECO_FM_APPLE_KEY_LEN) == S40_OK,
+          "Load 28B Apple Find-My key");
+    CHECK(s40_ecosystem_findmy_set_beacon_cfg(
+              (uint8_t)(S40_ECO_FM_FLAG_APPLE_EN | S40_ECO_FM_FLAG_PERIODIC_WAKE),
+              120u, 8u, -4, 30u) == S40_OK,
+          "Configure Find-My periodic wake 120s / 8s burst");
+    s40_eco_persist_blob_t blob;
+    s40_ecosystem_export_persist(&blob);
+    CHECK(s40_ecosystem_init() == S40_OK, "Re-init ecosystem");
+    CHECK(s40_ecosystem_import_persist(&blob) == S40_OK, "Import Find-My persist blob");
+    s40_eco_findmy_state_t fm_st;
+    s40_ecosystem_findmy_get_state(&fm_st);
+    CHECK((fm_st.flags & (S40_ECO_FM_FLAG_APPLE_EN | S40_ECO_FM_FLAG_PERIODIC_WAKE)) ==
+              (S40_ECO_FM_FLAG_APPLE_EN | S40_ECO_FM_FLAG_PERIODIC_WAKE) &&
+          fm_st.wake_interval_s == 120u && fm_st.burst_s == 8u &&
+          fm_st.tx_dbm == -4 && fm_st.rot_min == 30u,
+          "Find-My periodic wake & burst_s survived persist round-trip");
 
     printf("PASS: test_headset_app_flow\n");
     return 0;
