@@ -26,6 +26,8 @@ void phon_br50_a2dp_hold_for_fit(bool hold);
 void phon_br50_a2dp_hold_for_uac(bool hold);
 void phon_br50_a2dp_hold_for_lea(bool hold);
 void phon_br50_bt_emit_event(phon_bt_event_id_t event, uint32_t value);
+void phon_br50_bt_drain_muted_a2dp_peers(const uint8_t *active_peer);
+void phon_br50_bt_try_multipoint_auto_return(const uint8_t *stopped_peer);
 
 struct jlstream;
 void phon_br50_a2dp_report_format(const struct jlstream *stream);

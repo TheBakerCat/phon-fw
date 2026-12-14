@@ -321,6 +321,11 @@ void phon_br50_a2dp_handle_message(const int *message)
     case PHON_A2DP_STOP:
         if (same_resume || (!addressed && peers <= 1u)) { g_a2dp.pending_resume = false; }
         if (same_peer || (!addressed && peers <= 1u)) { a2dp_close("media_stop"); }
+        if ((value != 0u || same_peer) && !g_a2dp.requested &&
+            !g_a2dp.held_for_call && !g_a2dp.held_for_fit &&
+            !g_a2dp.held_for_uac && !g_a2dp.held_for_lea) {
+            phon_br50_bt_try_multipoint_auto_return(addressed ? peer : NULL);
+        }
         break;
     case PHON_A2DP_DISCONNECT:
         if (same_resume || peers == 0u) { g_a2dp.pending_resume = false; }
@@ -330,6 +335,10 @@ void phon_br50_a2dp_handle_message(const int *message)
             g_has_last_media_peer = false;
         }
         if (addressed || peers == 0u) { phon_br50_hfp_disconnect(addressed ? peer : NULL); }
+        if (!g_a2dp.requested && !g_a2dp.held_for_call && !g_a2dp.held_for_fit &&
+            !g_a2dp.held_for_uac && !g_a2dp.held_for_lea) {
+            phon_br50_bt_try_multipoint_auto_return(addressed ? peer : NULL);
+        }
         phon_br50_bt_emit_event(PHON_BT_EVT_DISCONNECTED, value);
         break;
     case PHON_A2DP_LINK:
@@ -365,11 +374,18 @@ void phon_br50_a2dp_handle_message(const int *message)
 
 void phon_br50_a2dp_poll(uint32_t now_ms)
 {
+    static uint32_t s_last_bg_drain_ms;
     spin_lock(&g_a2dp_drop_lock);
     const unsigned drops = g_queue_drops;
     g_queue_drops = 0u;
     spin_unlock(&g_a2dp_drop_lock);
     if (drops != 0u) { phon_log("[PHON:A2DP dropped_events=%u]\n", drops); }
+    if ((g_a2dp.requested || g_a2dp.held_for_call || g_a2dp.held_for_fit ||
+         g_a2dp.held_for_uac || g_a2dp.held_for_lea) &&
+        (now_ms - s_last_bg_drain_ms) >= 40u) {
+        s_last_bg_drain_ms = now_ms;
+        phon_br50_bt_drain_muted_a2dp_peers(g_a2dp.requested ? g_a2dp.peer : NULL);
+    }
     if (!g_a2dp.requested || g_a2dp.started || (int32_t)(now_ms - g_a2dp.deadline_ms) < 0) { return; }
     if (g_a2dp.waiting_start) {
         if (g_a2dp.stream->state == STREAM_STA_START) {
