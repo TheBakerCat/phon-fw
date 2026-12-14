@@ -1,0 +1,205 @@
+name: Release Firmware
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Semantic firmware version (e.g. 0.1.0)"
+        required: false
+        default: "0.1.0-dev"
+
+permissions:
+  contents: write
+
+jobs:
+  verify-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build python3
+
+      - name: Run host CTest suite (ASan + UBSan) and Python tests
+        env:
+          CC: clang
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28 2>/dev/null || true
+          make test
+          python3 -m py_compile tools/*.py tests/*.py
+          python3 -m unittest discover -s tests -p "test_*.py" -v
+
+  build-s40-firmware:
+    needs: verify-host
+    runs-on: ubuntu-latest
+    env:
+      JIELI_SDK_REPO: https://gitlab.zh-jieli.com/ai_test/jl708n.git
+      JIELI_SDK_COMMIT: 3f47346bf098a499575980359fbff87a326b2343
+      DEFAULT_BASE_UFW_URL: https://ls-app-file.haylou.com/deviceProjectHeadset/update_s40_1030.ufw
+      DEFAULT_BASE_UFW_SHA256: af3d0f9e6abe6c05d72fdf1bc2e6c3175ee607bd07311ceaaeca88da2a59b92c
+    steps:
+      - name: Validate required OTA signing key secret
+        env:
+          PHON_OTA_KEY_HEX: ${{ secrets.PHON_OTA_KEY_HEX }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PHON_OTA_KEY_HEX:-}" ]; then
+            echo "::error::Missing required GitHub Secret PHON_OTA_KEY_HEX (64 hex chars = 32-byte ECDSA P-256 private scalar)."
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, pathlib, re
+          hex_key = os.environ["PHON_OTA_KEY_HEX"].strip().removeprefix("0x").removeprefix("0X")
+          if not re.fullmatch(r"[0-9a-fA-F]{64}", hex_key):
+              raise SystemExit("ERROR: PHON_OTA_KEY_HEX must be exactly 64 hex characters (32 bytes).")
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "ota-release.key"
+          out.write_bytes(bytes.fromhex(hex_key))
+          os.chmod(out, 0o600)
+          PY
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#v}"
+          else
+            VER="${{ inputs.version || '0.1.0-dev' }}"
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Install cross-build host utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates cmake curl ninja-build python3 xz-utils
+
+      - name: Cache JieLi pi32v2 toolchain
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/toolchain/jieli
+          key: jieli-toolchain-linux-v2.5.3
+
+      - name: Download JieLi pi32v2 toolchain
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        run: |
+          PI32V2_CACHE_DIR="${{ runner.temp }}/toolchain" bash tools/setup_toolchain.sh --no-docker
+
+      - name: Cache JieLi JL708N SDK
+        id: cache-sdk
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/jieli-jl708n/SDK
+          key: jieli-jl708n-sdk-${{ env.JIELI_SDK_COMMIT }}
+
+      - name: Fetch pinned JieLi JL708N SDK
+        if: steps.cache-sdk.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${{ runner.temp }}/jieli-jl708n"
+          git -C "${{ runner.temp }}/jieli-jl708n" init
+          git -C "${{ runner.temp }}/jieli-jl708n" remote add origin "${JIELI_SDK_REPO}"
+          git -C "${{ runner.temp }}/jieli-jl708n" fetch --depth 1 origin "${JIELI_SDK_COMMIT}"
+          git -C "${{ runner.temp }}/jieli-jl708n" checkout FETCH_HEAD
+
+      - name: Download and verify base S40 UFW template
+        env:
+          CUSTOM_BASE_UFW_URL: ${{ secrets.PHON_BASE_UFW_URL }}
+          CUSTOM_BASE_UFW_SHA256: ${{ secrets.PHON_BASE_UFW_SHA256 }}
+        run: |
+          set -euo pipefail
+          URL="${CUSTOM_BASE_UFW_URL:-$DEFAULT_BASE_UFW_URL}"
+          EXPECTED_SHA="${CUSTOM_BASE_UFW_SHA256:-$DEFAULT_BASE_UFW_SHA256}"
+          OUT="${{ runner.temp }}/base_s40.ufw"
+          curl -fsSL "$URL" -o "$OUT"
+          ACTUAL_SHA="$(sha256sum "$OUT" | awk '{print $1}')"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Base UFW SHA-256 mismatch: got $ACTUAL_SHA, expected $EXPECTED_SHA"
+            exit 1
+          fi
+          echo "Verified base S40 UFW template ($ACTUAL_SHA)"
+
+      - name: Build Phon S40 (JL7083F6 / br50) ELF, UFW, and PHONOTA
+        run: |
+          set -euo pipefail
+          ulimit -n 65536 2>/dev/null || true
+          export PHON_TOOLCHAIN_DIR="${{ runner.temp }}/toolchain/jieli/pi32v2"
+          export PHON_BASE_UFW="${{ runner.temp }}/base_s40.ufw"
+          export PHON_OTA_KEY_FILE="${{ runner.temp }}/ota-release.key"
+          export PHON_FW_VERSION="${{ steps.meta.outputs.version }}"
+          export JIELI_BR50_SDK_DIR="${{ runner.temp }}/jieli-jl708n/SDK"
+          cmake -S . -B build-br50 -GNinja \
+            -DS40_TARGET_BR50=ON \
+            -DS40_LDAC_BENCH=ON \
+            -DS40_AUDIO_TRACE=OFF \
+            -DPHON_FW_VERSION="${{ steps.meta.outputs.version }}" \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/pi32v2-toolchain.cmake \
+            -DJIELI_BR50_SDK_DIR="${JIELI_BR50_SDK_DIR}"
+          cmake --build build-br50
+
+      - name: Verify UFW, P-256 PHONOTA signature, and linker invariants
+        run: |
+          set -euo pipefail
+          KEY_FILE="${{ runner.temp }}/ota-release.key"
+          python3 tools/verify_phon_ufw.py --signing-key-file "$KEY_FILE" build-br50/phon_s40.ufw
+          python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("build-br50/phon-fw-jl708n.map").read_text(errors="replace")
+          m = re.search(r"_MALLOC_SIZE\s*=\s*0x([0-9a-fA-F]+)", text)
+          assert m, "_MALLOC_SIZE symbol not found in linker map"
+          malloc_size = int(m.group(1), 16)
+          print(f"_MALLOC_SIZE = 0x{malloc_size:x} ({malloc_size} B)")
+          assert malloc_size >= 225280, f"_MALLOC_SIZE too small: {malloc_size} < 225280"
+          assert "gptimer.c.o" not in text, "Unexpected gptimer.c.o linked in BR50 firmware"
+          PY
+
+      - name: Stage release artifacts and SHA-256 checksums
+        run: |
+          set -euo pipefail
+          VER="${{ steps.meta.outputs.version }}"
+          KEY_FILE="${{ runner.temp }}/ota-release.key"
+          mkdir -p dist
+          cp build-br50/phon_s40.ufw "dist/phon-s40-${VER}.ufw"
+          cp build-br50/phon_s40.phonota "dist/phon-s40-${VER}.phonota"
+          cp build-br50/phon-fw-jl708n.elf "dist/phon-fw-jl708n-${VER}.elf"
+          python3 tools/pack_phon_fw.py --signing-key-file "$KEY_FILE" --print-pubkey > "dist/phon-s40-${VER}-ota-pubkey.hex"
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Clean up temporary signing key
+        if: always()
+        run: rm -f "${{ runner.temp }}/ota-release.key"
+
+      - name: Upload firmware build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: phon-fw-s40-${{ steps.meta.outputs.version }}
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            ## Phon S40 (JL7083F6 / br50) Firmware `${{ steps.meta.outputs.tag }}`
+
+            ### Artifacts
+            - `phon-s40-${{ steps.meta.outputs.version }}.ufw` — Full dual-bank JLUFW v4 package (`preserve_ancif=True`, factory ANC calibration preserved) for initial install / USB flashing.
+            - `phon-s40-${{ steps.meta.outputs.version }}.phonota` — Signed passive-bank BLE GATT OTA image (NIST P-256 ECDSA verified).
+            - `phon-fw-jl708n-${{ steps.meta.outputs.version }}.elf` — Linked `pi32v2` ELF with symbols for crash decoding.
+            - `phon-s40-${{ steps.meta.outputs.version }}-ota-pubkey.hex` — Embedded 64-byte P-256 OTA verification public key (`X||Y`).
+            - `SHA256SUMS.txt` — SHA-256 checksums for all artifacts.

@@ -583,6 +583,12 @@ elseif(DEFINED ENV{PHON_BASE_UFW} AND EXISTS "$ENV{PHON_BASE_UFW}")
 elseif(EXISTS "/ws/base.ufw")
     set(S40_BASE_UFW_ARGS --base-ufw "/ws/base.ufw")
 endif()
+set(S40_FW_VERSION "0.1.0")
+if(DEFINED PHON_FW_VERSION AND NOT "${PHON_FW_VERSION}" STREQUAL "")
+    set(S40_FW_VERSION "${PHON_FW_VERSION}")
+elseif(DEFINED ENV{PHON_FW_VERSION} AND NOT "$ENV{PHON_FW_VERSION}" STREQUAL "")
+    set(S40_FW_VERSION "$ENV{PHON_FW_VERSION}")
+endif()
 set(S40_LZ4_PACKET_SRC "${JIELI_SDK_ROOT}/cpu/br50/tools/lz4_packet")
 set(S40_LZ4_PACKET_BIN "${CMAKE_CURRENT_BINARY_DIR}/lz4_packet")
 add_custom_command(
@@ -613,6 +619,7 @@ add_custom_command(
             --app-bin "${S40_APP_BIN}"
             --p11-bin "${JIELI_SDK_ROOT}/cpu/br50/tools/p11_code.bin"
             --stream-bin "${CMAKE_CURRENT_SOURCE_DIR}/assets/stream.bin"
+            --fw-version "${S40_FW_VERSION}"
             --output-dir "${CMAKE_CURRENT_BINARY_DIR}"
             --output-ufw "${S40_OUT_UFW}"
             --output-ota "${S40_OUT_OTA}"

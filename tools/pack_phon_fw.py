@@ -988,7 +988,8 @@ def merge_custom_bank_into_dump(
 # CLI Entrypoint
 # =============================================================================
 def parse_version_u32(ver_str: str) -> int:
-    parts = [int(x, 0) for x in ver_str.strip().lstrip("vV").split(".")]
+    core = ver_str.strip().lstrip("vV").split("-", 1)[0].split("+", 1)[0]
+    parts = [int(x, 0) for x in core.split(".") if x]
     while len(parts) < 3:
         parts.append(0)
     return ((parts[0] & 0xFF) << 16) | ((parts[1] & 0xFF) << 8) | (parts[2] & 0xFF)
