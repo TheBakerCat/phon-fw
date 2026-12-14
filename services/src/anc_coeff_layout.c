@@ -1,6 +1,6 @@
 /* Validate the packed factory hybrid ANC scene before using SDK coefficient readers. */
-#include "s40/services/anc_mgr.h"
-#include "s40/hal/types.h"
+#include "phon/services/anc_mgr.h"
+#include "phon/hal/types.h"
 
 #include <string.h>
 
@@ -35,19 +35,19 @@ static bool valid_filter(const uint8_t *p)
            frequency > 0.0f && frequency < 187500.0f && q > 0.0f;
 }
 
-int s40_anc_check_coeff_layout(const uint8_t *payload, size_t len, s40_anc_coeff_layout_t *layout)
+int phon_anc_check_coeff_layout(const uint8_t *payload, size_t len, phon_anc_coeff_layout_t *layout)
 {
     const size_t data_start = ANC_HEADER_BYTES + ANC_SEGMENTS * ANC_ENTRY_BYTES;
-    if (layout == NULL) { return S40_ERR_ARG; }
-    *layout = (s40_anc_coeff_layout_t){ .scene = 0u };
-    if (payload == NULL || len < data_start) { return S40_ERR_ARG; }
+    if (layout == NULL) { return PHON_ERR_ARG; }
+    *layout = (phon_anc_coeff_layout_t){ .scene = 0u };
+    if (payload == NULL || len < data_start) { return PHON_ERR_ARG; }
     const uint16_t scene = read_u16(payload + 4u);
     if (read_u16(payload) != ANC_SCENE_VERSION || read_u16(payload + 2u) != 1u ||
         scene != ANC_NORMAL_SCENE || read_u16(payload + 6u) != ANC_SEGMENTS) {
-        return S40_ERR_NOSUP;
+        return PHON_ERR_NOSUP;
     }
 
-    s40_anc_coeff_layout_t validated = { .scene = scene, .sections = {{0}} };
+    phon_anc_coeff_layout_t validated = { .scene = scene, .sections = {{0}} };
     const uint8_t *data = payload + data_start;
     const size_t data_size = len - data_start;
     size_t used = 0u;
@@ -59,26 +59,26 @@ int s40_anc_check_coeff_layout(const uint8_t *payload, size_t len, s40_anc_coeff
         const unsigned slot = id - (ear == 0u ? 0x06u : 0x16u);
         const size_t offset = read_u16(entry + 2u);
         const size_t size = read_u16(entry + 4u);
-        if (slot >= 8u || offset != used || size > data_size - used) { return S40_ERR_ARG; }
+        if (slot >= 8u || offset != used || size > data_size - used) { return PHON_ERR_ARG; }
         const uint16_t bit = (uint16_t)(1u << (ear * 8u + slot));
-        if ((seen & bit) != 0u) { return S40_ERR_ARG; }
+        if ((seen & bit) != 0u) { return PHON_ERR_ARG; }
         seen |= bit;
         if (slot < 4u) {
             if (size == 0u || size % ANC_FILTER_BYTES != 0u ||
-                size / ANC_FILTER_BYTES > ANC_MAX_ORDER) { return S40_ERR_ARG; }
+                size / ANC_FILTER_BYTES > ANC_MAX_ORDER) { return PHON_ERR_ARG; }
             for (size_t off = 0u; off < size; off += ANC_FILTER_BYTES) {
-                if (!valid_filter(data + offset + off)) { return S40_ERR_ARG; }
+                if (!valid_filter(data + offset + off)) { return PHON_ERR_ARG; }
             }
             validated.sections[ear][slot] = (uint8_t)(size / ANC_FILTER_BYTES);
             validated.filters[ear][slot] = data + offset;
         } else {
             if (size != sizeof(float) || !read_float(data + offset, &validated.gain[ear][slot - 4u])) {
-                return S40_ERR_ARG;
+                return PHON_ERR_ARG;
             }
         }
         used += size;
     }
-    if (used != data_size) { return S40_ERR_ARG; }
+    if (used != data_size) { return PHON_ERR_ARG; }
     *layout = validated;
-    return S40_OK;
+    return PHON_OK;
 }

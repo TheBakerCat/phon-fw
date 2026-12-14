@@ -2,7 +2,7 @@
  * tests/unit/test_phon_audio_graph.c — Phon Audio Graph & SPSC Ring Unit Tests
  */
 
-#include "s40/dsp/phon_audio_graph.h"
+#include "phon/dsp/phon_audio_graph.h"
 
 #include <assert.h>
 #include <math.h>

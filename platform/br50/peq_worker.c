@@ -17,26 +17,26 @@ static struct {
     struct stream_thread *thread;
     struct stream_iport *port;
     struct stream_frame *frame;
-#ifdef S40_AUDIO_TRACE
-    struct s40_peq_job_timing timing;
+#ifdef PHON_AUDIO_TRACE
+    struct phon_peq_job_timing timing;
 #endif
     int delay;
     enum peq_slot_state state;
     bool created;
     bool stopping;
     bool wake_closed;
-    s40_eq_worker_diag_t diag;
+    phon_eq_worker_diag_t diag;
 } g_worker;
 
 extern int jlstream_get_frame_time(const struct stream_fmt *fmt, const struct stream_frame *frame);
 
-#ifdef S40_AUDIO_TRACE
+#ifdef PHON_AUDIO_TRACE
 static void observe_dac(void)
 {
-    if (!s40_audio_profile_ready() || !audio_dac_is_working(&dac_hdl)) { return; }
+    if (!phon_audio_profile_ready() || !audio_dac_is_working(&dac_hdl)) { return; }
     const int frames = audio_dac_buffered_frames(&dac_hdl);
-    s40_br50_balance_point(frames);
-    s40_graph_trace_dac(frames);
+    phon_br50_balance_point(frames);
+    phon_graph_trace_dac(frames);
 }
 #endif
 
@@ -55,11 +55,11 @@ static void peq_task(void *argument)
         g_worker.diag.cores |= 1u << current_cpu_id();
         local_irq_enable();
 
-        struct s40_peq_job_timing timing = { .jobs = 0u };
-        s40_peq_process_frame(frame, false, &timing);
+        struct phon_peq_job_timing timing = { .jobs = 0u };
+        phon_peq_process_frame(frame, false, &timing);
 
         local_irq_disable();
-#ifdef S40_AUDIO_TRACE
+#ifdef PHON_AUDIO_TRACE
         g_worker.timing = timing;
 #endif
         g_worker.state = PEQ_READY;
@@ -72,27 +72,27 @@ static void peq_task(void *argument)
     }
 }
 
-int s40_hal_eq_worker_set(bool enabled)
+int phon_hal_eq_worker_set(bool enabled)
 {
-    if (g_worker.stream != NULL) { return S40_ERR_BUSY; }
+    if (g_worker.stream != NULL) { return PHON_ERR_BUSY; }
     if (enabled && !g_worker.created) {
-        if (os_sem_create(&g_worker.work, 0) != 0) { return S40_ERR_IO; }
+        if (os_sem_create(&g_worker.work, 0) != 0) { return PHON_ERR_IO; }
         if (os_sem_create(&g_worker.idle, 0) != 0) {
             os_sem_del(&g_worker.work, 0);
-            return S40_ERR_IO;
+            return PHON_ERR_IO;
         }
-        if (task_create(peq_task, NULL, "s40_peq") != 0) {
+        if (task_create(peq_task, NULL, "phon_peq") != 0) {
             os_sem_del(&g_worker.idle, 0);
             os_sem_del(&g_worker.work, 0);
-            return S40_ERR_IO;
+            return PHON_ERR_IO;
         }
         g_worker.created = true;
     }
     g_worker.diag.enabled = enabled;
-    return S40_OK;
+    return PHON_OK;
 }
 
-void s40_hal_eq_worker_diag(s40_eq_worker_diag_t *out)
+void phon_hal_eq_worker_diag(phon_eq_worker_diag_t *out)
 {
     local_irq_disable();
     *out = g_worker.diag;
@@ -101,7 +101,7 @@ void s40_hal_eq_worker_diag(s40_eq_worker_diag_t *out)
     local_irq_enable();
 }
 
-void s40_peq_worker_bind(struct jlstream *stream)
+void phon_peq_worker_bind(struct jlstream *stream)
 {
     local_irq_disable();
     g_worker.stream = stream;
@@ -109,14 +109,14 @@ void s40_peq_worker_bind(struct jlstream *stream)
     local_irq_enable();
 }
 
-void s40_peq_worker_graph_state(const struct jlstream *stream, int started)
+void phon_peq_worker_graph_state(const struct jlstream *stream, int started)
 {
     local_irq_disable();
     if (g_worker.stream == stream) { g_worker.wake_closed = started == 0; }
     local_irq_enable();
 }
 
-void s40_peq_worker_stop(struct stream_iport *port)
+void phon_peq_worker_stop(struct stream_iport *port)
 {
     local_irq_disable();
     if (g_worker.port != port || port == NULL) {
@@ -141,7 +141,7 @@ void s40_peq_worker_stop(struct stream_iport *port)
     if (frame != NULL) { jlstream_free_frame(frame); }
 }
 
-void s40_peq_worker_unbind(struct jlstream *stream)
+void phon_peq_worker_unbind(struct jlstream *stream)
 {
     local_irq_disable();
     if (g_worker.stream != stream) {
@@ -151,13 +151,13 @@ void s40_peq_worker_unbind(struct jlstream *stream)
     g_worker.wake_closed = true;
     struct stream_iport *port = g_worker.port;
     local_irq_enable();
-    s40_peq_worker_stop(port);
+    phon_peq_worker_stop(port);
     local_irq_disable();
     g_worker.stream = NULL;
     local_irq_enable();
 }
 
-bool s40_peq_worker_offer(struct stream_iport *iport, struct stream_note *note)
+bool phon_peq_worker_offer(struct stream_iport *iport, struct stream_note *note)
 {
     local_irq_disable();
     if (g_worker.port == iport && note->stream != g_worker.stream) {
@@ -174,8 +174,8 @@ bool s40_peq_worker_offer(struct stream_iport *iport, struct stream_note *note)
     if (!g_worker.stopping && !g_worker.wake_closed && g_worker.state == PEQ_EMPTY) {
         struct stream_frame *frame = jlstream_pull_frame(iport, note);
         if (frame != NULL) {
-#ifdef S40_AUDIO_TRACE
-            s40_br50_balance_pcm(S40_BALANCE_PEQ_IN, frame, &iport->prev->fmt);
+#ifdef PHON_AUDIO_TRACE
+            phon_br50_balance_pcm(PHON_BALANCE_PEQ_IN, frame, &iport->prev->fmt);
 #endif
             g_worker.port = iport;
             g_worker.thread = note->thread;
@@ -187,50 +187,50 @@ bool s40_peq_worker_offer(struct stream_iport *iport, struct stream_note *note)
         }
     }
     local_irq_enable();
-#ifdef S40_AUDIO_TRACE
+#ifdef PHON_AUDIO_TRACE
     observe_dac();
 #endif
     return true;
 }
 
 /* The graph adapter holds the SDK node lock while publishing. */
-void s40_peq_worker_publish(struct stream_iport *port, struct stream_note *note)
+void phon_peq_worker_publish(struct stream_iport *port, struct stream_note *note)
 {
-#ifdef S40_AUDIO_TRACE
+#ifdef PHON_AUDIO_TRACE
     bool published = false;
-    struct s40_peq_job_timing timing;
+    struct phon_peq_job_timing timing;
 #endif
     local_irq_disable();
     if (g_worker.port == port && note->stream == g_worker.stream &&
         !g_worker.stopping && !g_worker.wake_closed && g_worker.state == PEQ_READY) {
         struct stream_frame *frame = g_worker.frame;
         struct stream_oport *out = port->node->oport;
-#ifdef S40_AUDIO_TRACE
-        s40_br50_balance_pcm(S40_BALANCE_PEQ_OUT, frame, &out->fmt);
+#ifdef PHON_AUDIO_TRACE
+        phon_br50_balance_pcm(PHON_BALANCE_PEQ_OUT, frame, &out->fmt);
 #endif
         g_worker.frame = NULL;
         g_worker.state = PEQ_EMPTY;
         g_worker.delay = 0;
         ++g_worker.diag.published;
         jlstream_push_frame(out, frame);
-#ifdef S40_AUDIO_TRACE
+#ifdef PHON_AUDIO_TRACE
         timing = g_worker.timing;
         published = true;
 #endif
     }
     local_irq_enable();
-#ifdef S40_AUDIO_TRACE
+#ifdef PHON_AUDIO_TRACE
     if (published) {
-        s40_graph_trace_eq(timing.jobs, timing.dma_us, timing.completion_us);
+        phon_graph_trace_eq(timing.jobs, timing.dma_us, timing.completion_us);
         observe_dac();
     }
 #endif
 }
 
 /* A ready output still needs a normal adapter call on an empty input. */
-int s40_peq_worker_has_ready(const struct stream_iport *port, const struct stream_note *note)
+int phon_peq_worker_has_ready(const struct stream_iport *port, const struct stream_note *note)
 {
-    if (port->node->uuid != S40_PEQ_NODE_UUID) { return 0; }
+    if (port->node->uuid != PHON_PEQ_NODE_UUID) { return 0; }
     local_irq_disable();
     const int ready = g_worker.port == port && note->stream == g_worker.stream &&
                       !g_worker.stopping && !g_worker.wake_closed && g_worker.state == PEQ_READY;
@@ -239,7 +239,7 @@ int s40_peq_worker_has_ready(const struct stream_iport *port, const struct strea
 }
 
 /* jlstream_get_iport_delay() calls this with the stream lock held. */
-int s40_peq_worker_delay(const struct stream_iport *port)
+int phon_peq_worker_delay(const struct stream_iport *port)
 {
     return g_worker.port == port ? g_worker.delay : 0;
 }

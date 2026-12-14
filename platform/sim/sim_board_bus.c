@@ -3,20 +3,16 @@
  * Power Management, Watchdog, and P11 WOM Staging.
  */
 
-#include "s40/sim/sim_harness.h"
+#include "phon/sim/sim_harness.h"
+#include "phon/board/descriptor.h"
 
 #include <string.h>
 
-#define SIM_PC07_PIN          39u
-#define SIM_PC01_IMU_VDD_PIN  33u
-#define SIM_PC02_LED_RED_PIN  34u
-#define SIM_PB04_LED_WHT_PIN  20u
 #define SIM_TOUCH_MAX_CH       4u
-#define SIM_ICM_I2C_ADDR      0x69u
 #define SIM_FIFO_CAP_PKTS     128u
 
 static struct {
-    s40_gpio_mode_t gpio_mode[256];
+    phon_gpio_mode_t gpio_mode[256];
     bool            gpio_out[256];
     bool            gpio_ext_in[256];
     bool            gpio_ext_driven[256];
@@ -59,7 +55,7 @@ static struct {
     uint16_t        fifo_count;
 } g_bus;
 
-extern void s40_sim_bt_audio_usb_reset(void);
+extern void phon_sim_bt_audio_usb_reset(void);
 
 static void sim_icm_por_reset(void)
 {
@@ -94,20 +90,21 @@ static bool sim_icm_eval_int_pin(uint8_t pin, bool *out_lvl)
     return false;
 }
 
-void s40_hal_gpio_configure(uint8_t pin, s40_gpio_mode_t mode)
+void phon_hal_gpio_configure(uint8_t pin, phon_gpio_mode_t mode)
 {
-    if (pin == SIM_PC07_PIN) {
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    if (bd->pin_rf_bond_untouchable != PHON_PIN_NONE && pin == bd->pin_rf_bond_untouchable) {
         g_bus.pc07_touch_cnt++;
         return;
     }
     g_bus.gpio_mode[pin] = mode;
-    if (mode == S40_GPIO_OUT_HIGH || mode == S40_GPIO_OUT_HIGH_2MA4) {
+    if (mode == PHON_GPIO_OUT_HIGH || mode == PHON_GPIO_OUT_HIGH_2MA4) {
         g_bus.gpio_out[pin] = true;
-    } else if (mode == S40_GPIO_OUT_LOW || mode == S40_GPIO_OUT_LOW_2MA4) {
+    } else if (mode == PHON_GPIO_OUT_LOW || mode == PHON_GPIO_OUT_LOW_2MA4) {
         g_bus.gpio_out[pin] = false;
     }
-    if (pin == SIM_PC01_IMU_VDD_PIN) {
-        bool vdd = (mode == S40_GPIO_OUT_HIGH || mode == S40_GPIO_OUT_HIGH_2MA4) && g_bus.gpio_out[pin];
+    if (pin == bd->pin_imu_vdd_en) {
+        bool vdd = (mode == PHON_GPIO_OUT_HIGH || mode == PHON_GPIO_OUT_HIGH_2MA4) && g_bus.gpio_out[pin];
         if (vdd != g_bus.icm_vdd_on) {
             g_bus.icm_vdd_on = vdd;
             sim_icm_por_reset();
@@ -115,24 +112,25 @@ void s40_hal_gpio_configure(uint8_t pin, s40_gpio_mode_t mode)
     }
 }
 
-void s40_hal_gpio_write(uint8_t pin, bool high)
+void phon_hal_gpio_write(uint8_t pin, bool high)
 {
-    if (pin == SIM_PC07_PIN) {
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    if (bd->pin_rf_bond_untouchable != PHON_PIN_NONE && pin == bd->pin_rf_bond_untouchable) {
         g_bus.pc07_touch_cnt++;
         return;
     }
     g_bus.gpio_out[pin] = high;
-    if (pin == SIM_PC01_IMU_VDD_PIN && high != g_bus.icm_vdd_on) {
+    if (pin == bd->pin_imu_vdd_en && high != g_bus.icm_vdd_on) {
         g_bus.icm_vdd_on = high;
         sim_icm_por_reset();
     }
 }
 
-bool s40_hal_gpio_read(uint8_t pin)
+bool phon_hal_gpio_read(uint8_t pin)
 {
-    s40_gpio_mode_t m = g_bus.gpio_mode[pin];
-    if (m == S40_GPIO_OUT_LOW || m == S40_GPIO_OUT_HIGH ||
-        m == S40_GPIO_OUT_LOW_2MA4 || m == S40_GPIO_OUT_HIGH_2MA4) {
+    phon_gpio_mode_t m = g_bus.gpio_mode[pin];
+    if (m == PHON_GPIO_OUT_LOW || m == PHON_GPIO_OUT_HIGH ||
+        m == PHON_GPIO_OUT_LOW_2MA4 || m == PHON_GPIO_OUT_HIGH_2MA4) {
         return g_bus.gpio_out[pin];
     }
     bool icm_lvl = false;
@@ -142,35 +140,35 @@ bool s40_hal_gpio_read(uint8_t pin)
     if (g_bus.gpio_ext_driven[pin]) {
         return g_bus.gpio_ext_in[pin];
     }
-    return (m == S40_GPIO_IN_PU10K);
+    return (m == PHON_GPIO_IN_PU10K);
 }
 
-uint32_t s40_hal_gpio_read_port(uint8_t port_idx)
+uint32_t phon_hal_gpio_read_port(uint8_t port_idx)
 {
     if (port_idx >= 4u) {
         return 0u;
     }
     uint32_t mask = 0u;
     for (uint8_t b = 0u; b < 16u; b++) {
-        if (s40_hal_gpio_read((uint8_t)(port_idx * 16u + b))) {
+        if (phon_hal_gpio_read((uint8_t)(port_idx * 16u + b))) {
             mask |= (1u << b);
         }
     }
     return mask;
 }
 
-int s40_hal_i2c_init(uint8_t scl_pin, uint8_t sda_pin)
+int phon_hal_i2c_init(uint8_t scl_pin, uint8_t sda_pin)
 {
     (void)scl_pin;
     (void)sda_pin;
     g_bus.i2c_inited = true;
-    return S40_OK;
+    return PHON_OK;
 }
 
-int s40_hal_i2c_write_reg(uint8_t addr7, uint8_t reg, const uint8_t *data, size_t len)
+int phon_hal_i2c_write_reg(uint8_t addr7, uint8_t reg, const uint8_t *data, size_t len)
 {
-    if (addr7 != SIM_ICM_I2C_ADDR || !g_bus.icm_vdd_on || (len > 0u && data == NULL)) {
-        return S40_ERR_IO;
+    if (addr7 != phon_board_descriptor()->imu_i2c_addr_7bit || !g_bus.icm_vdd_on || (len > 0u && data == NULL)) {
+        return PHON_ERR_IO;
     }
     for (size_t i = 0u; i < len; i++) {
         uint8_t r = (uint8_t)(reg + i);
@@ -193,24 +191,24 @@ int s40_hal_i2c_write_reg(uint8_t addr7, uint8_t reg, const uint8_t *data, size_
             g_bus.icm_b0[r] = v;
         }
     }
-    return S40_OK;
+    return PHON_OK;
 }
 
-int s40_hal_i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *out, size_t len)
+int phon_hal_i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *out, size_t len)
 {
-    if (addr7 != SIM_ICM_I2C_ADDR || !g_bus.icm_vdd_on || out == NULL) {
-        return S40_ERR_IO;
+    if (addr7 != phon_board_descriptor()->imu_i2c_addr_7bit || !g_bus.icm_vdd_on || out == NULL) {
+        return PHON_ERR_IO;
     }
     if (reg == 0x3Fu && len == 16u) {
         if (g_bus.fifo_count == 0u) {
             memset(out, 0, 16u);
             out[0] = 0x80u;
-            return S40_OK;
+            return PHON_OK;
         }
         memcpy(out, g_bus.fifo[g_bus.fifo_head], 16u);
         g_bus.fifo_head = (uint16_t)((g_bus.fifo_head + 1u) % SIM_FIFO_CAP_PKTS);
         g_bus.fifo_count--;
-        return S40_OK;
+        return PHON_OK;
     }
     for (size_t i = 0u; i < len; i++) {
         uint8_t r = (uint8_t)(reg + i);
@@ -234,70 +232,71 @@ int s40_hal_i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *out, size_t len)
             out[i] = g_bus.icm_b0[r];
         }
     }
-    return S40_OK;
+    return PHON_OK;
 }
 
-void s40_hal_adc_enable_pin(uint8_t pin) { (void)pin; }
-uint16_t s40_hal_adc_read_adkey_raw(bool fresh)
+void phon_hal_adc_enable_pin(uint8_t pin) { (void)pin; }
+uint16_t phon_hal_adc_read_adkey_raw(bool fresh)
 {
     (void)fresh;
     return g_bus.adkey_raw;
 }
-uint16_t s40_hal_adc_read_vbat_raw(void) { return g_bus.vbat_raw; }
-uint16_t s40_hal_adc_read_vbg_raw(void) { return g_bus.vbg_raw; }
-uint16_t s40_hal_adc_read_hpvdd_mv(void) { return g_bus.hpvdd_mv; }
+uint16_t phon_hal_adc_read_vbat_raw(void) { return g_bus.vbat_raw; }
+uint16_t phon_hal_adc_read_vbg_raw(void) { return g_bus.vbg_raw; }
+uint16_t phon_hal_adc_read_hpvdd_mv(void) { return g_bus.hpvdd_mv; }
 
-uint32_t s40_hal_uptime_ms(void) { return g_bus.uptime_ms; }
-void s40_hal_delay_us(uint32_t us) { (void)us; }
-void s40_hal_delay_ms(uint32_t ms) { g_bus.uptime_ms += ms; }
-void s40_hal_wdt_arm_hw_reset_8s(void) { g_bus.wdt_armed = true; }
-void s40_hal_wdt_kick(void) { g_bus.wdt_kicks++; }
-bool s40_hal_pm_is_vbus_present(void) { return g_bus.vbus_present; }
+uint32_t phon_hal_uptime_ms(void) { return g_bus.uptime_ms; }
+void phon_hal_delay_us(uint32_t us) { (void)us; }
+void phon_hal_delay_ms(uint32_t ms) { g_bus.uptime_ms += ms; }
+void phon_hal_wdt_arm_hw_reset_8s(void) { g_bus.wdt_armed = true; }
+void phon_hal_wdt_kick(void) { g_bus.wdt_kicks++; }
+bool phon_hal_pm_is_vbus_present(void) { return g_bus.vbus_present; }
 
-int s40_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_t full_v_enum)
+int phon_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_t full_v_enum)
 {
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
     (void)dcdc_mode;
-    if (max_ma > 20u || full_v_enum > 8u) {
-        return S40_ERR_ARG;
+    if (max_ma > bd->charger_safety_max_ma || full_v_enum > bd->charger_safety_full_v_enum) {
+        return PHON_ERR_ARG;
     }
     g_bus.charger_max_ma = max_ma;
-    return S40_OK;
+    return PHON_OK;
 }
 
-void s40_hal_pm_reboot_system(void)
+void phon_hal_pm_reboot_system(void)
 {
     g_bus.reboot_cnt++;
-    s40_sim_flash_select_bank_like_uboot();
+    phon_sim_flash_select_bank_like_uboot();
 }
 
-void s40_hal_pm_reboot_maskrom_dfu(void)
+void phon_hal_pm_reboot_maskrom_dfu(void)
 {
     g_bus.entered_dfu = true;
     g_bus.reboot_cnt++;
 }
 
-int s40_hal_p11_stage_wom_watch(uint8_t wom_thr_mg, int detected_int_pin)
+int phon_hal_p11_stage_wom_watch(uint8_t wom_thr_mg, int detected_int_pin)
 {
     if (wom_thr_mg == 0u) {
-        return S40_ERR_ARG;
+        return PHON_ERR_ARG;
     }
     g_bus.p11_wom_staged  = true;
     g_bus.p11_wom_thr_mg  = wom_thr_mg;
     g_bus.p11_wom_int_pin = detected_int_pin;
-    return S40_OK;
+    return PHON_OK;
 }
 
-void s40_hal_pm_enter_smart_soff(void) { g_bus.entered_smart_soff = true; }
+void phon_hal_pm_enter_smart_soff(void) { g_bus.entered_smart_soff = true; }
 
-void s40_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
+void phon_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
 {
     g_bus.p11_wom_staged    = false;
     g_bus.entered_hard_poff = true;
-    s40_hal_gpio_configure(imu_pwr_pin, S40_GPIO_OUT_LOW);
-    s40_hal_gpio_configure(hold_pin, S40_GPIO_OUT_LOW);
+    phon_hal_gpio_configure(imu_pwr_pin, PHON_GPIO_OUT_LOW);
+    phon_hal_gpio_configure(hold_pin, PHON_GPIO_OUT_LOW);
 }
 
-bool s40_hal_touch_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
+bool phon_hal_touch_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
 {
     if (ch >= SIM_TOUCH_MAX_CH || out_khz == NULL || !g_bus.touch_ready[ch]) {
         return false;
@@ -306,26 +305,27 @@ bool s40_hal_touch_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
     return true;
 }
 
-void s40_hal_led_set_pwm(uint16_t red_q10k, uint16_t white_q10k)
+void phon_hal_led_set_pwm(uint16_t red_q10k, uint16_t white_q10k)
 {
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
     if (red_q10k > 10000u)   { red_q10k   = 10000u; }
     if (white_q10k > 10000u) { white_q10k = 10000u; }
     g_bus.led_red_q10k   = red_q10k;
     g_bus.led_white_q10k = white_q10k;
     g_bus.led_red_on     = (red_q10k > 0u);
     g_bus.led_white_on   = (white_q10k > 0u);
-    s40_hal_gpio_configure(SIM_PC02_LED_RED_PIN,
-                           g_bus.led_red_on ? S40_GPIO_OUT_HIGH_2MA4 : S40_GPIO_HIGHZ);
-    s40_hal_gpio_configure(SIM_PB04_LED_WHT_PIN,
-                           g_bus.led_white_on ? S40_GPIO_OUT_HIGH_2MA4 : S40_GPIO_HIGHZ);
+    phon_hal_gpio_configure(bd->pin_led_red,
+                           g_bus.led_red_on ? PHON_GPIO_OUT_HIGH_2MA4 : PHON_GPIO_HIGHZ);
+    phon_hal_gpio_configure(bd->pin_led_white,
+                           g_bus.led_white_on ? PHON_GPIO_OUT_HIGH_2MA4 : PHON_GPIO_HIGHZ);
 }
 
-void s40_hal_led_set_raw(bool red_on, bool white_on)
+void phon_hal_led_set_raw(bool red_on, bool white_on)
 {
-    s40_hal_led_set_pwm(red_on ? 10000u : 0u, white_on ? 10000u : 0u);
+    phon_hal_led_set_pwm(red_on ? 10000u : 0u, white_on ? 10000u : 0u);
 }
 
-void s40_sim_reset_all(void)
+void phon_sim_reset_all(void)
 {
     memset(&g_bus, 0, sizeof(g_bus));
     g_bus.adkey_raw       = 1023u;
@@ -339,35 +339,35 @@ void s40_sim_reset_all(void)
     g_bus.icm_int2_pin    = -1;
     g_bus.p11_wom_int_pin = -1;
     sim_icm_por_reset();
-    s40_sim_flash_reset_with_bank1(1u);
-    s40_sim_bt_audio_usb_reset();
+    phon_sim_flash_reset_with_bank1(1u);
+    phon_sim_bt_audio_usb_reset();
 }
 
-void s40_sim_advance_ms(uint32_t delta_ms) { g_bus.uptime_ms += delta_ms; }
-void s40_sim_set_uptime_ms(uint32_t now_ms) { g_bus.uptime_ms = now_ms; }
-bool s40_sim_is_wdt_hw_reset_armed(void) { return g_bus.wdt_armed; }
-uint32_t s40_sim_get_wdt_kick_count(void) { return g_bus.wdt_kicks; }
-void s40_sim_set_vbus(bool present) { g_bus.vbus_present = present; }
-uint32_t s40_sim_get_reboot_count(void) { return g_bus.reboot_cnt; }
-bool s40_sim_did_enter_maskrom_dfu(void) { return g_bus.entered_dfu; }
-bool s40_sim_did_enter_smart_soff(void) { return g_bus.entered_smart_soff; }
-bool s40_sim_did_enter_hard_poweroff(void) { return g_bus.entered_hard_poff; }
-uint16_t s40_sim_get_charger_max_ma(void) { return g_bus.charger_max_ma; }
-bool s40_sim_is_p11_wom_staged(void) { return g_bus.p11_wom_staged; }
-uint8_t s40_sim_get_p11_wom_thr_mg(void) { return g_bus.p11_wom_thr_mg; }
-int s40_sim_get_p11_wom_int_pin(void) { return g_bus.p11_wom_int_pin; }
+void phon_sim_advance_ms(uint32_t delta_ms) { g_bus.uptime_ms += delta_ms; }
+void phon_sim_set_uptime_ms(uint32_t now_ms) { g_bus.uptime_ms = now_ms; }
+bool phon_sim_is_wdt_hw_reset_armed(void) { return g_bus.wdt_armed; }
+uint32_t phon_sim_get_wdt_kick_count(void) { return g_bus.wdt_kicks; }
+void phon_sim_set_vbus(bool present) { g_bus.vbus_present = present; }
+uint32_t phon_sim_get_reboot_count(void) { return g_bus.reboot_cnt; }
+bool phon_sim_did_enter_maskrom_dfu(void) { return g_bus.entered_dfu; }
+bool phon_sim_did_enter_smart_soff(void) { return g_bus.entered_smart_soff; }
+bool phon_sim_did_enter_hard_poweroff(void) { return g_bus.entered_hard_poff; }
+uint16_t phon_sim_get_charger_max_ma(void) { return g_bus.charger_max_ma; }
+bool phon_sim_is_p11_wom_staged(void) { return g_bus.p11_wom_staged; }
+uint8_t phon_sim_get_p11_wom_thr_mg(void) { return g_bus.p11_wom_thr_mg; }
+int phon_sim_get_p11_wom_int_pin(void) { return g_bus.p11_wom_int_pin; }
 
-s40_gpio_mode_t s40_sim_gpio_get_mode(uint8_t pin) { return g_bus.gpio_mode[pin]; }
-bool s40_sim_gpio_get_level(uint8_t pin) { return s40_hal_gpio_read(pin); }
-void s40_sim_gpio_set_ext_input(uint8_t pin, bool high)
+phon_gpio_mode_t phon_sim_gpio_get_mode(uint8_t pin) { return g_bus.gpio_mode[pin]; }
+bool phon_sim_gpio_get_level(uint8_t pin) { return phon_hal_gpio_read(pin); }
+void phon_sim_gpio_set_ext_input(uint8_t pin, bool high)
 {
     g_bus.gpio_ext_driven[pin] = true;
     g_bus.gpio_ext_in[pin]     = high;
 }
-uint32_t s40_sim_gpio_get_pc07_touch_count(void) { return g_bus.pc07_touch_cnt; }
-void s40_sim_adc_set_adkey_raw(uint16_t raw_10bit) { g_bus.adkey_raw = raw_10bit; }
+uint32_t phon_sim_gpio_get_pc07_touch_count(void) { return g_bus.pc07_touch_cnt; }
+void phon_sim_adc_set_adkey_raw(uint16_t raw_10bit) { g_bus.adkey_raw = raw_10bit; }
 
-void s40_sim_touch_set_khz(uint8_t ch, uint16_t khz)
+void phon_sim_touch_set_khz(uint8_t ch, uint16_t khz)
 {
     if (ch < SIM_TOUCH_MAX_CH) {
         g_bus.touch_khz[ch]   = khz;
@@ -375,14 +375,14 @@ void s40_sim_touch_set_khz(uint8_t ch, uint16_t khz)
     }
 }
 
-void s40_sim_touch_set_ready(uint8_t ch, bool ready)
+void phon_sim_touch_set_ready(uint8_t ch, bool ready)
 {
     if (ch < SIM_TOUCH_MAX_CH) {
         g_bus.touch_ready[ch] = ready;
     }
 }
 
-void s40_sim_led_get_raw(bool *out_red, bool *out_white)
+void phon_sim_led_get_raw(bool *out_red, bool *out_white)
 {
     if (out_red != NULL) {
         *out_red = g_bus.led_red_on;
@@ -392,7 +392,7 @@ void s40_sim_led_get_raw(bool *out_red, bool *out_white)
     }
 }
 
-void s40_sim_led_get_pwm(uint16_t *out_red_q10k, uint16_t *out_white_q10k)
+void phon_sim_led_get_pwm(uint16_t *out_red_q10k, uint16_t *out_white_q10k)
 {
     if (out_red_q10k != NULL) {
         *out_red_q10k = g_bus.led_red_q10k;
@@ -401,14 +401,14 @@ void s40_sim_led_get_pwm(uint16_t *out_red_q10k, uint16_t *out_white_q10k)
         *out_white_q10k = g_bus.led_white_q10k;
     }
 }
-void s40_sim_adc_set_vbat_vbg(uint16_t vbat_raw, uint16_t vbg_raw)
+void phon_sim_adc_set_vbat_vbg(uint16_t vbat_raw, uint16_t vbg_raw)
 {
     g_bus.vbat_raw = vbat_raw;
     g_bus.vbg_raw  = vbg_raw;
 }
-void s40_sim_adc_set_hpvdd_mv(uint16_t mv) { g_bus.hpvdd_mv = mv; }
+void phon_sim_adc_set_hpvdd_mv(uint16_t mv) { g_bus.hpvdd_mv = mv; }
 
-void s40_sim_icm_configure_chip(uint8_t whoami, int wired_int1_pin, int wired_int2_pin)
+void phon_sim_icm_configure_chip(uint8_t whoami, int wired_int1_pin, int wired_int2_pin)
 {
     g_bus.icm_whoami   = whoami;
     g_bus.icm_int1_pin = wired_int1_pin;
@@ -423,7 +423,7 @@ static int16_t sim_clamp_i16(float v)
     return (int16_t)(v >= 0.0f ? (v + 0.5f) : (v - 0.5f));
 }
 
-void s40_sim_icm_push_earcup_sample(float acc_up_g, float acc_fwd_g, float acc_right_g,
+void phon_sim_icm_push_earcup_sample(float acc_up_g, float acc_fwd_g, float acc_right_g,
                                     float gyro_pitch_dps, float gyro_roll_dps, float gyro_yaw_dps,
                                     bool include_gyro)
 {
@@ -450,7 +450,7 @@ void s40_sim_icm_push_earcup_sample(float acc_up_g, float acc_fwd_g, float acc_r
     g_bus.fifo_count++;
 }
 
-void s40_sim_icm_trigger_wom(uint8_t int_status2_bits) { g_bus.icm_b0[0x3B] = (uint8_t)(int_status2_bits & 0x07u); }
-uint8_t s40_sim_icm_peek_reg(uint8_t reg) { return g_bus.icm_b0[reg]; }
-uint8_t s40_sim_icm_peek_mreg1(uint8_t maddr) { return g_bus.icm_m1[maddr]; }
-bool s40_sim_icm_is_vdd_powered(void) { return g_bus.icm_vdd_on; }
+void phon_sim_icm_trigger_wom(uint8_t int_status2_bits) { g_bus.icm_b0[0x3B] = (uint8_t)(int_status2_bits & 0x07u); }
+uint8_t phon_sim_icm_peek_reg(uint8_t reg) { return g_bus.icm_b0[reg]; }
+uint8_t phon_sim_icm_peek_mreg1(uint8_t maddr) { return g_bus.icm_m1[maddr]; }
+bool phon_sim_icm_is_vdd_powered(void) { return g_bus.icm_vdd_on; }

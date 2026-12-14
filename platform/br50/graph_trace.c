@@ -6,7 +6,7 @@
 #include "jlstream.h"
 #include "peq_internal.h"
 #include "system/task.h"
-#include "s40/hal/graph_trace.h"
+#include "phon/hal/graph_trace.h"
 
 #define TRACE_POINTS 96u
 #define TRACE_INTERVAL 50000u
@@ -14,7 +14,7 @@
 #define TRACE_PREFILL_FRAMES 240u
 #define TRACE_NO_FRAMES UINT16_MAX
 #define TRACE_INACTIVE UINT32_MAX
-/* Validated against BR50 uCOS DWARF by prepare_s40_graph_trace.py. */
+/* Validated against BR50 uCOS DWARF by prepare_br50_graph_trace.py. */
 #define TCB_DELAY_OFFSET 6u
 #define TCB_PRIORITY_OFFSET 48u
 #define TCB_STATE_OFFSET 49u
@@ -30,8 +30,8 @@ static volatile uint32_t g_run;
 static volatile uint32_t g_written;
 static volatile uint32_t g_epoch;
 static bool g_prefilled;
-static s40_graph_trace_point_t g_bucket;
-static s40_graph_trace_point_t g_ring[TRACE_POINTS];
+static phon_graph_trace_point_t g_bucket;
+static phon_graph_trace_point_t g_ring[TRACE_POINTS];
 
 static volatile struct {
     uint32_t epoch;
@@ -44,11 +44,11 @@ static volatile struct {
     uint32_t epoch;
     uint32_t since;
     uint32_t total;
-    s40_graph_switch_t switches;
+    phon_graph_switch_t switches;
     bool running;
 } g_dispatch[2];
 
-static s40_graph_switch_t g_last_switch[2];
+static phon_graph_switch_t g_last_switch[2];
 static uint32_t g_ready_out_tick;
 static unsigned g_ready_out_core;
 static bool g_ready_out;
@@ -103,7 +103,7 @@ static inline bool own_note(const struct stream_note *note)
 
 static void clear_bucket(uint32_t now)
 {
-    g_bucket = (s40_graph_trace_point_t){ .begin_ticks = now, .dac_min = TRACE_NO_FRAMES,
+    g_bucket = (phon_graph_trace_point_t){ .begin_ticks = now, .dac_min = TRACE_NO_FRAMES,
         .dac_last = TRACE_NO_FRAMES, .core_first = UINT8_MAX, .core_last = UINT8_MAX };
 }
 
@@ -113,7 +113,7 @@ static void snapshot_dispatch(unsigned cpu, uint32_t now)
     const uint32_t total = g_dispatch[cpu].total;
     const uint32_t since = g_dispatch[cpu].since;
     const bool running = g_dispatch[cpu].running;
-    const s40_graph_switch_t switches = g_dispatch[cpu].switches;
+    const phon_graph_switch_t switches = g_dispatch[cpu].switches;
     trace_sync();
     if ((epoch & 1u) == 0u && epoch == g_dispatch[cpu].epoch) {
         const uint32_t ticks = total + (running ? now - since : 0u);
@@ -151,10 +151,10 @@ static void save_bucket(uint32_t now)
     clear_bucket(now);
 }
 
-void s40_graph_trace_begin(struct jlstream *stream)
+void phon_graph_trace_begin(struct jlstream *stream)
 {
     g_stream = NULL;
-    if (!s40_audio_profile_ready()) { return; }
+    if (!phon_audio_profile_ready()) { return; }
     ++g_epoch;
     trace_sync();
     g_worker = NULL;
@@ -181,20 +181,20 @@ void s40_graph_trace_begin(struct jlstream *stream)
     for (unsigned cpu = 0u; cpu < 2u; ++cpu) {
         g_dispatch[cpu].total = 0u;
         g_dispatch[cpu].running = false;
-        g_dispatch[cpu].switches = (s40_graph_switch_t){ .peer = 0u };
-        g_last_switch[cpu] = (s40_graph_switch_t){ .peer = 0u };
+        g_dispatch[cpu].switches = (phon_graph_switch_t){ .peer = 0u };
+        g_last_switch[cpu] = (phon_graph_switch_t){ .peer = 0u };
         g_last_dispatch[cpu] = 0u;
         g_last_notify[cpu] = g_notify[cpu].total;
         g_last_errors[cpu] = g_notify[cpu].errors;
     }
-    clear_bucket(s40_audio_profile_ticks());
+    clear_bucket(phon_audio_profile_ticks());
     ++g_run;
     trace_sync();
     ++g_epoch;
     g_stream = stream;
 }
 
-void s40_graph_trace_end(void)
+void phon_graph_trace_end(void)
 {
     /* Called after the graph's worker has stopped. Keep completed samples. */
     g_stream = NULL;
@@ -203,30 +203,30 @@ void s40_graph_trace_end(void)
     g_sealed = true;
 }
 
-void s40_graph_trace_disarm(void)
+void phon_graph_trace_disarm(void)
 {
     g_sealed = true;
     trace_sync();
 }
 
-void s40_graph_trace_pend(struct jlstream *stream, struct stream_thread *thread)
+void phon_graph_trace_pend(struct jlstream *stream, struct stream_thread *thread)
 {
-    if (!active() || stream != g_stream || !s40_audio_profile_ready()) { return; }
+    if (!active() || stream != g_stream || !phon_audio_profile_ready()) { return; }
     if (g_thread == NULL) {
         const unsigned cpu = (unsigned)current_cpu_id();
         g_thread = thread;
-        g_dispatch[cpu].since = s40_audio_profile_ticks();
+        g_dispatch[cpu].since = phon_audio_profile_ticks();
         g_dispatch[cpu].running = true;
         trace_sync();
         g_worker = task_get_current_handle(cpu);
     }
-    if (thread == g_thread) { g_pend_tick = s40_audio_profile_ticks(); }
+    if (thread == g_thread) { g_pend_tick = phon_audio_profile_ticks(); }
 }
 
-void s40_graph_trace_resume(struct jlstream *stream, struct stream_thread *thread, int result)
+void phon_graph_trace_resume(struct jlstream *stream, struct stream_thread *thread, int result)
 {
-    if (!active() || stream != g_stream || thread != g_thread || !s40_audio_profile_ready()) { return; }
-    const uint32_t now = s40_audio_profile_ticks();
+    if (!active() || stream != g_stream || thread != g_thread || !phon_audio_profile_ready()) { return; }
+    const uint32_t now = phon_audio_profile_ticks();
     const uint32_t elapsed = now - g_pend_tick;
     g_bucket.wait_ticks += elapsed;
     if (result != 0) { g_bucket.flags |= 2u; }
@@ -256,13 +256,13 @@ void s40_graph_trace_resume(struct jlstream *stream, struct stream_thread *threa
 
 /* Called inside the existing IRQ-masked jlstream_wakeup_thread path. */
 __attribute__((section(".volatile_ram_code"), noinline))
-uint32_t s40_graph_trace_notify_begin(struct jlstream *stream, struct stream_thread *thread)
+uint32_t phon_graph_trace_notify_begin(struct jlstream *stream, struct stream_thread *thread)
 {
-    if (!active() || stream != g_stream || thread != g_thread || !s40_audio_profile_ready()) {
+    if (!active() || stream != g_stream || thread != g_thread || !phon_audio_profile_ready()) {
         return TRACE_INACTIVE;
     }
     const unsigned cpu = (unsigned)current_cpu_id();
-    const uint32_t stamp = s40_audio_profile_ticks();
+    const uint32_t stamp = phon_audio_profile_ticks();
     ++g_notify[cpu].epoch;
     g_notify[cpu].stamp = stamp;
     ++g_notify[cpu].total;
@@ -272,7 +272,7 @@ uint32_t s40_graph_trace_notify_begin(struct jlstream *stream, struct stream_thr
 }
 
 __attribute__((section(".volatile_ram_code"), noinline))
-void s40_graph_trace_notify_end(uint32_t stamp, int result)
+void phon_graph_trace_notify_end(uint32_t stamp, int result)
 {
     if (stamp == TRACE_INACTIVE || result == 0 || !active()) { return; }
     const unsigned cpu = (unsigned)current_cpu_id();
@@ -282,63 +282,63 @@ void s40_graph_trace_notify_end(uint32_t stamp, int result)
     ++g_notify[cpu].epoch;
 }
 
-uint32_t s40_graph_trace_run_begin(const struct stream_note *note)
+uint32_t phon_graph_trace_run_begin(const struct stream_note *note)
 {
-    if (!own_note(note) || !s40_audio_profile_ready()) { return TRACE_INACTIVE; }
+    if (!own_note(note) || !phon_audio_profile_ready()) { return TRACE_INACTIVE; }
     const unsigned cpu = (unsigned)current_cpu_id();
     if (g_bucket.iterations == 0u) { g_bucket.core_first = (uint8_t)cpu; }
-    return s40_audio_profile_ticks();
+    return phon_audio_profile_ticks();
 }
 
-void s40_graph_trace_run_end(uint32_t started)
+void phon_graph_trace_run_end(uint32_t started)
 {
     if (started == TRACE_INACTIVE || !active()) { return; }
-    const uint32_t now = s40_audio_profile_ticks();
+    const uint32_t now = phon_audio_profile_ticks();
     g_bucket.core_last = (uint8_t)current_cpu_id();
     g_bucket.run_ticks += now - started;
     ++g_bucket.iterations;
     if (now - g_bucket.begin_ticks >= TRACE_INTERVAL) { save_bucket(now); }
 }
 
-uint32_t s40_graph_trace_node_begin(const struct stream_note *note, const struct stream_node *node)
+uint32_t phon_graph_trace_node_begin(const struct stream_note *note, const struct stream_node *node)
 {
     if (!own_note(note)) { return TRACE_INACTIVE; }
-    g_eq_scope = node->uuid == S40_PEQ_NODE_UUID;
-    return s40_audio_profile_ticks();
+    g_eq_scope = node->uuid == PHON_PEQ_NODE_UUID;
+    return phon_audio_profile_ticks();
 }
 
-void s40_graph_trace_node_end(uint32_t started, const struct stream_node *node,
+void phon_graph_trace_node_end(uint32_t started, const struct stream_node *node,
                               const struct stream_note *note)
 {
     if (started == TRACE_INACTIVE || !active()) { return; }
-    const uint32_t ticks = s40_audio_profile_ticks() - started;
+    const uint32_t ticks = phon_audio_profile_ticks() - started;
     g_eq_scope = false;
     g_eq_channel = NULL;
-    unsigned stage = S40_GRAPH_OTHER;
+    unsigned stage = PHON_GRAPH_OTHER;
     /* The stream identity was filtered in node_begin. The UUID distinguishes
      * nodes that reuse a subid in the generated media graph. */
     switch (node->uuid) {
     case NODE_UUID_SOURCE:
     case NODE_UUID_A2DP_RX:
-        stage = S40_GRAPH_SOURCE;
+        stage = PHON_GRAPH_SOURCE;
         if ((node->state & NODE_STA_SOURCE_NO_DATA) != 0u) { ++g_bucket.source_empty; }
         if (note->sleep > 0) { ++g_bucket.source_gate; }
         break;
-    case NODE_UUID_DECODER: stage = S40_GRAPH_DECODER; break;
-    case NODE_UUID_PLC: stage = S40_GRAPH_PLC; break;
-    case NODE_UUID_BT_AUDIO_SYNC: stage = S40_GRAPH_SYNC; break;
-    case NODE_UUID_VOLUME_CTRLER: stage = S40_GRAPH_VOLUME; break;
+    case NODE_UUID_DECODER: stage = PHON_GRAPH_DECODER; break;
+    case NODE_UUID_PLC: stage = PHON_GRAPH_PLC; break;
+    case NODE_UUID_BT_AUDIO_SYNC: stage = PHON_GRAPH_SYNC; break;
+    case NODE_UUID_VOLUME_CTRLER: stage = PHON_GRAPH_VOLUME; break;
     case NODE_UUID_CONVERT:
-    case NODE_UUID_BIT_WIDTH_CONVERT: stage = S40_GRAPH_CONVERT; break;
-    case NODE_UUID_MIXER: stage = S40_GRAPH_MIXER; break;
-    case S40_PEQ_NODE_UUID: stage = S40_GRAPH_PEQ; break;
-    case NODE_UUID_LIMITER: stage = S40_GRAPH_LIMITER; break;
-    case NODE_UUID_DAC: stage = S40_GRAPH_DAC; break;
+    case NODE_UUID_BIT_WIDTH_CONVERT: stage = PHON_GRAPH_CONVERT; break;
+    case NODE_UUID_MIXER: stage = PHON_GRAPH_MIXER; break;
+    case PHON_PEQ_NODE_UUID: stage = PHON_GRAPH_PEQ; break;
+    case NODE_UUID_LIMITER: stage = PHON_GRAPH_LIMITER; break;
+    case NODE_UUID_DAC: stage = PHON_GRAPH_DAC; break;
     }
     g_bucket.stage_ticks[stage] += ticks;
 }
 
-void s40_graph_trace_source_result(const struct stream_node *node, unsigned result)
+void phon_graph_trace_source_result(const struct stream_node *node, unsigned result)
 {
     if (active() && node == g_source &&
         result < sizeof(g_bucket.source_results) / sizeof(g_bucket.source_results[0])) {
@@ -346,36 +346,36 @@ void s40_graph_trace_source_result(const struct stream_node *node, unsigned resu
     }
 }
 
-uint32_t s40_graph_trace_src_begin(const struct stream_note *note)
+uint32_t phon_graph_trace_src_begin(const struct stream_note *note)
 {
     if (!own_note(note)) { return TRACE_INACTIVE; }
     g_src_scope = true;
-    return s40_audio_profile_ticks();
+    return phon_audio_profile_ticks();
 }
 
-void s40_graph_trace_src_end(uint32_t started)
+void phon_graph_trace_src_end(uint32_t started)
 {
     if (started != TRACE_INACTIVE) {
         g_src_scope = false;
         if (!active()) { return; }
-        g_bucket.stage_ticks[S40_GRAPH_SRC] += s40_audio_profile_ticks() - started;
+        g_bucket.stage_ticks[PHON_GRAPH_SRC] += phon_audio_profile_ticks() - started;
     }
 }
 
-void s40_graph_trace_dac(int frames)
+void phon_graph_trace_dac(int frames)
 {
-    if (!active() || frames < 0 || frames >= TRACE_NO_FRAMES || !s40_audio_profile_ready()) { return; }
+    if (!active() || frames < 0 || frames >= TRACE_NO_FRAMES || !phon_audio_profile_ready()) { return; }
     g_bucket.dac_last = (uint16_t)frames;
     if ((unsigned)frames < g_bucket.dac_min) { g_bucket.dac_min = (uint16_t)frames; }
     if ((unsigned)frames >= TRACE_PREFILL_FRAMES) { g_prefilled = true; }
     if (frames == 0 && g_prefilled && !g_triggered) {
-        g_zero_ticks = s40_audio_profile_ticks();
+        g_zero_ticks = phon_audio_profile_ticks();
         trace_sync();
         g_triggered = true;
     }
 }
 
-void s40_graph_trace_eq(unsigned jobs, uint32_t dma_irq_us, uint32_t post_irq_us)
+void phon_graph_trace_eq(unsigned jobs, uint32_t dma_irq_us, uint32_t post_irq_us)
 {
     if (!active()) { return; }
     g_bucket.eq_jobs += (uint16_t)jobs;
@@ -390,7 +390,7 @@ static void add_wait_us(uint16_t *total, uint32_t begin, uint32_t end)
     *total = us > UINT16_MAX ? UINT16_MAX : (uint16_t)us;
 }
 
-uint32_t s40_graph_trace_eq_begin(const void *channel)
+uint32_t phon_graph_trace_eq_begin(const void *channel)
 {
     if (!g_eq_scope || !active() ||
         task_get_current_handle((unsigned)current_cpu_id()) != g_worker) {
@@ -401,13 +401,13 @@ uint32_t s40_graph_trace_eq_begin(const void *channel)
     g_eq.has_irq = false;
     trace_sync();
     g_eq_channel = channel;
-    return s40_audio_profile_ticks();
+    return phon_audio_profile_ticks();
 }
 
-void s40_graph_trace_eq_mutex(uint32_t start)
+void phon_graph_trace_eq_mutex(uint32_t start)
 {
     if (start != TRACE_INACTIVE && active()) {
-        add_wait_us(&g_bucket.eq_wait.mutex_us, start, s40_audio_profile_ticks());
+        add_wait_us(&g_bucket.eq_wait.mutex_us, start, phon_audio_profile_ticks());
     }
 }
 
@@ -417,31 +417,31 @@ static void wait_begin(const void *event)
     g_wait.parked = false;
     g_wait.has_ready = false;
     g_wait.has_dispatched = false;
-    g_wait.pend = s40_audio_profile_ticks();
+    g_wait.pend = phon_audio_profile_ticks();
     trace_sync();
     g_wait_event = event;
 }
 
-void s40_graph_trace_eq_pend(uint32_t start, const void *event)
+void phon_graph_trace_eq_pend(uint32_t start, const void *event)
 {
     if (start != TRACE_INACTIVE && active()) { wait_begin(event); }
 }
 
 __attribute__((section(".volatile_ram_code"), noinline))
-void s40_graph_trace_eq_go(const void *channel)
+void phon_graph_trace_eq_go(const void *channel)
 {
     if (g_eq_channel == channel && !g_sealed) {
-        g_eq.go = s40_audio_profile_ticks();
+        g_eq.go = phon_audio_profile_ticks();
         trace_sync();
         g_eq.has_go = true;
     }
 }
 
 __attribute__((section(".volatile_ram_code"), noinline))
-void s40_graph_trace_eq_irq(const void *channel)
+void phon_graph_trace_eq_irq(const void *channel)
 {
     if (g_eq_channel == channel && !g_sealed) {
-        g_eq.irq = s40_audio_profile_ticks();
+        g_eq.irq = phon_audio_profile_ticks();
         trace_sync();
         g_eq.has_irq = true;
     }
@@ -449,10 +449,10 @@ void s40_graph_trace_eq_irq(const void *channel)
 
 /* Called under the existing uCOS lock after moving the task to its list. */
 __attribute__((section(".volatile_ram_code"), noinline))
-void s40_graph_trace_wait_event(TaskHandle_t task, const void *event, uint32_t ready)
+void phon_graph_trace_wait_event(TaskHandle_t task, const void *event, uint32_t ready)
 {
     if (event != g_wait_event || task != g_worker || g_sealed) { return; }
-    const uint32_t now = s40_audio_profile_ticks();
+    const uint32_t now = phon_audio_profile_ticks();
     if (ready != 0u) {
         g_wait.ready = now;
         trace_sync();
@@ -464,7 +464,7 @@ void s40_graph_trace_wait_event(TaskHandle_t task, const void *event, uint32_t r
     }
 }
 
-static bool wait_finish(s40_graph_event_wait_t *wait, uint32_t now, int result)
+static bool wait_finish(phon_graph_event_wait_t *wait, uint32_t now, int result)
 {
     g_wait_event = NULL;
     trace_sync();
@@ -487,12 +487,12 @@ static bool wait_finish(s40_graph_event_wait_t *wait, uint32_t now, int result)
     return true;
 }
 
-void s40_graph_trace_eq_resume(uint32_t start, int result)
+void phon_graph_trace_eq_resume(uint32_t start, int result)
 {
     if (start == TRACE_INACTIVE || !active()) { return; }
-    const uint32_t now = s40_audio_profile_ticks();
+    const uint32_t now = phon_audio_profile_ticks();
     g_eq_channel = NULL;
-    s40_graph_eq_wait_t *eq = &g_bucket.eq_wait;
+    phon_graph_eq_wait_t *eq = &g_bucket.eq_wait;
     const bool readied = wait_finish(&eq->wait, now, result);
     if (g_eq.has_go && g_eq.has_irq && g_eq.irq - g_eq.go <= now - start) {
         add_wait_us(&eq->go_irq_us, g_eq.go, g_eq.irq);
@@ -502,17 +502,17 @@ void s40_graph_trace_eq_resume(uint32_t start, int result)
     }
 }
 
-uint32_t s40_graph_trace_src_irq_begin(void)
+uint32_t phon_graph_trace_src_irq_begin(void)
 {
     if (!g_src_scope || !active() ||
         task_get_current_handle((unsigned)current_cpu_id()) != g_worker) {
         return TRACE_INACTIVE;
     }
     g_src_had_pend = false;
-    return s40_audio_profile_ticks();
+    return phon_audio_profile_ticks();
 }
 
-void s40_graph_trace_src_irq_pend(uint32_t start, const void *event)
+void phon_graph_trace_src_irq_pend(uint32_t start, const void *event)
 {
     if (start != TRACE_INACTIVE && active()) {
         g_src_had_pend = true;
@@ -520,23 +520,23 @@ void s40_graph_trace_src_irq_pend(uint32_t start, const void *event)
     }
 }
 
-void s40_graph_trace_src_irq_resume(uint32_t start, int result)
+void phon_graph_trace_src_irq_resume(uint32_t start, int result)
 {
     if (start != TRACE_INACTIVE && active()) {
-        (void)wait_finish(&g_bucket.src_wait.wait, s40_audio_profile_ticks(), result);
+        (void)wait_finish(&g_bucket.src_wait.wait, phon_audio_profile_ticks(), result);
     }
 }
 
-void s40_graph_trace_src_irq_end(uint32_t start)
+void phon_graph_trace_src_irq_end(uint32_t start)
 {
     if (start != TRACE_INACTIVE && active()) {
         ++g_bucket.src_wait.entries;
         if (!g_src_had_pend) { ++g_bucket.src_wait.without_pend; }
-        add_wait_us(&g_bucket.src_wait.function_us, start, s40_audio_profile_ticks());
+        add_wait_us(&g_bucket.src_wait.function_us, start, phon_audio_profile_ticks());
     }
 }
 
-void s40_graph_trace_pull(unsigned bytes, unsigned rtp)
+void phon_graph_trace_pull(unsigned bytes, unsigned rtp)
 {
     if (!active()) { return; }
     ++g_pulled_packets;
@@ -545,12 +545,12 @@ void s40_graph_trace_pull(unsigned bytes, unsigned rtp)
 }
 
 __attribute__((section(".volatile_ram_code")))
-void s40_graph_trace_rx(uint32_t queued)
+void phon_graph_trace_rx(uint32_t queued)
 {
     if (g_stream != NULL) { g_rx_bytes = queued; }
 }
 
-void s40_graph_trace_write(unsigned accepted, int requested, int written)
+void phon_graph_trace_write(unsigned accepted, int requested, int written)
 {
     if (!active()) { return; }
     g_dac_accepted += accepted;
@@ -561,13 +561,13 @@ void s40_graph_trace_write(unsigned accepted, int requested, int written)
 /* Same RAM path as the SDK scheduler. Durations include ISR time while the
  * worker is the task selected on the core. They are not retired CPU cycles. */
 __attribute__((section(".volatile_ram_code"), noinline))
-void s40_graph_trace_switch(TaskHandle_t old_task, TaskHandle_t new_task)
+void phon_graph_trace_switch(TaskHandle_t old_task, TaskHandle_t new_task)
 {
     const TaskHandle_t worker = g_worker;
     if (worker != NULL && !g_sealed && old_task != new_task &&
         (worker == old_task || worker == new_task)) {
         const unsigned cpu = (unsigned)current_cpu_id();
-        const uint32_t now = s40_audio_profile_ticks();
+        const uint32_t now = phon_audio_profile_ticks();
         ++g_dispatch[cpu].epoch;
         if (old_task == worker) {
             if (g_dispatch[cpu].running) { g_dispatch[cpu].total += now - g_dispatch[cpu].since; }
@@ -612,7 +612,7 @@ void s40_graph_trace_switch(TaskHandle_t old_task, TaskHandle_t new_task)
     }
 }
 
-const char *s40_hal_graph_task_name(uint32_t peer)
+const char *phon_hal_graph_task_name(uint32_t peer)
 {
     if (peer == 0u) { return "-"; }
     for (unsigned i = 0u; i < sizeof(g_task_handles) / sizeof(g_task_handles[0]); ++i) {
@@ -621,18 +621,18 @@ const char *s40_hal_graph_task_name(uint32_t peer)
     return "?";
 }
 
-bool s40_hal_graph_trace_status(s40_graph_trace_status_t *out)
+bool phon_hal_graph_trace_status(phon_graph_trace_status_t *out)
 {
     const uint32_t epoch = g_epoch;
     const uint32_t written = g_written;
-    *out = (s40_graph_trace_status_t){ .run = g_run, .first_zero_ticks = g_zero_ticks,
+    *out = (phon_graph_trace_status_t){ .run = g_run, .first_zero_ticks = g_zero_ticks,
         .count = written < TRACE_POINTS ? written : TRACE_POINTS,
         .triggered = g_triggered, .sealed = g_sealed };
     trace_sync();
     return (epoch & 1u) == 0u && epoch == g_epoch && out->run != 0u;
 }
 
-bool s40_hal_graph_trace_read(unsigned index, s40_graph_trace_point_t *out)
+bool phon_hal_graph_trace_read(unsigned index, phon_graph_trace_point_t *out)
 {
     const uint32_t epoch = g_epoch;
     const uint32_t written = g_written;

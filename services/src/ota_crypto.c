@@ -2,15 +2,15 @@
  * Phon S40 Firmware — OTA Checksum, Cipher & Crypto Helpers
  *
  * Implements CRC16-XMODEM, JieLi LFSR jl_crypt(0xFFFF), streaming FIPS 180-4
- * SHA-256, and pinned NIST P-256 ECDSA verification over s40_hal_ecdsa_p256_verify.
+ * SHA-256, and pinned NIST P-256 ECDSA verification over phon_hal_ecdsa_p256_verify.
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "s40/services/ota_dualbank.h"
+#include "phon/services/ota_dualbank.h"
 #include "phon/proto/gatt_wire.h"
-#include "s40/hal/flash.h"
-#include "s40/hal/types.h"
+#include "phon/hal/flash.h"
+#include "phon/hal/types.h"
 
 #include <string.h>
 
@@ -39,17 +39,7 @@ static const uint32_t k_sha256_rc[64] = {
     0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
 };
 
-uint16_t s40_crc16_xmodem_update(uint16_t crc, const uint8_t *data, size_t len)
-{
-    return phon_crc16_xmodem_update(crc, data, len);
-}
-
-uint16_t s40_crc16_xmodem(const uint8_t *data, size_t len)
-{
-    return phon_crc16_xmodem(data, len);
-}
-
-void s40_jl_crypt(uint8_t *out, const uint8_t *in, size_t len, uint16_t key)
+void phon_jl_crypt(uint8_t *out, const uint8_t *in, size_t len, uint16_t key)
 {
     uint16_t k = key;
     for (size_t i = 0u; i < len; i++) {
@@ -59,12 +49,12 @@ void s40_jl_crypt(uint8_t *out, const uint8_t *in, size_t len, uint16_t key)
     }
 }
 
-static inline uint32_t s40_rotr32(uint32_t x, unsigned n)
+static inline uint32_t phon_rotr32(uint32_t x, unsigned n)
 {
     return (x >> n) | (x << (32u - n));
 }
 
-static void s40_sha256_transform(s40_sha256_ctx_t *ctx, const uint8_t block[64])
+static void phon_sha256_transform(phon_sha256_ctx_t *ctx, const uint8_t block[64])
 {
     uint32_t w[64];
     for (unsigned i = 0u; i < 16u; i++) {
@@ -74,8 +64,8 @@ static void s40_sha256_transform(s40_sha256_ctx_t *ctx, const uint8_t block[64])
                ((uint32_t)block[i * 4u + 3u]);
     }
     for (unsigned i = 16u; i < 64u; i++) {
-        uint32_t s0 = s40_rotr32(w[i - 15u], 7u) ^ s40_rotr32(w[i - 15u], 18u) ^ (w[i - 15u] >> 3);
-        uint32_t s1 = s40_rotr32(w[i - 2u], 17u) ^ s40_rotr32(w[i - 2u], 19u) ^ (w[i - 2u] >> 10);
+        uint32_t s0 = phon_rotr32(w[i - 15u], 7u) ^ phon_rotr32(w[i - 15u], 18u) ^ (w[i - 15u] >> 3);
+        uint32_t s1 = phon_rotr32(w[i - 2u], 17u) ^ phon_rotr32(w[i - 2u], 19u) ^ (w[i - 2u] >> 10);
         w[i] = w[i - 16u] + s0 + w[i - 7u] + s1;
     }
 
@@ -83,10 +73,10 @@ static void s40_sha256_transform(s40_sha256_ctx_t *ctx, const uint8_t block[64])
     uint32_t e = ctx->state[4], f = ctx->state[5], g = ctx->state[6], h = ctx->state[7];
 
     for (unsigned i = 0u; i < 64u; i++) {
-        uint32_t S1 = s40_rotr32(e, 6u) ^ s40_rotr32(e, 11u) ^ s40_rotr32(e, 25u);
+        uint32_t S1 = phon_rotr32(e, 6u) ^ phon_rotr32(e, 11u) ^ phon_rotr32(e, 25u);
         uint32_t ch = (e & f) ^ ((~e) & g);
         uint32_t t1 = h + S1 + ch + k_sha256_rc[i] + w[i];
-        uint32_t S0 = s40_rotr32(a, 2u) ^ s40_rotr32(a, 13u) ^ s40_rotr32(a, 22u);
+        uint32_t S0 = phon_rotr32(a, 2u) ^ phon_rotr32(a, 13u) ^ phon_rotr32(a, 22u);
         uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
         h = g; g = f; f = e; e = d + t1;
         d = c; c = b; b = a; a = t1 + S0 + maj;
@@ -96,7 +86,7 @@ static void s40_sha256_transform(s40_sha256_ctx_t *ctx, const uint8_t block[64])
     ctx->state[4] += e; ctx->state[5] += f; ctx->state[6] += g; ctx->state[7] += h;
 }
 
-void s40_sha256_init(s40_sha256_ctx_t *ctx)
+void phon_sha256_init(phon_sha256_ctx_t *ctx)
 {
     ctx->state[0] = 0x6a09e667u; ctx->state[1] = 0xbb67ae85u;
     ctx->state[2] = 0x3c6ef372u; ctx->state[3] = 0xa54ff53au;
@@ -106,7 +96,7 @@ void s40_sha256_init(s40_sha256_ctx_t *ctx)
     ctx->buf_len = 0u;
 }
 
-void s40_sha256_update(s40_sha256_ctx_t *ctx, const uint8_t *data, size_t len)
+void phon_sha256_update(phon_sha256_ctx_t *ctx, const uint8_t *data, size_t len)
 {
     if (len == 0u || data == NULL) {
         return;
@@ -123,12 +113,12 @@ void s40_sha256_update(s40_sha256_ctx_t *ctx, const uint8_t *data, size_t len)
         ctx->buf_len += (uint32_t)take;
         idx += take;
         if (ctx->buf_len == 64u) {
-            s40_sha256_transform(ctx, ctx->buf);
+            phon_sha256_transform(ctx, ctx->buf);
             ctx->buf_len = 0u;
         }
     }
     while (idx + 64u <= len) {
-        s40_sha256_transform(ctx, &data[idx]);
+        phon_sha256_transform(ctx, &data[idx]);
         idx += 64u;
     }
     if (idx < len) {
@@ -138,14 +128,14 @@ void s40_sha256_update(s40_sha256_ctx_t *ctx, const uint8_t *data, size_t len)
     }
 }
 
-void s40_sha256_final(s40_sha256_ctx_t *ctx, uint8_t out_digest[32])
+void phon_sha256_final(phon_sha256_ctx_t *ctx, uint8_t out_digest[32])
 {
     ctx->buf[ctx->buf_len++] = 0x80u;
     if (ctx->buf_len > 56u) {
         while (ctx->buf_len < 64u) {
             ctx->buf[ctx->buf_len++] = 0x00u;
         }
-        s40_sha256_transform(ctx, ctx->buf);
+        phon_sha256_transform(ctx, ctx->buf);
         ctx->buf_len = 0u;
     }
     while (ctx->buf_len < 56u) {
@@ -154,7 +144,7 @@ void s40_sha256_final(s40_sha256_ctx_t *ctx, uint8_t out_digest[32])
     for (unsigned i = 0u; i < 8u; i++) {
         ctx->buf[56u + i] = (uint8_t)(ctx->total_bits >> ((7u - i) * 8u));
     }
-    s40_sha256_transform(ctx, ctx->buf);
+    phon_sha256_transform(ctx, ctx->buf);
     for (unsigned i = 0u; i < 8u; i++) {
         out_digest[i * 4u + 0u] = (uint8_t)(ctx->state[i] >> 24);
         out_digest[i * 4u + 1u] = (uint8_t)(ctx->state[i] >> 16);
@@ -163,26 +153,26 @@ void s40_sha256_final(s40_sha256_ctx_t *ctx, uint8_t out_digest[32])
     }
 }
 
-void s40_sha256_compute(const uint8_t *data, size_t len, uint8_t out_digest[32])
+void phon_sha256_compute(const uint8_t *data, size_t len, uint8_t out_digest[32])
 {
-    s40_sha256_ctx_t ctx;
-    s40_sha256_init(&ctx);
-    s40_sha256_update(&ctx, data, len);
-    s40_sha256_final(&ctx, out_digest);
+    phon_sha256_ctx_t ctx;
+    phon_sha256_init(&ctx);
+    phon_sha256_update(&ctx, data, len);
+    phon_sha256_final(&ctx, out_digest);
 }
 
-void s40_ota_set_public_key(const uint8_t pubkey_xy[64])
+void phon_ota_set_public_key(const uint8_t pubkey_xy[64])
 {
     if (pubkey_xy != NULL) {
         memcpy(g_ota_pubkey_xy, pubkey_xy, 64u);
-        g_ota_key_configured = s40_ota_sig_has_nonzero(pubkey_xy);
+        g_ota_key_configured = phon_ota_sig_has_nonzero(pubkey_xy);
     }
 }
 
-void s40_ota_set_require_signature(bool require_sig) { g_ota_require_sig = require_sig; }
-bool s40_ota_is_signature_required(void) { return g_ota_require_sig; }
+void phon_ota_set_require_signature(bool require_sig) { g_ota_require_sig = require_sig; }
+bool phon_ota_is_signature_required(void) { return g_ota_require_sig; }
 
-bool s40_ota_sig_has_nonzero(const uint8_t sig64[64])
+bool phon_ota_sig_has_nonzero(const uint8_t sig64[64])
 {
     if (sig64 == NULL) {
         return false;
@@ -194,12 +184,12 @@ bool s40_ota_sig_has_nonzero(const uint8_t sig64[64])
     return acc != 0u;
 }
 
-int s40_ota_verify_signature(const uint8_t hash32[32], const uint8_t sig64[64])
+int phon_ota_verify_signature(const uint8_t hash32[32], const uint8_t sig64[64])
 {
-    if (!g_ota_key_configured || hash32 == NULL || !s40_ota_sig_has_nonzero(sig64)) {
-        return S40_ERR_SIG;
+    if (!g_ota_key_configured || hash32 == NULL || !phon_ota_sig_has_nonzero(sig64)) {
+        return PHON_ERR_SIG;
     }
-    return (s40_hal_ecdsa_p256_verify(g_ota_pubkey_xy, hash32, sig64) == 0)
-               ? S40_OK
-               : S40_ERR_SIG;
+    return (phon_hal_ecdsa_p256_verify(g_ota_pubkey_xy, hash32, sig64) == 0)
+               ? PHON_OK
+               : PHON_ERR_SIG;
 }

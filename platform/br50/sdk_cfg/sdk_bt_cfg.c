@@ -16,7 +16,7 @@
 
 /* BLE 5.4 GATT + LE Audio CIS/BIS features; omit bit 1 (LL_FEAT_CONN_PARAM_REQ_PROC)
  * since btstack does not reply to LL_CONNECTION_PARAM_REQ. */
-#define S40_CLEAN_LE_FEATURES_MASK ( \
+#define PHON_CLEAN_LE_FEATURES_MASK ( \
     (UINT64_C(1) << 0)  | (UINT64_C(1) << 5)  | (UINT64_C(1) << 8)  | \
     (UINT64_C(1) << 12) | (UINT64_C(1) << 14) | (UINT64_C(1) << 25) | \
     (UINT64_C(1) << 29) | (UINT64_C(1) << 31) | (UINT64_C(1) << 32) | \
@@ -124,7 +124,7 @@ const int config_bt_security_vulnerability              = 0;
 const int config_delete_link_key                        = 1;
 
 const int config_btctler_le_roles                       = 0x0F; /* SLAVE|ADV|MASTER|SCAN */
-const uint64_t config_btctler_le_features               = S40_CLEAN_LE_FEATURES_MASK;
+const uint64_t config_btctler_le_features               = PHON_CLEAN_LE_FEATURES_MASK;
 const int config_btctler_le_slave_multilink             = 1;
 const int config_btctler_le_master_multilink            = 0;
 const int config_btctler_le_hw_nums                     = 8;
@@ -188,8 +188,8 @@ const uint8_t config_le_enhanced_credit_based_folw_control_mode = 0;
 const uint8_t config_le_credit_based_folw_control_mode  = 0;
 
 /* 6. Factory BTIF Sector Mapping (0x1FD000) & Classic Audio SDP Records */
-struct s40_btif_item_abi { u16 id; u16 data_len; };
-const struct s40_btif_item_abi btif_table[] = {
+struct phon_btif_item_abi { u16 id; u16 data_len; };
+const struct phon_btif_item_abi btif_table[] = {
     {CFG_BT_MAC_ADDR,    6},
     {CFG_BT_FRE_OFFSET,  6},
     {CFG_BT_FRE_OFFSET1, 6},
@@ -199,21 +199,21 @@ const struct s40_btif_item_abi btif_table[] = {
     {0,                  0}
 };
 
-typedef struct { void *offset_item; uint32_t service_record_handle; uint8_t *service_record; } s40_sdp_item_t;
+typedef struct { void *offset_item; uint32_t service_record_handle; uint8_t *service_record; } phon_sdp_item_t;
 extern const uint8_t sdp_pnp_service_data[];
 extern const uint8_t sdp_a2dp_service_data[];
 extern const uint8_t sdp_avctp_ct_service_data[];
 extern const uint8_t sdp_avctp_ta_service_data[];
 extern const uint8_t sdp_hfp_service_data[];
 
-#define S40_SDP_REG(nm, hdl, sym) \
-    const s40_sdp_item_t nm __attribute__((section(".sdp_record_item"), used)) = { NULL, (hdl), (uint8_t *)(uintptr_t)(sym) }
+#define PHON_SDP_REG(nm, hdl, sym) \
+    const phon_sdp_item_t nm __attribute__((section(".sdp_record_item"), used)) = { NULL, (hdl), (uint8_t *)(uintptr_t)(sym) }
 
-S40_SDP_REG(pnp_sdp_record_item,    0x0001000AU, sdp_pnp_service_data);
-S40_SDP_REG(a2dp_sdp_record_item,   0x00010001U, sdp_a2dp_service_data);
-S40_SDP_REG(arp_ct_sdp_record_item, 0x00010002U, sdp_avctp_ct_service_data);
-S40_SDP_REG(arp_ta_sdp_record_item, 0x00010005U, sdp_avctp_ta_service_data);
-S40_SDP_REG(hfp_sdp_record_item,    0x00010003U, sdp_hfp_service_data);
+PHON_SDP_REG(pnp_sdp_record_item,    0x0001000AU, sdp_pnp_service_data);
+PHON_SDP_REG(a2dp_sdp_record_item,   0x00010001U, sdp_a2dp_service_data);
+PHON_SDP_REG(arp_ct_sdp_record_item, 0x00010002U, sdp_avctp_ct_service_data);
+PHON_SDP_REG(arp_ta_sdp_record_item, 0x00010005U, sdp_avctp_ta_service_data);
+PHON_SDP_REG(hfp_sdp_record_item,    0x00010003U, sdp_hfp_service_data);
 
 #undef ble_op_multi_att_send_init
 void ble_op_multi_att_send_init(u8 *att_ram_addr, u32 att_ram_size, u16 att_payload_size)
@@ -224,4 +224,4 @@ void ble_op_multi_att_send_init(u8 *att_ram_addr, u32 att_ram_size, u16 att_payl
 
 __attribute__((weak)) int a2dp_player_get_btaddr(u8 *btaddr) { (void)btaddr; return 0; }
 
-void s40_br50_bt_cfg_anchor(void) {}
+void phon_br50_bt_cfg_anchor(void) {}

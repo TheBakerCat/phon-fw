@@ -3,14 +3,14 @@
  * AES-128 / CMAC / CCM, SHA-256 / HMAC-SHA-256, NIST P-256 ECDH & ECDSA Verify
  */
 
-#include "s40/util/crypto.h"
+#include "phon/util/crypto.h"
 
 #include <string.h>
 
 #if defined(__GNUC__) || defined(__clang__)
-#define S40_CRYPTO_NOINLINE __attribute__((noinline))
+#define PHON_CRYPTO_NOINLINE __attribute__((noinline))
 #else
-#define S40_CRYPTO_NOINLINE
+#define PHON_CRYPTO_NOINLINE
 #endif
 
 /* =========================================================================
@@ -75,7 +75,7 @@ static inline uint8_t gf_mul(uint8_t a, uint8_t b)
     return p;
 }
 
-void s40_aes128_init(s40_aes128_ctx_t *ctx, const uint8_t key[16])
+void phon_aes128_init(phon_aes128_ctx_t *ctx, const uint8_t key[16])
 {
     memcpy(ctx->rk, key, 16u);
     for (uint32_t r = 0u; r < 10u; r++) {
@@ -98,7 +98,7 @@ static void add_round_key(uint8_t s[16], const uint8_t *rk)
     }
 }
 
-void s40_aes128_encrypt_block(const s40_aes128_ctx_t *ctx,
+void phon_aes128_encrypt_block(const phon_aes128_ctx_t *ctx,
                               const uint8_t in[16],
                               uint8_t out[16])
 {
@@ -129,7 +129,7 @@ void s40_aes128_encrypt_block(const s40_aes128_ctx_t *ctx,
     memcpy(out, s, 16u);
 }
 
-void s40_aes128_decrypt_block(const s40_aes128_ctx_t *ctx,
+void phon_aes128_decrypt_block(const phon_aes128_ctx_t *ctx,
                               const uint8_t in[16],
                               uint8_t out[16])
 {
@@ -174,17 +174,17 @@ static void cmac_left_shift(const uint8_t in[16], uint8_t out[16])
     }
 }
 
-void s40_aes128_cmac(const uint8_t key[16],
+void phon_aes128_cmac(const uint8_t key[16],
                      const uint8_t *msg,
                      size_t msg_len,
                      uint8_t out_mac[16])
 {
-    s40_aes128_ctx_t aes;
-    s40_aes128_init(&aes, key);
+    phon_aes128_ctx_t aes;
+    phon_aes128_init(&aes, key);
 
     uint8_t zero[16] = {0};
     uint8_t l[16], k1[16], k2[16];
-    s40_aes128_encrypt_block(&aes, zero, l);
+    phon_aes128_encrypt_block(&aes, zero, l);
 
     cmac_left_shift(l, k1);
     if (l[0] & 0x80u) { k1[15] ^= 0x87u; }
@@ -202,7 +202,7 @@ void s40_aes128_cmac(const uint8_t key[16],
     uint8_t y[16];
     for (size_t b = 0u; b + 1u < n_blocks; b++) {
         for (size_t i = 0u; i < 16u; i++) { y[i] = (uint8_t)(x[i] ^ msg[(b * 16u) + i]); }
-        s40_aes128_encrypt_block(&aes, y, x);
+        phon_aes128_encrypt_block(&aes, y, x);
     }
 
     uint8_t last[16];
@@ -217,7 +217,7 @@ void s40_aes128_cmac(const uint8_t key[16],
         for (size_t i = 0u; i < 16u; i++) { last[i] ^= k2[i]; }
     }
     for (size_t i = 0u; i < 16u; i++) { y[i] = (uint8_t)(x[i] ^ last[i]); }
-    s40_aes128_encrypt_block(&aes, y, out_mac);
+    phon_aes128_encrypt_block(&aes, y, out_mac);
 }
 
 /* =========================================================================
@@ -233,7 +233,7 @@ static bool ccm_valid_params(size_t nonce_len, size_t tag_len, size_t len)
     return true;
 }
 
-static void ccm_compute_cbc_mac(const s40_aes128_ctx_t *aes,
+static void ccm_compute_cbc_mac(const phon_aes128_ctx_t *aes,
                                 const uint8_t *nonce, size_t nonce_len,
                                 const uint8_t *aad, size_t aad_len,
                                 const uint8_t *plain, size_t len,
@@ -251,7 +251,7 @@ static void ccm_compute_cbc_mac(const s40_aes128_ctx_t *aes,
         b0[15u - i] = (uint8_t)(tmp_len & 0xFFu);
         tmp_len >>= 8;
     }
-    s40_aes128_encrypt_block(aes, b0, x);
+    phon_aes128_encrypt_block(aes, b0, x);
 
     if (aad_len > 0u) {
         uint8_t blk[16];
@@ -277,7 +277,7 @@ static void ccm_compute_cbc_mac(const s40_aes128_ctx_t *aes,
             pos += take;
             idx += take;
             for (size_t i = 0u; i < 16u; i++) { x[i] ^= blk[i]; }
-            s40_aes128_encrypt_block(aes, x, x);
+            phon_aes128_encrypt_block(aes, x, x);
             memset(blk, 0, sizeof(blk));
             idx = 0u;
         }
@@ -286,11 +286,11 @@ static void ccm_compute_cbc_mac(const s40_aes128_ctx_t *aes,
     for (size_t off = 0u; off < len; off += 16u) {
         size_t take = (len - off >= 16u) ? 16u : (len - off);
         for (size_t i = 0u; i < take; i++) { x[i] ^= plain[off + i]; }
-        s40_aes128_encrypt_block(aes, x, x);
+        phon_aes128_encrypt_block(aes, x, x);
     }
 }
 
-static void ccm_ctr_crypt(const s40_aes128_ctx_t *aes,
+static void ccm_ctr_crypt(const phon_aes128_ctx_t *aes,
                           const uint8_t *nonce, size_t nonce_len,
                           const uint8_t *in, uint8_t *out, size_t len,
                           uint8_t s0[16])
@@ -300,7 +300,7 @@ static void ccm_ctr_crypt(const s40_aes128_ctx_t *aes,
     memset(ctr, 0, sizeof(ctr));
     ctr[0] = (uint8_t)(q - 1u);
     memcpy(&ctr[1], nonce, nonce_len);
-    s40_aes128_encrypt_block(aes, ctr, s0);
+    phon_aes128_encrypt_block(aes, ctr, s0);
 
     uint32_t blk_idx = 1u;
     uint8_t ks[16];
@@ -310,7 +310,7 @@ static void ccm_ctr_crypt(const s40_aes128_ctx_t *aes,
             ctr[15u - i] = (uint8_t)(c & 0xFFu);
             c >>= 8;
         }
-        s40_aes128_encrypt_block(aes, ctr, ks);
+        phon_aes128_encrypt_block(aes, ctr, ks);
         size_t take = (len - off >= 16u) ? 16u : (len - off);
         for (size_t i = 0u; i < take; i++) {
             out[off + i] = (uint8_t)(in[off + i] ^ ks[i]);
@@ -318,7 +318,7 @@ static void ccm_ctr_crypt(const s40_aes128_ctx_t *aes,
     }
 }
 
-int s40_aes128_ccm_encrypt(const uint8_t key[16],
+int phon_aes128_ccm_encrypt(const uint8_t key[16],
                            const uint8_t *nonce, size_t nonce_len,
                            const uint8_t *aad, size_t aad_len,
                            const uint8_t *plain, size_t len,
@@ -331,8 +331,8 @@ int s40_aes128_ccm_encrypt(const uint8_t key[16],
         !ccm_valid_params(nonce_len, tag_len, len)) {
         return -1;
     }
-    s40_aes128_ctx_t aes;
-    s40_aes128_init(&aes, key);
+    phon_aes128_ctx_t aes;
+    phon_aes128_init(&aes, key);
 
     uint8_t mac[16], s0[16];
     ccm_compute_cbc_mac(&aes, nonce, nonce_len, aad, aad_len, plain, len, tag_len, mac);
@@ -343,7 +343,7 @@ int s40_aes128_ccm_encrypt(const uint8_t key[16],
     return 0;
 }
 
-int s40_aes128_ccm_decrypt(const uint8_t key[16],
+int phon_aes128_ccm_decrypt(const uint8_t key[16],
                            const uint8_t *nonce, size_t nonce_len,
                            const uint8_t *aad, size_t aad_len,
                            const uint8_t *cipher, size_t len,
@@ -356,8 +356,8 @@ int s40_aes128_ccm_decrypt(const uint8_t key[16],
         !ccm_valid_params(nonce_len, tag_len, len)) {
         return -1;
     }
-    s40_aes128_ctx_t aes;
-    s40_aes128_init(&aes, key);
+    phon_aes128_ctx_t aes;
+    phon_aes128_init(&aes, key);
 
     uint8_t mac[16], s0[16];
     ccm_ctr_crypt(&aes, nonce, nonce_len, cipher, plain, len, s0);
@@ -374,7 +374,7 @@ int s40_aes128_ccm_decrypt(const uint8_t key[16],
     return 0;
 }
 
-int s40_aes128_ccm_ble(const uint8_t ble_key[16],
+int phon_aes128_ccm_ble(const uint8_t ble_key[16],
                        const uint8_t nonce[13],
                        const uint8_t *header, size_t header_len,
                        const uint8_t *in, uint8_t *out, size_t len,
@@ -393,8 +393,8 @@ int s40_aes128_ccm_ble(const uint8_t ble_key[16],
         nist_key[i] = ble_key[15u - i];
     }
 
-    s40_aes128_ctx_t aes;
-    s40_aes128_init(&aes, nist_key);
+    phon_aes128_ctx_t aes;
+    phon_aes128_init(&aes, nist_key);
 
     uint8_t mac[16], s0[16];
     if (!decrypt) {
@@ -427,7 +427,7 @@ static const uint32_t k_sha256_k[64] = {
 
 static inline uint32_t rotr32(uint32_t x, uint32_t n) { return (x >> n) | (x << (32u - n)); }
 
-static S40_CRYPTO_NOINLINE void sha256_block(uint32_t st[8], const uint8_t blk[64])
+static PHON_CRYPTO_NOINLINE void sha256_block(uint32_t st[8], const uint8_t blk[64])
 {
     uint32_t w[16];
     for (uint32_t i = 0u; i < 16u; i++) {
@@ -458,7 +458,7 @@ static S40_CRYPTO_NOINLINE void sha256_block(uint32_t st[8], const uint8_t blk[6
     st[4] += e; st[5] += f; st[6] += g; st[7] += h;
 }
 
-void s40_crypto_sha256_init(s40_crypto_sha256_ctx_t *ctx)
+void phon_crypto_sha256_init(phon_crypto_sha256_ctx_t *ctx)
 {
     ctx->state[0] = 0x6a09e667u; ctx->state[1] = 0xbb67ae85u;
     ctx->state[2] = 0x3c6ef372u; ctx->state[3] = 0xa54ff53au;
@@ -468,7 +468,7 @@ void s40_crypto_sha256_init(s40_crypto_sha256_ctx_t *ctx)
     ctx->buf_len = 0u;
 }
 
-void s40_crypto_sha256_update(s40_crypto_sha256_ctx_t *ctx, const uint8_t *data, size_t len)
+void phon_crypto_sha256_update(phon_crypto_sha256_ctx_t *ctx, const uint8_t *data, size_t len)
 {
     if (len == 0u || data == NULL) { return; }
     ctx->total_bits += (uint64_t)len * 8u;
@@ -494,7 +494,7 @@ void s40_crypto_sha256_update(s40_crypto_sha256_ctx_t *ctx, const uint8_t *data,
     }
 }
 
-void s40_crypto_sha256_final(s40_crypto_sha256_ctx_t *ctx, uint8_t digest[32])
+void phon_crypto_sha256_final(phon_crypto_sha256_ctx_t *ctx, uint8_t digest[32])
 {
     ctx->buf[ctx->buf_len++] = 0x80u;
     if (ctx->buf_len > 56u) {
@@ -515,40 +515,40 @@ void s40_crypto_sha256_final(s40_crypto_sha256_ctx_t *ctx, uint8_t digest[32])
     }
 }
 
-void s40_crypto_sha256_compute(const uint8_t *data, size_t len, uint8_t digest[32])
+void phon_crypto_sha256_compute(const uint8_t *data, size_t len, uint8_t digest[32])
 {
-    s40_crypto_sha256_ctx_t ctx;
-    s40_crypto_sha256_init(&ctx);
-    s40_crypto_sha256_update(&ctx, data, len);
-    s40_crypto_sha256_final(&ctx, digest);
+    phon_crypto_sha256_ctx_t ctx;
+    phon_crypto_sha256_init(&ctx);
+    phon_crypto_sha256_update(&ctx, data, len);
+    phon_crypto_sha256_final(&ctx, digest);
 }
 
-void s40_hmac_sha256(const uint8_t *key, size_t key_len,
+void phon_hmac_sha256(const uint8_t *key, size_t key_len,
                      const uint8_t *msg, size_t msg_len,
                      uint8_t out_mac[32])
 {
     uint8_t kblk[64];
     memset(kblk, 0, sizeof(kblk));
     if (key_len > 64u) {
-        s40_crypto_sha256_compute(key, key_len, kblk);
+        phon_crypto_sha256_compute(key, key_len, kblk);
     } else if (key_len > 0u && key != NULL) {
         memcpy(kblk, key, key_len);
     }
 
     uint8_t pad[64];
     for (size_t i = 0u; i < 64u; i++) { pad[i] = (uint8_t)(kblk[i] ^ 0x36u); }
-    s40_crypto_sha256_ctx_t ctx;
-    s40_crypto_sha256_init(&ctx);
-    s40_crypto_sha256_update(&ctx, pad, 64u);
-    s40_crypto_sha256_update(&ctx, msg, msg_len);
+    phon_crypto_sha256_ctx_t ctx;
+    phon_crypto_sha256_init(&ctx);
+    phon_crypto_sha256_update(&ctx, pad, 64u);
+    phon_crypto_sha256_update(&ctx, msg, msg_len);
     uint8_t inner[32];
-    s40_crypto_sha256_final(&ctx, inner);
+    phon_crypto_sha256_final(&ctx, inner);
 
     for (size_t i = 0u; i < 64u; i++) { pad[i] = (uint8_t)(kblk[i] ^ 0x5cu); }
-    s40_crypto_sha256_init(&ctx);
-    s40_crypto_sha256_update(&ctx, pad, 64u);
-    s40_crypto_sha256_update(&ctx, inner, 32u);
-    s40_crypto_sha256_final(&ctx, out_mac);
+    phon_crypto_sha256_init(&ctx);
+    phon_crypto_sha256_update(&ctx, pad, 64u);
+    phon_crypto_sha256_update(&ctx, inner, 32u);
+    phon_crypto_sha256_final(&ctx, out_mac);
 }
 
 /* =========================================================================
@@ -733,7 +733,7 @@ static uint32_t u256_test_bit(const u256_t a, uint32_t bit)
 
 /* General exact modular multiplication (out = (a * b) mod mod) via MSB double-and-add;
  * works for both p and n, tiny code footprint and < 128 B stack! */
-static S40_CRYPTO_NOINLINE void u256_mod_mul_gen(u256_t out, const u256_t a, const u256_t b, const u256_t mod)
+static PHON_CRYPTO_NOINLINE void u256_mod_mul_gen(u256_t out, const u256_t a, const u256_t b, const u256_t mod)
 {
     u256_t res = {0};
     u256_t x;
@@ -751,7 +751,7 @@ static S40_CRYPTO_NOINLINE void u256_mod_mul_gen(u256_t out, const u256_t a, con
 }
 
 /* Fast NIST P-192 & P-256 Solinas prime modular multiplication: out = (a * b) mod c->p */
-static S40_CRYPTO_NOINLINE void fp_mul_c(const ecc_curve_t *c, u256_t out, const u256_t a, const u256_t b)
+static PHON_CRYPTO_NOINLINE void fp_mul_c(const ecc_curve_t *c, u256_t out, const u256_t a, const u256_t b)
 {
     uint32_t t[16];
     int64_t acc[9];
@@ -810,7 +810,7 @@ static inline void fp_add_c(const ecc_curve_t *c, u256_t out, const u256_t a, co
 static inline void fp_sub_c(const ecc_curve_t *c, u256_t out, const u256_t a, const u256_t b) { u256_mod_sub(out, a, b, c->p); }
 
 /* Binary Extended GCD modular inverse: out = a^-1 mod mod (for odd prime mod) */
-static S40_CRYPTO_NOINLINE bool u256_mod_inv(u256_t out, const u256_t a, const u256_t mod)
+static PHON_CRYPTO_NOINLINE bool u256_mod_inv(u256_t out, const u256_t a, const u256_t mod)
 {
     if (u256_is_zero(a)) { return false; }
     u256_t u, v, x1 = {1u, 0}, x2 = {0};
@@ -864,7 +864,7 @@ typedef struct {
 } p256_jac_t;
 
 /* Jacobian point doubling (a = -3 optimization): R = 2*P */
-static S40_CRYPTO_NOINLINE void ecc_double(const ecc_curve_t *c, p256_jac_t *r, const p256_jac_t *p)
+static PHON_CRYPTO_NOINLINE void ecc_double(const ecc_curve_t *c, p256_jac_t *r, const p256_jac_t *p)
 {
     if (p->inf || u256_is_zero(p->y)) {
         r->inf = true;
@@ -911,7 +911,7 @@ static inline void p256_double(p256_jac_t *r, const p256_jac_t *p)
 }
 
 /* Mixed Jacobian + Affine addition: R = P (Jacobian) + Q (Affine: qx, qy) */
-static S40_CRYPTO_NOINLINE void ecc_add_mixed(const ecc_curve_t *c, p256_jac_t *r, const p256_jac_t *p,
+static PHON_CRYPTO_NOINLINE void ecc_add_mixed(const ecc_curve_t *c, p256_jac_t *r, const p256_jac_t *p,
                                               const u256_t qx, const u256_t qy)
 {
     if (p->inf) {
@@ -1060,46 +1060,46 @@ static bool p256_to_affine(u256_t out_x, u256_t out_y, const p256_jac_t *p)
     return ecc_to_affine(&k_curve_p256, out_x, out_y, p);
 }
 
-bool s40_p256_valid_pubkey(const uint8_t pubkey64[64])
+bool phon_p256_valid_pubkey(const uint8_t pubkey64[64])
 {
     return ecc_valid_pubkey(&k_curve_p256, pubkey64);
 }
 
-bool s40_p256_compute_pubkey(const uint8_t priv32[32], uint8_t out_pub64[64])
+bool phon_p256_compute_pubkey(const uint8_t priv32[32], uint8_t out_pub64[64])
 {
     return ecc_compute_pubkey(&k_curve_p256, priv32, out_pub64);
 }
 
-bool s40_p256_ecdh(const uint8_t peer_pub64[64],
+bool phon_p256_ecdh(const uint8_t peer_pub64[64],
                    const uint8_t priv32[32],
                    uint8_t out_secret32[32])
 {
     return ecc_ecdh(&k_curve_p256, peer_pub64, priv32, out_secret32);
 }
 
-bool s40_p192_valid_pubkey(const uint8_t pubkey48[48])
+bool phon_p192_valid_pubkey(const uint8_t pubkey48[48])
 {
     return ecc_valid_pubkey(&k_curve_p192, pubkey48);
 }
 
-bool s40_p192_compute_pubkey(const uint8_t priv24[24], uint8_t out_pub48[48])
+bool phon_p192_compute_pubkey(const uint8_t priv24[24], uint8_t out_pub48[48])
 {
     return ecc_compute_pubkey(&k_curve_p192, priv24, out_pub48);
 }
 
-bool s40_p192_ecdh(const uint8_t peer_pub48[48],
+bool phon_p192_ecdh(const uint8_t peer_pub48[48],
                    const uint8_t priv24[24],
                    uint8_t out_secret24[24])
 {
     return ecc_ecdh(&k_curve_p192, peer_pub48, priv24, out_secret24);
 }
 
-bool s40_p256_ecdsa_verify(const uint8_t pubkey64[64],
+bool phon_p256_ecdsa_verify(const uint8_t pubkey64[64],
                            const uint8_t hash32[32],
                            const uint8_t sig64[64])
 {
     if (pubkey64 == NULL || hash32 == NULL || sig64 == NULL) { return false; }
-    if (!s40_p256_valid_pubkey(pubkey64)) { return false; }
+    if (!phon_p256_valid_pubkey(pubkey64)) { return false; }
 
     u256_t r, s, z, qx, qy;
     u256_from_be(r, sig64);

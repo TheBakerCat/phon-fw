@@ -8,35 +8,35 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "s40/services/usb_console.h"
+#include "phon/services/usb_console.h"
 #include "usb_profile_cmds.h"
-#include "s40/services/audio_router.h"
-#include "s40/services/anc_mgr.h"
-#include "s40/services/battery.h"
-#include "s40/services/smart_anc.h"
-#include "s40/services/bt_audio_mgr.h"
-#include "s40/services/crash_store.h"
-#include "s40/services/led_mgr.h"
-#include "s40/services/ota_dualbank.h"
-#include "s40/services/smart_sleep.h"
-#include "s40/bsp/adkey.h"
-#include "s40/bsp/board_pins.h"
-#include "s40/bsp/led_probe.h"
-#include "s40/hal/gpio.h"
-#include "s40/hal/adc.h"
-#include "s40/hal/audio_hw.h"
-#include "s40/hal/flash.h"
-#include "s40/hal/pm.h"
-#include "s40/hal/sram.h"
-#include "s40/hal/types.h"
+#include "phon/services/audio_router.h"
+#include "phon/services/anc_mgr.h"
+#include "phon/services/battery.h"
+#include "phon/services/smart_anc.h"
+#include "phon/services/bt_audio_mgr.h"
+#include "phon/services/crash_store.h"
+#include "phon/services/led_mgr.h"
+#include "phon/services/ota_dualbank.h"
+#include "phon/services/smart_sleep.h"
+#include "phon/bsp/adkey.h"
+#include "phon/bsp/board_pins.h"
+#include "phon/bsp/led_probe.h"
+#include "phon/hal/gpio.h"
+#include "phon/hal/adc.h"
+#include "phon/hal/audio_hw.h"
+#include "phon/hal/flash.h"
+#include "phon/hal/pm.h"
+#include "phon/hal/sram.h"
+#include "phon/hal/types.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define S40_STATUS_CHUNK_BYTES 512u
-#define S40_STATUS_POLL_MS     10u
+#define PHON_STATUS_CHUNK_BYTES 512u
+#define PHON_STATUS_POLL_MS     10u
 
 static struct {
     bool pending;
@@ -47,38 +47,38 @@ static struct {
     phon_h1000_hdr_t header;
 } g_status;
 
-void s40_usb_console_status_cancel(void)
+void phon_usb_console_status_cancel(void)
 {
     g_status.pending = false;
 }
 
-void s40_usb_console_status_poll(void)
+void phon_usb_console_status_poll(void)
 {
-    if (!g_status.pending || (int32_t)(s40_hal_uptime_ms() - g_status.next_ms) < 0) { return; }
-    g_status.next_ms = s40_hal_uptime_ms() + S40_STATUS_POLL_MS;
-    uint8_t chunk[S40_STATUS_CHUNK_BYTES];
+    if (!g_status.pending || (int32_t)(phon_hal_uptime_ms() - g_status.next_ms) < 0) { return; }
+    g_status.next_ms = phon_hal_uptime_ms() + PHON_STATUS_POLL_MS;
+    uint8_t chunk[PHON_STATUS_CHUNK_BYTES];
     const uint32_t remaining = g_status.header.el - g_status.offset;
     const uint32_t take = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
-    if (s40_hal_flash_read(g_status.base + S40_FLASH_BANK_HDR_SIZE + g_status.offset,
-                           chunk, take) != S40_OK) {
+    if (phon_hal_flash_read(g_status.base + PHON_FLASH_BANK_HDR_SIZE + g_status.offset,
+                           chunk, take) != PHON_OK) {
         g_status.pending = false;
-        s40_log("STATUS flash read failed\n");
+        phon_log("STATUS flash read failed\n");
         return;
     }
-    g_status.crc = s40_crc16_xmodem_update(g_status.crc, chunk, take);
+    g_status.crc = phon_crc16_xmodem_update(g_status.crc, chunk, take);
     g_status.offset += take;
     if (g_status.offset < g_status.header.el) { return; }
 
     phon_h1000_hdr_t current;
-    const bool valid = s40_ota_get_active_bank_base() == g_status.base &&
-        s40_ota_read_h1000_header(g_status.base, &current) == S40_OK &&
+    const bool valid = phon_ota_get_active_bank_base() == g_status.base &&
+        phon_ota_read_h1000_header(g_status.base, &current) == PHON_OK &&
         memcmp(&current, &g_status.header, sizeof(current)) == 0 &&
         g_status.crc == g_status.header.ecrc;
     g_status.pending = false;
-    s40_log("SOC=%s BANK=%u (0x%06x) VALID=%u SEQ=%u TENTATIVE=%u UPTIME_MS=%u\n",
-            S40_SOC_PART_NUMBER, (g_status.base == S40_FLASH_BANK2_BASE) ? 2u : 1u,
+    phon_log("SOC=%s BANK=%u (0x%06x) VALID=%u SEQ=%u TENTATIVE=%u UPTIME_MS=%u\n",
+            PHON_SOC_PART_NUMBER, (g_status.base == PHON_FLASH_BANK2_BASE) ? 2u : 1u,
             (unsigned)g_status.base, (unsigned)valid, (unsigned)g_status.header.seq,
-            (unsigned)s40_tentative_is_pending(), (unsigned)s40_hal_uptime_ms());
+            (unsigned)phon_tentative_is_pending(), (unsigned)phon_hal_uptime_ms());
 }
 
 static bool cmd_eq(const char *cmd, size_t len, const char *lit)
@@ -87,18 +87,18 @@ static bool cmd_eq(const char *cmd, size_t len, const char *lit)
     return (len == n) && (strncmp(cmd, lit, n) == 0);
 }
 
-int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t resp_max)
+int phon_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t resp_max)
 {
     static phon_crash_record_t s_cli_crash;
     if (cmd_line == NULL || resp_buf == NULL || resp_max == 0u) {
-        return S40_ERR_ARG;
+        return PHON_ERR_ARG;
     }
     resp_buf[0] = '\0';
 
     while (*cmd_line != '\0' && isspace((unsigned char)*cmd_line)) { cmd_line++; }
     size_t len = strlen(cmd_line);
     while (len > 0u && isspace((unsigned char)cmd_line[len - 1u])) { len--; }
-    if (len == 0u) { return S40_OK; }
+    if (len == 0u) { return PHON_OK; }
 
     char buf[128];
     size_t clen = (len < sizeof(buf) - 1u) ? len : (sizeof(buf) - 1u);
@@ -108,9 +108,9 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
     const bool worker_on = cmd_eq(buf, clen, "peq worker on");
     const bool worker_off = cmd_eq(buf, clen, "peq worker off");
     if (worker_on || worker_off || cmd_eq(buf, clen, "peq worker")) {
-        const int rc = (worker_on || worker_off) ? s40_hal_eq_worker_set(worker_on) : S40_OK;
-        s40_eq_worker_diag_t worker;
-        s40_hal_eq_worker_diag(&worker);
+        const int rc = (worker_on || worker_off) ? phon_hal_eq_worker_set(worker_on) : PHON_OK;
+        phon_eq_worker_diag_t worker;
+        phon_hal_eq_worker_diag(&worker);
         (void)snprintf(resp_buf, resp_max,
                        "PEQ worker enabled=%u attached=%u occupied=%u submitted=%u published=%u discarded=%u cores=0x%x rc=%d\n",
                        (unsigned)worker.enabled, (unsigned)worker.attached, (unsigned)worker.occupied,
@@ -118,13 +118,13 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                        (unsigned)worker.discarded, (unsigned)worker.cores, rc);
         return rc;
     }
-#ifdef S40_AUDIO_TRACE
+#ifdef PHON_AUDIO_TRACE
     int profile_rc;
-    if (s40_usb_profile_command(buf, resp_buf, resp_max, &profile_rc)) { return profile_rc; }
+    if (phon_usb_profile_command(buf, resp_buf, resp_max, &profile_rc)) { return profile_rc; }
 #endif
 
     if (cmd_eq(buf, clen, "help")) {
-#ifdef S40_AUDIO_TRACE
+#ifdef PHON_AUDIO_TRACE
         (void)snprintf(resp_buf, resp_max,
             "S40 USB-C CLI: help | status | a2dp | a2dp diag | a2dp dac | ldac diag | lea diag | anc diag | anc smart | anc hum | anc fit | ble diag | sram | sram stacks\n"
             "PEQ: peq diag | peq selftest [64] | peq worker [on|off]\n"
@@ -140,15 +140,15 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
             "Device: dfu | rollback | crash [all|clear] | pwr | hw1_probe [ms|status] | led <red|white|both|off|auto> | dump_maskrom | key | led_probe [pin] | "
             "tone <1..16|all> | cue_volume [0..100]\n");
 #endif
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "peq diag")) {
-        s40_eq_diag_t diag;
-        if (!s40_hal_eq_diagnostics(&diag)) {
+        phon_eq_diag_t diag;
+        if (!phon_hal_eq_diagnostics(&diag)) {
             (void)snprintf(resp_buf, resp_max, "PEQ diagnostics unavailable\n");
-            return S40_ERR_STATE;
+            return PHON_ERR_STATE;
         }
-#ifdef S40_AUDIO_TRACE
+#ifdef PHON_AUDIO_TRACE
         (void)snprintf(resp_buf, resp_max,
                        "PEQ active=%u pending=%u fault=%u rate=%u gen=%u/%u frames=%u fades=%u jobs=%u failures=%u "
                        "sections=%u+%u max_input_frames=%u native64=%u\n"
@@ -193,17 +193,17 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                        diag.dac_before.at_most_64, diag.dac_after.at_most_64,
                        diag.dac_before.nonpositive, diag.dac_after.nonpositive);
 #endif
-        return S40_OK;
+        return PHON_OK;
     }
     const bool native_test = cmd_eq(buf, clen, "peq selftest 64");
     if (native_test || cmd_eq(buf, clen, "peq selftest")) {
-        if (s40_bt_audio_is_streaming() || s40_bt_audio_is_in_call()) {
+        if (phon_bt_audio_is_streaming() || phon_bt_audio_is_in_call()) {
             (void)snprintf(resp_buf, resp_max, "PEQ selftest busy: stop audio and calls\n");
-            return S40_ERR_BUSY;
+            return PHON_ERR_BUSY;
         }
-        s40_eq_selftest_t result;
-        const int rc = native_test ? s40_hal_eq_selftest64(&result) : s40_hal_eq_selftest(&result);
-        if (rc == S40_ERR_NOSUP) {
+        phon_eq_selftest_t result;
+        const int rc = native_test ? phon_hal_eq_selftest64(&result) : phon_hal_eq_selftest(&result);
+        if (rc == PHON_ERR_NOSUP) {
             (void)snprintf(resp_buf, resp_max, "PEQ selftest unavailable\n");
             return rc;
         }
@@ -213,7 +213,7 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                            rc, result.run_rc[0], result.run_rc[1], result.frames,
                            (unsigned)result.pass_us[0], (unsigned)result.pass_us[1],
                            (unsigned)result.max_error[0], (unsigned)result.max_error[1],
-                           (unsigned)(rc == S40_OK));
+                           (unsigned)(rc == PHON_OK));
             return rc;
         }
         (void)snprintf(resp_buf, resp_max,
@@ -230,12 +230,12 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
         return rc;
     }
     int smart_rc = 0;
-    if (s40_usb_smart_anc_cmd(buf, resp_buf, resp_max, &smart_rc)) { return smart_rc; }
+    if (phon_usb_smart_anc_cmd(buf, resp_buf, resp_max, &smart_rc)) { return smart_rc; }
     if (cmd_eq(buf, clen, "anc diag")) {
-        s40_anc_diag_t diag;
-        s40_anc_hw_diag_t hw;
-        s40_anc_get_diagnostics(&diag);
-        s40_hal_anc_hw_diag(&hw);
+        phon_anc_diag_t diag;
+        phon_anc_hw_diag_t hw;
+        phon_anc_get_diagnostics(&diag);
+        phon_hal_anc_hw_diag(&hw);
         (void)snprintf(resp_buf, resp_max,
                        "ANC selected=%u backend=%s factory_gain_rc=%d factory_coeff_rc=%d\n"
                        "ANC hw sdk_mode=%u setup_rc=%d switch_rc=%d hfp=%u transition=%u core=%u dac_con1=%08x\n"
@@ -243,7 +243,7 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                        "ANC vfs coeff rc=%d size=%u addr=%08x expected=%08x compared=%u\n"
                        "ANC db gain rc=%d addr=%08x bytes=%u coeff rc=%d addr=%08x bytes=%u\n"
                        "ANC scene rc=%d id=%u FF/FB/CMP/TRANS L=%u/%u/%u/%u R=%u/%u/%u/%u\n",
-                       (unsigned)s40_anc_get_mode(), diag.backend_ready ? "ready" : "unavailable",
+                       (unsigned)phon_anc_get_mode(), diag.backend_ready ? "ready" : "unavailable",
                        diag.gains_result, diag.coefficients_result,
                        (unsigned)hw.sdk_mode, hw.setup_result, hw.switch_result,
                        (unsigned)hw.hfp_reserved, (unsigned)hw.settling,
@@ -264,34 +264,34 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                        (unsigned)diag.coeff_layout.sections[0][2], (unsigned)diag.coeff_layout.sections[0][3],
                        (unsigned)diag.coeff_layout.sections[1][0], (unsigned)diag.coeff_layout.sections[1][1],
                        (unsigned)diag.coeff_layout.sections[1][2], (unsigned)diag.coeff_layout.sections[1][3]);
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "a2dp")) {
-        if (s40_bt_audio_get_mode() > S40_BT_MODE_CLASSIC_AAC_SBC || !s40_bt_audio_is_streaming()) {
+        if (phon_bt_audio_get_mode() > PHON_BT_MODE_CLASSIC_AAC_SBC || !phon_bt_audio_is_streaming()) {
             (void)snprintf(resp_buf, resp_max, "A2DP idle\n");
-            return S40_OK;
+            return PHON_OK;
         }
         const char *codec = "unknown";
-        switch (s40_bt_audio_get_active_codec()) {
-        case S40_BT_A2DP_CODEC_SBC:  codec = "SBC"; break;
-        case S40_BT_A2DP_CODEC_AAC:  codec = "AAC"; break;
-        case S40_BT_A2DP_CODEC_LDAC: codec = "LDAC"; break;
+        switch (phon_bt_audio_get_active_codec()) {
+        case PHON_BT_A2DP_CODEC_SBC:  codec = "SBC"; break;
+        case PHON_BT_A2DP_CODEC_AAC:  codec = "AAC"; break;
+        case PHON_BT_A2DP_CODEC_LDAC: codec = "LDAC"; break;
         }
         (void)snprintf(resp_buf, resp_max, "A2DP playing codec=%s rate=%u Hz\n",
-                       codec, (unsigned)s40_bt_audio_get_sample_rate_hz());
-        return S40_OK;
+                       codec, (unsigned)phon_bt_audio_get_sample_rate_hz());
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "a2dp diag")) {
-        s40_a2dp_snapshot_t snapshot;
-        if (s40_hal_bt_a2dp_snapshot(&snapshot)) {
-#ifdef S40_AUDIO_TRACE
+        phon_a2dp_snapshot_t snapshot;
+        if (phon_hal_bt_a2dp_snapshot(&snapshot)) {
+#ifdef PHON_AUDIO_TRACE
             (void)snprintf(resp_buf, resp_max,
                 "A2DP uptime_ms=%u stack=%d graph=%u dec_queue=%d mute=%u dac=%u rate=%d frames=%d hrp=%u swp=%u\n"
                 "A2DP fmt source=%u decoder=%u/%u sync=%u/%u->%u/%u convert=%u/%u mixer=%u/%u dac_in=%u/%u dac_sel=%u\n"
                 "A2DP state streaming=%u sleep=%u nodes=0x%x thread=0x%04x source=0x%04x decoder=0x%04x/0x%04x dac=0x%04x/0x%04x\n"
                 "A2DP flow media=%u repair=%u empty=%u seq=%u rtp=%u max_pkt=%u dac=%u nonzero=%u dac_mute=%u\n"
                 "A2DP pcm dec=%u/%u plc=%u/%u sync=%u/%u vol=%u/%u dec_fill=%u\n",
-                (unsigned)s40_hal_uptime_ms(), snapshot.stack_state, snapshot.graph_state,
+                (unsigned)phon_hal_uptime_ms(), snapshot.stack_state, snapshot.graph_state,
                 snapshot.decoder_queue_frames, (unsigned)snapshot.source_muted, (unsigned)snapshot.dac_running,
                 snapshot.dac_rate_hz, snapshot.dac_frames, snapshot.dac_read_ptr, snapshot.dac_write_ptr,
                 snapshot.source_rate_hz, snapshot.decoder_out.rate_hz, snapshot.decoder_out.bits,
@@ -299,7 +299,7 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                 snapshot.convert_in.bits, snapshot.convert_out.bits,
                 snapshot.mixer_out.rate_hz, snapshot.mixer_out.bits,
                 snapshot.dac_in.rate_hz, snapshot.dac_in.bits, snapshot.dac_rate_sel,
-                (unsigned)s40_bt_audio_is_streaming(), (unsigned)s40_smart_sleep_get_tier(),
+                (unsigned)phon_bt_audio_is_streaming(), (unsigned)phon_smart_sleep_get_tier(),
                 snapshot.node_presence, snapshot.thread_state, snapshot.source_node_state,
                 snapshot.decoder_node_state, snapshot.decoder_input_state,
                 snapshot.dac_node_state, snapshot.dac_input_state,
@@ -319,7 +319,7 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                 "A2DP fmt source=%u decoder=%u/%u sync=%u/%u->%u/%u convert=%u/%u mixer=%u/%u dac_in=%u/%u dac_sel=%u\n"
                 "A2DP state streaming=%u sleep=%u nodes=0x%x thread=0x%04x source=0x%04x decoder=0x%04x/0x%04x dac=0x%04x/0x%04x\n"
                 "A2DP flow media=%u repair=%u empty=%u seq=%u rtp=%u max_pkt=%u dac=%u dac_mute=%u\n",
-                (unsigned)s40_hal_uptime_ms(), snapshot.stack_state, snapshot.graph_state,
+                (unsigned)phon_hal_uptime_ms(), snapshot.stack_state, snapshot.graph_state,
                 snapshot.decoder_queue_frames, (unsigned)snapshot.source_muted, (unsigned)snapshot.dac_running,
                 snapshot.dac_rate_hz, snapshot.dac_frames, snapshot.dac_read_ptr, snapshot.dac_write_ptr,
                 snapshot.source_rate_hz, snapshot.decoder_out.rate_hz, snapshot.decoder_out.bits,
@@ -327,7 +327,7 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                 snapshot.convert_in.bits, snapshot.convert_out.bits,
                 snapshot.mixer_out.rate_hz, snapshot.mixer_out.bits,
                 snapshot.dac_in.rate_hz, snapshot.dac_in.bits, snapshot.dac_rate_sel,
-                (unsigned)s40_bt_audio_is_streaming(), (unsigned)s40_smart_sleep_get_tier(),
+                (unsigned)phon_bt_audio_is_streaming(), (unsigned)phon_smart_sleep_get_tier(),
                 snapshot.node_presence, snapshot.thread_state, snapshot.source_node_state,
                 snapshot.decoder_node_state, snapshot.decoder_input_state,
                 snapshot.dac_node_state, snapshot.dac_input_state,
@@ -339,16 +339,16 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
         } else {
             (void)snprintf(resp_buf, resp_max, "A2DP graph unavailable\n");
         }
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "a2dp dac")) {
-        s40_a2dp_snapshot_t snapshot;
-        if (!s40_hal_bt_a2dp_snapshot(&snapshot)) {
+        phon_a2dp_snapshot_t snapshot;
+        if (!phon_hal_bt_a2dp_snapshot(&snapshot)) {
             (void)snprintf(resp_buf, resp_max, "A2DP graph unavailable\n");
-            return S40_OK;
+            return PHON_OK;
         }
-        const s40_dac_queue_diag_t *queue = &snapshot.flow.dac_after_write;
-#ifdef S40_AUDIO_TRACE
+        const phon_dac_queue_diag_t *queue = &snapshot.flow.dac_after_write;
+#ifdef PHON_AUDIO_TRACE
         (void)snprintf(resp_buf, resp_max,
                        "A2DP DAC queued=%d after_write_min=%d after_write_max=%d samples=%u le64=%u le0=%u "
                        "peak_gap_us=%u gaps_ge20ms=%u sys_hz=%u\n",
@@ -365,23 +365,23 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                        queue->at_most_64, queue->nonpositive,
                        (unsigned)snapshot.sys_clock_hz);
 #endif
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "lea diag")) {
-        if (!s40_hal_bt_lea_diag(resp_buf, resp_max)) {
+        if (!phon_hal_bt_lea_diag(resp_buf, resp_max)) {
             (void)snprintf(resp_buf, resp_max, "LEA diagnostics unavailable\n");
         }
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "ldac diag")) {
-        if (!s40_hal_bt_ldac_diag(resp_buf, resp_max)) {
+        if (!phon_hal_bt_ldac_diag(resp_buf, resp_max)) {
             (void)snprintf(resp_buf, resp_max, "LDAC diagnostics unavailable\n");
         }
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "ble diag")) {
-        s40_ble_diag_t diag;
-        if (s40_hal_ble_diag(&diag)) {
+        phon_ble_diag_t diag;
+        if (phon_hal_ble_diag(&diag)) {
             int used = snprintf(resp_buf, resp_max,
                 "BLE stage=%s adv_requested=%u connected=%u HCI_2036_39=%02x/%02x/%02x/%02x\n"
                 "BLE restart requested=%u tried=%u rc=%d commands=%u\n",
@@ -392,7 +392,7 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
                 diag.restart_rc, (unsigned)diag.commands);
             const struct {
                 const char *event;
-                const s40_ble_hci_sample_t *sample;
+                const phon_ble_hci_sample_t *sample;
                 const char *value;
             } trace[] = {
                 {"connect", &diag.connect, "interval"},
@@ -402,7 +402,7 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
             };
             for (size_t i = 0u; i < sizeof(trace) / sizeof(trace[0]); ++i) {
                 if (used < 0 || (size_t)used >= resp_max) { break; }
-                const s40_ble_hci_sample_t *s = trace[i].sample;
+                const phon_ble_hci_sample_t *s = trace[i].sample;
                 if (s->count == 0u) { continue; }
                 const int n = snprintf(resp_buf + used, resp_max - (size_t)used,
                     "BLE raw %s n=%u ms=%u sub=%02x status=%02x handle=%04x %s=%04x\n",
@@ -415,14 +415,14 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
         } else {
             (void)snprintf(resp_buf, resp_max, "BLE diagnostics unavailable\n");
         }
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "sram")) {
-        s40_sram_stats_t sram;
-        s40_hal_sram_get(&sram);
+        phon_sram_stats_t sram;
+        phon_hal_sram_get(&sram);
         if (!sram.physical_valid) {
             (void)snprintf(resp_buf, resp_max, "SRAM metrics unavailable\n");
-            return S40_OK;
+            return PHON_OK;
         }
         (void)snprintf(resp_buf, resp_max,
             "SRAM RAM0=[0x%08lx,0x%08lx) static=%u B\n"
@@ -438,14 +438,14 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
             (unsigned)(sram.heap_end - sram.heap_begin), (unsigned)sram.physical_total,
             (unsigned)sram.physical_used, (unsigned)sram.physical_free, (unsigned)sram.physical_free_low,
             (unsigned)(sram.physical_total - sram.physical_free_low), (unsigned)sram.samples);
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "sram stacks")) {
-        static s40_sram_stack_t stacks[8];
-        const unsigned count = s40_hal_sram_get_stacks(stacks, sizeof(stacks) / sizeof(stacks[0]));
+        static phon_sram_stack_t stacks[8];
+        const unsigned count = phon_hal_sram_get_stacks(stacks, sizeof(stacks) / sizeof(stacks[0]));
         if (count == 0u) {
             (void)snprintf(resp_buf, resp_max, "SRAM stack metrics unavailable\n");
-            return S40_OK;
+            return PHON_OK;
         }
         size_t used = 0;
         for (unsigned i = 0u; i < count; ++i) {
@@ -456,88 +456,88 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
             if (n < 0 || (size_t)n >= resp_max - used) { break; }
             used += (size_t)n;
         }
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "status")) {
         if (g_status.pending) {
             (void)snprintf(resp_buf, resp_max, "STATUS checking\n");
-            return S40_OK;
+            return PHON_OK;
         }
-        const uint32_t base = s40_ota_get_active_bank_base();
+        const uint32_t base = phon_ota_get_active_bank_base();
         phon_h1000_hdr_t hdr;
         memset(&hdr, 0, sizeof(hdr));
-        if (s40_ota_read_h1000_header(base, &hdr) != S40_OK) {
+        if (phon_ota_read_h1000_header(base, &hdr) != PHON_OK) {
             (void)snprintf(resp_buf, resp_max,
                 "SOC=%s BANK=%u (0x%06x) VALID=0 SEQ=%u TENTATIVE=%u UPTIME_MS=%u\n",
-                S40_SOC_PART_NUMBER, (base == S40_FLASH_BANK2_BASE) ? 2u : 1u,
+                PHON_SOC_PART_NUMBER, (base == PHON_FLASH_BANK2_BASE) ? 2u : 1u,
                 (unsigned)base, (unsigned)hdr.seq,
-                (unsigned)s40_tentative_is_pending(), (unsigned)s40_hal_uptime_ms());
-            return S40_OK;
+                (unsigned)phon_tentative_is_pending(), (unsigned)phon_hal_uptime_ms());
+            return PHON_OK;
         }
         g_status.base = base;
         g_status.header = hdr;
         g_status.offset = 0u;
         g_status.crc = 0u;
-        g_status.next_ms = s40_hal_uptime_ms();
+        g_status.next_ms = phon_hal_uptime_ms();
         g_status.pending = true;
         (void)snprintf(resp_buf, resp_max, "STATUS checking\n");
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "key")) {
-        const uint16_t raw = s40_hal_adc_read_adkey_raw(true);
+        const uint16_t raw = phon_hal_adc_read_adkey_raw(true);
         (void)snprintf(resp_buf, resp_max, "KEY raw=%u mask=0x%02x\n",
-                       (unsigned)raw, (unsigned)s40_adkey_decode_raw(raw));
-        return S40_OK;
+                       (unsigned)raw, (unsigned)phon_adkey_decode_raw(raw));
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "cue_volume") ||
         (strncmp(buf, "cue_volume", 10u) == 0 && isspace((unsigned char)buf[10]))) {
         bool enabled;
         uint8_t volume;
         uint32_t mask;
-        s40_cues_get_config(&enabled, &volume, &mask);
+        phon_cues_get_config(&enabled, &volume, &mask);
 
         if (buf[10] != '\0') {
             char *end;
             const long requested = strtol(&buf[10], &end, 10);
             if (end == &buf[10] || *end != '\0' || requested < 0 || requested > 100) {
                 (void)snprintf(resp_buf, resp_max, "ERR: usage cue_volume [0..100]\n");
-                return S40_ERR_ARG;
+                return PHON_ERR_ARG;
             }
             volume = (uint8_t)requested;
-            (void)s40_cues_set_config(enabled, volume, mask);
+            (void)phon_cues_set_config(enabled, volume, mask);
         }
         (void)snprintf(resp_buf, resp_max, "CUE volume=%u%%\n", (unsigned)volume);
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "dfu")) {
         (void)snprintf(resp_buf, resp_max, "Entering MaskROM USB DFU...\n");
-        s40_log("%s", resp_buf);
-        (void)s40_cues_play(S40_CUE_DFU_OR_OTA, true);
-        s40_hal_pm_reboot_maskrom_dfu();
-        return S40_OK;
+        phon_log("%s", resp_buf);
+        (void)phon_cues_play(PHON_CUE_DFU_OR_OTA, true);
+        phon_hal_pm_reboot_maskrom_dfu();
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "rollback")) {
-        int rc = s40_ota_force_rollback();
+        int rc = phon_ota_force_rollback();
         (void)snprintf(resp_buf, resp_max, "Rollback result=%d\n", rc);
         return rc;
     }
     if (cmd_eq(buf, clen, "crash clear")) {
-        s40_crash_clear();
+        phon_crash_clear();
         (void)snprintf(resp_buf, resp_max, "Crash sector 0x1f4000 cleared.\n");
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "crash all")) {
-        const uint8_t cnt = s40_crash_slot_count();
+        const uint8_t cnt = phon_crash_slot_count();
         if (cnt == 0u) {
             (void)snprintf(resp_buf, resp_max, "CRASH: 0 slots recorded in 0x1f4000\n");
-            return S40_OK;
+            return PHON_OK;
         }
         size_t used = (size_t)snprintf(resp_buf, resp_max,
             "CRASH slots=%u unread=%u silent_boot=%u\n",
-            (unsigned)cnt, s40_crash_has_unread() ? 1u : 0u,
-            s40_crash_is_silent_boot() ? 1u : 0u);
+            (unsigned)cnt, phon_crash_has_unread() ? 1u : 0u,
+            phon_crash_is_silent_boot() ? 1u : 0u);
         for (uint8_t i = 0u; i < cnt && used < resp_max; i++) {
-            if (s40_crash_read_slot(i, (uint8_t *)&s_cli_crash, (uint32_t)sizeof(s_cli_crash)) <= 0) {
+            if (phon_crash_read_slot(i, (uint8_t *)&s_cli_crash, (uint32_t)sizeof(s_cli_crash)) <= 0) {
                 break;
             }
             const int n = snprintf(resp_buf + used, resp_max - used,
@@ -548,117 +548,117 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
             if (n < 0 || (size_t)n >= resp_max - used) { break; }
             used += (size_t)n;
         }
-        s40_crash_mark_read();
-        return S40_OK;
+        phon_crash_mark_read();
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "crash")) {
-        const uint8_t cnt = s40_crash_slot_count();
+        const uint8_t cnt = phon_crash_slot_count();
         if (cnt == 0u ||
-            s40_crash_read_last((uint8_t *)&s_cli_crash, (uint32_t)sizeof(s_cli_crash)) <= 0) {
+            phon_crash_read_last((uint8_t *)&s_cli_crash, (uint32_t)sizeof(s_cli_crash)) <= 0) {
             (void)snprintf(resp_buf, resp_max, "CRASH: none recorded in 0x1f4000\n");
         } else {
             (void)snprintf(resp_buf, resp_max,
                 "CRASH @0x1f4000 (slots=%u unread=%u silent=%u): bank=0x%06x up=%ums RETI=0x%08x RETS=0x%08x PSR=0x%08x LOG=\"%s\"\n",
-                (unsigned)cnt, s40_crash_has_unread() ? 1u : 0u,
-                s40_crash_is_silent_boot() ? 1u : 0u,
+                (unsigned)cnt, phon_crash_has_unread() ? 1u : 0u,
+                phon_crash_is_silent_boot() ? 1u : 0u,
                 (unsigned)s_cli_crash.active_bank_base, (unsigned)s_cli_crash.uptime_ms,
                 (unsigned)s_cli_crash.reti, (unsigned)s_cli_crash.rets,
                 (unsigned)s_cli_crash.psr, s_cli_crash.last_log);
-            s40_crash_mark_read();
+            phon_crash_mark_read();
         }
-        return S40_OK;
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "pwr")) {
-        s40_hw1_power_snap_t pwr;
-        (void)s40_hw1_probe_capture_power(&pwr);
-        (void)s40_hw1_probe_format_power(&pwr, resp_buf, resp_max);
-        return S40_OK;
+        phon_hw1_power_snap_t pwr;
+        (void)phon_hw1_probe_capture_power(&pwr);
+        (void)phon_hw1_probe_format_power(&pwr, resp_buf, resp_max);
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "bat") || cmd_eq(buf, clen, "bat diag")) {
-        s40_battery_telemetry_t bt;
-        s40_battery_get_telemetry(&bt);
-        const uint16_t vbat_raw = s40_hal_adc_read_vbat_raw();
-        const uint16_t vbg_raw  = s40_hal_adc_read_vbg_raw();
+        phon_battery_telemetry_t bt;
+        phon_battery_get_telemetry(&bt);
+        const uint16_t vbat_raw = phon_hal_adc_read_vbat_raw();
+        const uint16_t vbg_raw  = phon_hal_adc_read_vbg_raw();
         (void)snprintf(resp_buf, resp_max,
             "BAT pct=%u%% term=%umV vocv=%umV raw=%u/%u load=%umA rem=%umin flags=0x%02x vbus=%u\n",
             (unsigned)bt.percent_1pct, (unsigned)bt.terminal_mv, (unsigned)bt.vocv_mv,
             (unsigned)vbat_raw, (unsigned)vbg_raw, (unsigned)bt.est_load_ma,
             (unsigned)bt.remaining_min, (unsigned)bt.charging_flags,
-            s40_hal_pm_is_vbus_present() ? 1u : 0u);
-        return S40_OK;
+            phon_hal_pm_is_vbus_present() ? 1u : 0u);
+        return PHON_OK;
     }
     if (strncmp(buf, "led", 3u) == 0 && (buf[3] == '\0' || isspace((unsigned char)buf[3]))) {
         const char *arg = &buf[3];
         while (*arg != '\0' && isspace((unsigned char)*arg)) { arg++; }
         if (strcmp(arg, "off") == 0) {
-            s40_led_mgr_set_manual(true, false, false);
+            phon_led_mgr_set_manual(true, false, false);
             (void)snprintf(resp_buf, resp_max, "LED: MANUAL OFF (PC03=HIGHZ PB04=HIGHZ)\n");
-            return S40_OK;
+            return PHON_OK;
         }
         if (strcmp(arg, "red") == 0) {
-            s40_led_mgr_set_manual(true, true, false);
+            phon_led_mgr_set_manual(true, true, false);
             (void)snprintf(resp_buf, resp_max, "LED: MANUAL RED (PC03=HIGH_2MA4 PB04=HIGHZ)\n");
-            return S40_OK;
+            return PHON_OK;
         }
         if (strcmp(arg, "white") == 0) {
-            s40_led_mgr_set_manual(true, false, true);
+            phon_led_mgr_set_manual(true, false, true);
             (void)snprintf(resp_buf, resp_max, "LED: MANUAL WHITE (PC03=HIGHZ PB04=HIGH_2MA4)\n");
-            return S40_OK;
+            return PHON_OK;
         }
         if (strcmp(arg, "both") == 0) {
-            s40_led_mgr_set_manual(true, true, true);
+            phon_led_mgr_set_manual(true, true, true);
             (void)snprintf(resp_buf, resp_max, "LED: MANUAL BOTH (PC03=HIGH_2MA4 PB04=HIGH_2MA4)\n");
-            return S40_OK;
+            return PHON_OK;
         }
         if (strcmp(arg, "auto") == 0) {
-            s40_led_mgr_set_manual(false, false, false);
+            phon_led_mgr_set_manual(false, false, false);
             (void)snprintf(resp_buf, resp_max, "LED: AUTO (managed by led_mgr)\n");
-            return S40_OK;
+            return PHON_OK;
         }
         (void)snprintf(resp_buf, resp_max, "ERR: usage led <red|white|both|off|auto>\n");
-        return S40_ERR_ARG;
+        return PHON_ERR_ARG;
     }
     if (strncmp(buf, "hw1_probe", 9u) == 0 && (buf[9] == '\0' || isspace((unsigned char)buf[9]))) {
-        static s40_hw1_probe_result_t s_cli_hw1;
+        static phon_hw1_probe_result_t s_cli_hw1;
         const char *arg = &buf[9];
         while (*arg != '\0' && isspace((unsigned char)*arg)) { arg++; }
         if (strcmp(arg, "status") == 0) {
-            if (s40_hw1_probe_is_running()) {
+            if (phon_hw1_probe_is_running()) {
                 (void)snprintf(resp_buf, resp_max, "HW1: running\n");
-                return S40_OK;
+                return PHON_OK;
             }
-            if (!s40_hw1_probe_get_last(&s_cli_hw1)) {
+            if (!phon_hw1_probe_get_last(&s_cli_hw1)) {
                 (void)snprintf(resp_buf, resp_max, "HW1: no result yet (run 'hw1_probe')\n");
-                return S40_OK;
+                return PHON_OK;
             }
-            (void)s40_hw1_probe_format_report(&s_cli_hw1, resp_buf, resp_max);
-            return S40_OK;
+            (void)phon_hw1_probe_format_report(&s_cli_hw1, resp_buf, resp_max);
+            return PHON_OK;
         }
-        uint32_t dur_ms = S40_HW1_DEFAULT_DURATION_MS;
+        uint32_t dur_ms = PHON_HW1_DEFAULT_DURATION_MS;
         if (*arg != '\0') {
             char *endp = NULL;
             long val = strtol(arg, &endp, 10);
             if (endp == arg || *endp != '\0' || val < 100 || val > 15000) {
                 (void)snprintf(resp_buf, resp_max, "ERR: usage hw1_probe [100..15000|status]\n");
-                return S40_ERR_ARG;
+                return PHON_ERR_ARG;
             }
             dur_ms = (uint32_t)val;
         }
-        int hrc = s40_hw1_probe_run(dur_ms, &s_cli_hw1);
-        if (hrc != S40_OK) {
+        int hrc = phon_hw1_probe_run(dur_ms, &s_cli_hw1);
+        if (hrc != PHON_OK) {
             (void)snprintf(resp_buf, resp_max, "HW1: busy (rc=%d)\n", hrc);
             return hrc;
         }
-        (void)s40_hw1_probe_format_report(&s_cli_hw1, resp_buf, resp_max);
-        return S40_OK;
+        (void)phon_hw1_probe_format_report(&s_cli_hw1, resp_buf, resp_max);
+        return PHON_OK;
     }
     if (cmd_eq(buf, clen, "dump_maskrom")) {
         size_t rom_sz = 0u;
-        const uint8_t *rom = s40_hal_maskrom_ptr(&rom_sz);
-        uint16_t crc = (rom != NULL && rom_sz > 0u) ? s40_crc16_xmodem(rom, rom_sz) : 0u;
+        const uint8_t *rom = phon_hal_maskrom_ptr(&rom_sz);
+        uint16_t crc = (rom != NULL && rom_sz > 0u) ? phon_crc16_xmodem(rom, rom_sz) : 0u;
         (void)snprintf(resp_buf, resp_max, "MASKROM size=%u CRC16=0x%04x\n",
                        (unsigned)rom_sz, (unsigned)crc);
-        return S40_OK;
+        return PHON_OK;
     }
     if (strncmp(buf, "led_probe", 9u) == 0 && (buf[9] == '\0' || isspace((unsigned char)buf[9]))) {
         const char *arg = &buf[9];
@@ -669,36 +669,36 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
             long val = strtol(arg, &endp, 0);
             if (endp == arg || *endp != '\0' || val < 0 || val > 255) {
                 (void)snprintf(resp_buf, resp_max, "ERR: invalid led_probe pin\n");
-                return S40_ERR_ARG;
+                return PHON_ERR_ARG;
             }
             pin_req = (int)val;
         }
-        int prc = s40_led_probe_step(pin_req, resp_buf, resp_max);
-        return (prc >= 0) ? S40_OK : prc;
+        int prc = phon_led_probe_step(pin_req, resp_buf, resp_max);
+        return (prc >= 0) ? PHON_OK : prc;
     }
     if (strncmp(buf, "tone", 4u) == 0 && isspace((unsigned char)buf[4])) {
         const char *arg = &buf[4];
         while (*arg != '\0' && isspace((unsigned char)*arg)) { arg++; }
         if (strcmp(arg, "all") == 0) {
-            for (unsigned id = 1u; id <= S40_CUE_COUNT; id++) {
-                (void)s40_cues_play((s40_cue_id_t)id, true);
+            for (unsigned id = 1u; id <= PHON_CUE_COUNT; id++) {
+                (void)phon_cues_play((phon_cue_id_t)id, true);
             }
-            (void)snprintf(resp_buf, resp_max, "TONE: played all %u cues\n", (unsigned)S40_CUE_COUNT);
-            return S40_OK;
+            (void)snprintf(resp_buf, resp_max, "TONE: played all %u cues\n", (unsigned)PHON_CUE_COUNT);
+            return PHON_OK;
         }
         char *endp = NULL;
         long id = strtol(arg, &endp, 10);
-        if (endp == arg || *endp != '\0' || id < 1 || id > (long)S40_CUE_COUNT) {
+        if (endp == arg || *endp != '\0' || id < 1 || id > (long)PHON_CUE_COUNT) {
             (void)snprintf(resp_buf, resp_max, "ERR: usage tone <1..16|all>\n");
-            return S40_ERR_ARG;
+            return PHON_ERR_ARG;
         }
-        int trc = s40_cues_play((s40_cue_id_t)id, true);
+        int trc = phon_cues_play((phon_cue_id_t)id, true);
         (void)snprintf(resp_buf, resp_max, "TONE %ld (%s, %u ms) rc=%d\n",
-                       id, s40_cue_synth_name((s40_cue_id_t)id),
-                       (unsigned)s40_cue_synth_duration_ms((s40_cue_id_t)id), trc);
+                       id, phon_cue_synth_name((phon_cue_id_t)id),
+                       (unsigned)phon_cue_synth_duration_ms((phon_cue_id_t)id), trc);
         return trc;
     }
 
     (void)snprintf(resp_buf, resp_max, "ERR: unknown command '%s' (try 'help')\n", buf);
-    return S40_ERR_ARG;
+    return PHON_ERR_ARG;
 }

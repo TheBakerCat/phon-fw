@@ -39,7 +39,7 @@ DEFAULT_BASE_UFW = Path(
     os.environ.get("PHON_BASE_UFW")
     or str(WORKSPACE_ROOT / "_archive/firmware/S40/v1.0.3.0/update_s40_1030.ufw")
 )
-DEFAULT_STREAM_BIN = FW_ROOT / "assets/stream.bin"
+DEFAULT_STREAM_BIN = FW_ROOT / "boards/phon_s40/assets/stream.bin"
 
 
 def find_default_sdk_p11_bin() -> Path | None:
@@ -113,25 +113,25 @@ def jl_sector_crypt(data: bytes, chip_key: int, base_addr: int = 0) -> bytes:
 # =============================================================================
 # Constants & Phon S40 2 MB SPI NOR Geometry
 # =============================================================================
-S40_CHIP_KEY = 0x3496
-S40_FLASH_SIZE = 0x200000  # 2,097,152 B
-S40_BANK1_BASE = 0x001000
-S40_BANK1_DATA = 0x001020
-S40_BANK2_BASE = 0x0FB000
-S40_BANK2_DATA = 0x0FB020
-S40_BANK_MAX_EL = 0x0F7000  # 1,011,712 B (988 KB; leaves 0x1F3000 tentative & 0x1F4000 crash free)
-S40_TENTATIVE_META_OFF = 0x1F3000
-S40_CRASH_SECTOR_OFF = 0x1F4000
-S40_VM_OFF = 0x1F5000
-S40_VM_LEN = 0x008000
-S40_BTIF_OFF = 0x1FD000
-S40_BTIF_LEN = 0x001000
-S40_ANCIF_OFF = 0x1FE000
-S40_ANCIF_LEN = 0x000100
-S40_ANCIF1_OFF = 0x1FE100
-S40_ANCIF1_MAX_LEN = 0x000F00
-S40_KEY_MAC_OFF = 0x1FF000
-S40_KEY_MAC_LEN = 0x001000
+PHON_CHIP_KEY = 0x3496
+PHON_FLASH_SIZE = 0x200000  # 2,097,152 B
+PHON_BANK1_BASE = 0x001000
+PHON_BANK1_DATA = 0x001020
+PHON_BANK2_BASE = 0x0FB000
+PHON_BANK2_DATA = 0x0FB020
+PHON_BANK_MAX_EL = 0x0F7000  # 1,011,712 B (988 KB; leaves 0x1F3000 tentative & 0x1F4000 crash free)
+PHON_TENTATIVE_META_OFF = 0x1F3000
+PHON_CRASH_SECTOR_OFF = 0x1F4000
+PHON_VM_OFF = 0x1F5000
+PHON_VM_LEN = 0x008000
+PHON_BTIF_OFF = 0x1FD000
+PHON_BTIF_LEN = 0x001000
+PHON_ANCIF_OFF = 0x1FE000
+PHON_ANCIF_LEN = 0x000100
+PHON_ANCIF1_OFF = 0x1FE100
+PHON_ANCIF1_MAX_LEN = 0x000F00
+PHON_KEY_MAC_OFF = 0x1FF000
+PHON_KEY_MAC_LEN = 0x001000
 
 STOCK_BANK_EL = 0x0EB594
 FLASH_BURNER_TRAILER = bytes.fromhex("5f7869b1ae00ffff")
@@ -381,8 +381,8 @@ def load_ufw_template(ufw_path: Path = DEFAULT_BASE_UFW) -> UfwTemplate:
         if b0 == 0xFF and name == "tail.bin":
             chip_key = derive_chip_key_from_tail(ufw[d_off : d_off + d_len][:32])
 
-    if chip_key != S40_CHIP_KEY:
-        raise ValueError(f"Unexpected template chip_key 0x{chip_key:04x} != 0x{S40_CHIP_KEY:04x}")
+    if chip_key != PHON_CHIP_KEY:
+        raise ValueError(f"Unexpected template chip_key 0x{chip_key:04x} != 0x{PHON_CHIP_KEY:04x}")
 
     entries_meta: list[tuple[int, int, int, int, int, int, bytes, str, bytes]] = []
     flash_raws: dict[str, bytes] = {}
@@ -491,9 +491,9 @@ def build_plain_bank(
         bank.extend(thdr)
         bank.extend(payload)
 
-    if len(bank) > S40_BANK_MAX_EL:
+    if len(bank) > PHON_BANK_MAX_EL:
         raise ValueError(
-            f"Constructed bank size 0x{len(bank):06x} exceeds S40 passive bank limit 0x{S40_BANK_MAX_EL:06x}"
+            f"Constructed bank size 0x{len(bank):06x} exceeds S40 passive bank limit 0x{PHON_BANK_MAX_EL:06x}"
         )
     return bytes(bank)
 
@@ -674,7 +674,7 @@ def verify_ufw_container(ufw: bytes, expected_preserve_ancif: bool | None = None
             tail_blob = ufw[d_off : d_off + d_len]
             chip_key = derive_chip_key_from_tail(tail_blob[:32])
 
-    assert chip_key == S40_CHIP_KEY, f"Unexpected chip_key 0x{chip_key:04x}"
+    assert chip_key == PHON_CHIP_KEY, f"Unexpected chip_key 0x{chip_key:04x}"
     assert n_ent in (11, 13), f"Unexpected UFW directory entry count: {n_ent}"
     assert all(b == 0xFF for b in ufw[0x40 + n_ent * 0x50 : 0x0600]), "Non-0xFF dir padding"
     assert [e[-1] for e in entries if e[1] == 0x00] == ["flash.bin"], (
@@ -721,7 +721,7 @@ def verify_ufw_container(ufw: bytes, expected_preserve_ancif: bool | None = None
 
         h1000 = jl_crypt(raw[0x1000:0x1020], 0xFFFF)
         h_eh, h_ed, h_ecrc, _h_seq, h_el = struct.unpack_from("<HHHHI", h1000, 0)
-        assert 0 < h_el <= S40_BANK_MAX_EL and 0x1020 + h_el <= len(raw)
+        assert 0 < h_el <= PHON_BANK_MAX_EL and 0x1020 + h_el <= len(raw)
         assert h_eh == crc16_xmodem(h1000[2:0x20]), f"{fname} h1000 eh mismatch"
 
         bank_full = jl_sector_crypt(raw[0x1020:], chip_key, base_addr=0)
@@ -771,13 +771,13 @@ def build_phonota_image(
     enc_bank: bytes,
     priv_scalar: int,
     fw_version: int = 0x00010000,
-    chip_key: int = S40_CHIP_KEY,
+    chip_key: int = PHON_CHIP_KEY,
 ) -> bytes:
     """Build `.phonota`: 128-byte signed manifest + `raw_flash[0x1020 : 0x1020 + el]`."""
     assert len(plain_bank) == len(enc_bank)
     el = len(enc_bank)
-    if el > S40_BANK_MAX_EL:
-        raise ValueError(f"OTA payload size 0x{el:06x} exceeds max 0x{S40_BANK_MAX_EL:06x}")
+    if el > PHON_BANK_MAX_EL:
+        raise ValueError(f"OTA payload size 0x{el:06x} exceeds max 0x{PHON_BANK_MAX_EL:06x}")
 
     ecrc = crc16_xmodem(enc_bank)
     ed = crc16_xmodem(plain_bank)
@@ -818,7 +818,7 @@ def verify_phonota_image(ota_bytes: bytes, pubkey_xy64: bytes) -> dict[str, int 
         raise ValueError(f"Unexpected .phonota hw_id 0x{hw_id:016x}")
     if hdr_crc != crc16_xmodem(hdr[0x00:0x1E]):
         raise ValueError(".phonota header CRC16 mismatch")
-    if el != len(payload) or el > S40_BANK_MAX_EL:
+    if el != len(payload) or el > PHON_BANK_MAX_EL:
         raise ValueError(f".phonota payload length mismatch ({el} != {len(payload)})")
     if crc16_xmodem(payload) != ecrc:
         raise ValueError(".phonota ciphertext CRC16 (ecrc) mismatch")
@@ -863,7 +863,7 @@ class FlashDumpInfo:
 def recover_chip_key_from_bank(enc_first_32: bytes, enc_bank: bytes, expected_ed: int) -> int:
     """Recover or confirm `chip_key` directly from encrypted `app_area_head` (`bank+0x00`)."""
     # Fast-path check for Phon S40's known chip_key = 0x3496
-    for cand in (S40_CHIP_KEY,):
+    for cand in (PHON_CHIP_KEY,):
         dec0 = jl_crypt(enc_first_32, cand)
         if dec0[16:30] == b"app_area_head\x00" and struct.unpack_from("<H", dec0, 0)[0] == crc16_xmodem(
             dec0[2:32]
@@ -884,13 +884,13 @@ def recover_chip_key_from_bank(enc_first_32: bytes, enc_bank: bytes, expected_ed
 
 def inspect_flash_dump_2mb(dump: bytes) -> FlashDumpInfo:
     """Validate a 2 MB (`0x200000`) SPI NOR dump, recover `chip_key`, and extract `ANCIF`/`ANCIF1`."""
-    if len(dump) != S40_FLASH_SIZE:
+    if len(dump) != PHON_FLASH_SIZE:
         raise ValueError(
-            f"Expected exact 2 MB ({S40_FLASH_SIZE} B) NOR flash dump, got {len(dump)} B"
+            f"Expected exact 2 MB ({PHON_FLASH_SIZE} B) NOR flash dump, got {len(dump)} B"
         )
 
     valid_banks: list[tuple[int, int, int, int, bytes]] = []
-    for bank_num, base_off in ((1, S40_BANK1_BASE), (2, S40_BANK2_BASE)):
+    for bank_num, base_off in ((1, PHON_BANK1_BASE), (2, PHON_BANK2_BASE)):
         raw_h = dump[base_off : base_off + 0x20]
         if raw_h in (b"\xff" * 32, b"\x00" * 32):
             continue
@@ -912,14 +912,14 @@ def inspect_flash_dump_2mb(dump: bytes) -> FlashDumpInfo:
     b1_seq = next((b[1] for b in valid_banks if b[0] == 1), None)
     b2_seq = next((b[1] for b in valid_banks if b[0] == 2), None)
 
-    ancif_256 = dump[S40_ANCIF_OFF : S40_ANCIF_OFF + S40_ANCIF_LEN]
-    ancif1_sector = dump[S40_ANCIF1_OFF : S40_ANCIF1_OFF + S40_ANCIF1_MAX_LEN]
+    ancif_256 = dump[PHON_ANCIF_OFF : PHON_ANCIF_OFF + PHON_ANCIF_LEN]
+    ancif1_sector = dump[PHON_ANCIF1_OFF : PHON_ANCIF1_OFF + PHON_ANCIF1_MAX_LEN]
     # Trim trailing 0xFF padding on ANCIF1 while keeping 4-byte alignment (min 32 bytes if non-empty)
     trimmed_len = len(ancif1_sector.rstrip(b"\xff"))
-    ancif1_len = align_up(max(trimmed_len, 32), 4) if trimmed_len > 0 else S40_ANCIF1_MAX_LEN
-    ancif1_blob = ancif1_sector[: min(ancif1_len, S40_ANCIF1_MAX_LEN)]
+    ancif1_len = align_up(max(trimmed_len, 32), 4) if trimmed_len > 0 else PHON_ANCIF1_MAX_LEN
+    ancif1_blob = ancif1_sector[: min(ancif1_len, PHON_ANCIF1_MAX_LEN)]
 
-    key_mac_sector = dump[S40_KEY_MAC_OFF : S40_KEY_MAC_OFF + S40_KEY_MAC_LEN]
+    key_mac_sector = dump[PHON_KEY_MAC_OFF : PHON_KEY_MAC_OFF + PHON_KEY_MAC_LEN]
     has_factory_mac = any(b != 0xFF for b in key_mac_sector)
 
     return FlashDumpInfo(
@@ -950,8 +950,8 @@ def merge_custom_bank_into_dump(
       - `0x1FF000..0x1FFFFF`: `key_mac` factory Bluetooth MAC & crystal trim
     """
     info = inspect_flash_dump_2mb(dump_in)
-    if len(plain_bank) > S40_BANK_MAX_EL:
-        raise ValueError(f"Custom bank 0x{len(plain_bank):06x} exceeds max 0x{S40_BANK_MAX_EL:06x}")
+    if len(plain_bank) > PHON_BANK_MAX_EL:
+        raise ValueError(f"Custom bank 0x{len(plain_bank):06x} exceeds max 0x{PHON_BANK_MAX_EL:06x}")
 
     max_existing_seq = max(
         s for s in (info.bank1_seq, info.bank2_seq, 0) if s is not None
@@ -963,9 +963,9 @@ def merge_custom_bank_into_dump(
 
     merged = bytearray(dump_in)
     if target_bank == 1:
-        slot_start, slot_end = S40_BANK1_BASE, S40_BANK2_BASE
+        slot_start, slot_end = PHON_BANK1_BASE, PHON_BANK2_BASE
     elif target_bank == 2:
-        slot_start, slot_end = S40_BANK2_BASE, S40_TENTATIVE_META_OFF
+        slot_start, slot_end = PHON_BANK2_BASE, PHON_TENTATIVE_META_OFF
     else:
         raise ValueError(f"Invalid target_bank {target_bank}; must be 1 or 2")
 
@@ -974,11 +974,11 @@ def merge_custom_bank_into_dump(
     merged[slot_start + 0x20 : slot_start + 0x20 + len(enc_bank)] = enc_bank
 
     # Ensure 0x1F3000..0x1F3FFF (tentative boot) and 0x1F4000..0x1F4FFF (crash slot) start clean
-    merged[S40_TENTATIVE_META_OFF : S40_TENTATIVE_META_OFF + 0x1000] = b"\xff" * 0x1000
-    merged[S40_CRASH_SECTOR_OFF : S40_CRASH_SECTOR_OFF + 0x1000] = b"\xff" * 0x1000
+    merged[PHON_TENTATIVE_META_OFF : PHON_TENTATIVE_META_OFF + 0x1000] = b"\xff" * 0x1000
+    merged[PHON_CRASH_SECTOR_OFF : PHON_CRASH_SECTOR_OFF + 0x1000] = b"\xff" * 0x1000
 
     # Explicitly assert 100% preservation of all factory calibration & identity sectors
-    assert merged[S40_VM_OFF:S40_FLASH_SIZE] == dump_in[S40_VM_OFF:S40_FLASH_SIZE], (
+    assert merged[PHON_VM_OFF:PHON_FLASH_SIZE] == dump_in[PHON_VM_OFF:PHON_FLASH_SIZE], (
         "CRITICAL: Factory calibration/VM/MAC region [0x1F5000..0x200000) was modified!"
     )
     return bytes(merged), new_seq
@@ -999,10 +999,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Phon S40 (JL7083F6 / br50) Native Python Firmware Packer & NOR Dump Merger."
     )
+    parser.add_argument("--board", type=str, default="phon_s40", help="Target board name under boards/ (default: phon_s40)")
+    parser.add_argument("--chip-key", type=lambda x: int(x, 0), default=None, help="Expected/override UFW chip_key (e.g. 0x3496)")
     parser.add_argument("--base-ufw", type=Path, default=DEFAULT_BASE_UFW, help="Read-only base .ufw template")
     parser.add_argument("--app-bin", type=Path, default=None, help="Compiled custom app.bin (defaults to template if omitted)")
-    parser.add_argument("--stream-bin", type=Path, default=None, help="Compiled stream.bin (defaults to assets/stream.bin if present)")
-    parser.add_argument("--use-stock-stream", action="store_true", help="Use stock template stream.bin instead of assets/stream.bin")
+    parser.add_argument("--stream-bin", type=Path, default=None, help="Compiled stream.bin (defaults to boards/<board>/assets/stream.bin if present)")
+    parser.add_argument("--use-stock-stream", action="store_true", help="Use stock template stream.bin instead of board stream.bin")
     parser.add_argument("--p11-bin", type=Path, default=None, help="Optional custom p11_code.bin override")
     parser.add_argument("--output-dir", type=Path, default=FW_ROOT / "build-fw", help="Output directory for packed images")
     parser.add_argument("--output-ufw", type=Path, default=None, help="Explicit output path for .ufw")
@@ -1044,7 +1046,7 @@ def main(argv: list[str] | None = None) -> int:
             "    " + ", ".join(f"0x{byte:02x}u" for byte in pubkey_xy[i:i + 8]) + ","
             for i in range(0, len(pubkey_xy), 8)
         ]
-        header = "\n".join(["static const uint8_t s40_ota_trusted_key[64] = {", *rows, "};", ""])
+        header = "\n".join(["static const uint8_t phon_ota_trusted_key[64] = {", *rows, "};", ""])
         path = args.write_public_key_header
         if not path.is_file() or path.read_text(encoding="ascii") != header:
             path.write_text(header, encoding="ascii")
@@ -1073,11 +1075,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     tmpl = load_ufw_template(args.base_ufw)
+    chip_key = args.chip_key if args.chip_key is not None else tmpl.chip_key
     app_bin = args.app_bin.read_bytes() if args.app_bin is not None else tmpl.stock_app_bin
 
+    board_stream_bin = FW_ROOT / "boards" / args.board / "assets" / "stream.bin"
     if args.stream_bin is not None:
         stream_bin = args.stream_bin.read_bytes()
-    elif not args.use_stock_stream and DEFAULT_STREAM_BIN.is_file():
+    elif not args.use_stock_stream and board_stream_bin.is_file():
+        stream_bin = board_stream_bin.read_bytes()
+    elif not args.use_stock_stream and DEFAULT_STREAM_BIN.is_file() and args.board == "phon_s40":
         stream_bin = DEFAULT_STREAM_BIN.read_bytes()
     else:
         stream_bin = tmpl.stock_stream_bin
@@ -1114,10 +1120,10 @@ def main(argv: list[str] | None = None) -> int:
     preserve_ancif = not args.overwrite_ancif
     plain_bank = build_plain_bank(tmpl, app_bin=app_bin, stream_bin=stream_bin, p11_code_bin=p11_bin)
     flash1_raw, enc_bank, _enc_h1000 = build_raw_flash_partition(
-        tmpl.flash1_root_4k, plain_bank, tmpl.chip_key, align_unit=0x1000, seq=0
+        tmpl.flash1_root_4k, plain_bank, chip_key, align_unit=0x1000, seq=0
     )
     flash2_raw, _enc_bank2, _ = build_raw_flash_partition(
-        tmpl.flash2_root_4k, plain_bank, tmpl.chip_key, align_unit=0x0100, seq=0
+        tmpl.flash2_root_4k, plain_bank, chip_key, align_unit=0x0100, seq=0
     )
 
     ufw_out_bytes = build_ufw_container(
@@ -1136,14 +1142,14 @@ def main(argv: list[str] | None = None) -> int:
         enc_bank=enc_bank,
         priv_scalar=priv_scalar,
         fw_version=fw_ver_u32,
-        chip_key=tmpl.chip_key,
+        chip_key=chip_key,
     )
     ota_stats = verify_phonota_image(ota_out_bytes, pubkey_xy)
 
     out_dir = args.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_ufw_path = args.output_ufw if args.output_ufw is not None else (out_dir / "phon_s40.ufw")
-    out_ota_path = args.output_ota if args.output_ota is not None else (out_dir / "phon_s40.phonota")
+    out_ufw_path = args.output_ufw if args.output_ufw is not None else (out_dir / f"{args.board}.ufw")
+    out_ota_path = args.output_ota if args.output_ota is not None else (out_dir / f"{args.board}.phonota")
     out_ufw_path.parent.mkdir(parents=True, exist_ok=True)
     out_ota_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1154,7 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
         merged_path = (
             args.output_merged_dump
             if args.output_merged_dump is not None
-            else (out_dir / "s40_merged_2mb.bin")
+            else (out_dir / "phon_merged_2mb.bin")
         )
         merged_path.parent.mkdir(parents=True, exist_ok=True)
         merged_dump, new_seq = merge_custom_bank_into_dump(

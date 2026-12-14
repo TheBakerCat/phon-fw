@@ -35,14 +35,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pack_phon_fw import crc16_xmodem, redact_pii  # noqa: E402
 
 PHON_CRASH_MAGIC = 0x50484F4E  # "PHON"
-S40_CRASH_RECORD_SIZE = 128
-S40_CRASH_SECTOR_ADDR = 0x1F4000
-S40_CRASH_SECTOR_SIZE = 4096
+PHON_CRASH_RECORD_SIZE = 128
+PHON_CRASH_SECTOR_ADDR = 0x1F4000
+PHON_CRASH_SECTOR_SIZE = 4096
 
-S40_HID_ESCAPE_MAGIC = bytes([0x53, 0x34, 0x30, 0xDF])  # "S40\xDF"
+PHON_HID_ESCAPE_MAGIC = bytes([0x53, 0x34, 0x30, 0xDF])  # "S40\xDF"
 DEFAULT_USB_VID = 0x4C4A  # JieLi "JL" VID
 
-S40_CUE_CATALOG: dict[int, tuple[str, str]] = {
+PHON_CUE_CATALOG: dict[int, tuple[str, str]] = {
     1: ("power_on", "Warm ascending major-add9 bell chord (C5-E5-G5-D6)"),
     2: ("power_off", "Gentle descending chord (D6-G5-E5-C5)"),
     3: ("bt_pairing", "Soft dual-pulse discovery sonar (A5-E5)"),
@@ -62,7 +62,7 @@ S40_CUE_CATALOG: dict[int, tuple[str, str]] = {
 }
 
 # Safe unmapped GPIO LED candidates (forbidding PC07 RF bond, PC03 hold, PC01 IMU, PB01..03, ADC0..4)
-S40_SAFE_LED_PINS: dict[str, int] = {
+PHON_SAFE_LED_PINS: dict[str, int] = {
     "PC02": 34,
     "PA00": 0,
     "PB00": 16,
@@ -94,7 +94,7 @@ class CrashRecord:
 
 def parse_crash_record(raw128: bytes, slot_index: int = 0) -> CrashRecord | None:
     """Decode a 128-byte `phon_crash_record_t` slot (`None` if erased `0xFF`)."""
-    if len(raw128) != S40_CRASH_RECORD_SIZE or raw128 == (b"\xff" * S40_CRASH_RECORD_SIZE):
+    if len(raw128) != PHON_CRASH_RECORD_SIZE or raw128 == (b"\xff" * PHON_CRASH_RECORD_SIZE):
         return None
     magic, version, crc16, active_bank, uptime_ms = struct.unpack_from("<IHHII", raw128, 0)
     if magic != PHON_CRASH_MAGIC:
@@ -119,12 +119,12 @@ def parse_crash_record(raw128: bytes, slot_index: int = 0) -> CrashRecord | None
 
 
 def parse_crash_sector_or_dump(blob: bytes) -> list[CrashRecord]:
-    """Extract all valid `s40_crash_record_t` entries from a 128 B, 4 KB, or 2 MB image."""
+    """Extract all valid `phon_crash_record_t` entries from a 128 B, 4 KB, or 2 MB image."""
     if len(blob) == 0x200000:
-        sector = blob[S40_CRASH_SECTOR_ADDR : S40_CRASH_SECTOR_ADDR + S40_CRASH_SECTOR_SIZE]
-    elif len(blob) in (S40_CRASH_RECORD_SIZE, S40_CRASH_SECTOR_SIZE):
+        sector = blob[PHON_CRASH_SECTOR_ADDR : PHON_CRASH_SECTOR_ADDR + PHON_CRASH_SECTOR_SIZE]
+    elif len(blob) in (PHON_CRASH_RECORD_SIZE, PHON_CRASH_SECTOR_SIZE):
         sector = blob
-    elif len(blob) % S40_CRASH_RECORD_SIZE == 0:
+    elif len(blob) % PHON_CRASH_RECORD_SIZE == 0:
         sector = blob
     else:
         raise ValueError(
@@ -132,8 +132,8 @@ def parse_crash_sector_or_dump(blob: bytes) -> list[CrashRecord]:
         )
 
     records: list[CrashRecord] = []
-    for idx in range(0, len(sector), S40_CRASH_RECORD_SIZE):
-        rec = parse_crash_record(sector[idx : idx + S40_CRASH_RECORD_SIZE], slot_index=idx // 128)
+    for idx in range(0, len(sector), PHON_CRASH_RECORD_SIZE):
+        rec = parse_crash_record(sector[idx : idx + PHON_CRASH_RECORD_SIZE], slot_index=idx // 128)
         if rec is not None:
             records.append(rec)
     return records
@@ -256,9 +256,9 @@ def build_hid_dfu_escape_report(report_id: int = 0x00, report_len: int = 64) -> 
     buf = bytearray(report_len)
     if report_id:
         buf[0] = report_id & 0xFF
-        buf[1:5] = S40_HID_ESCAPE_MAGIC
+        buf[1:5] = PHON_HID_ESCAPE_MAGIC
     else:
-        buf[0:4] = S40_HID_ESCAPE_MAGIC
+        buf[0:4] = PHON_HID_ESCAPE_MAGIC
     return bytes(buf)
 
 
@@ -267,15 +267,15 @@ def build_led_probe_cdc_command(pin_spec: str | None = None) -> str:
     if pin_spec is None or pin_spec.strip() == "" or pin_spec.strip().lower() == "next":
         return "led_probe"
     tok = pin_spec.strip().upper()
-    if tok in S40_SAFE_LED_PINS:
-        return f"led_probe {S40_SAFE_LED_PINS[tok]}"
+    if tok in PHON_SAFE_LED_PINS:
+        return f"led_probe {PHON_SAFE_LED_PINS[tok]}"
     try:
         pin_num = int(tok, 0)
     except ValueError as exc:
-        valid = ", ".join(f"{k}({v})" for k, v in S40_SAFE_LED_PINS.items())
+        valid = ", ".join(f"{k}({v})" for k, v in PHON_SAFE_LED_PINS.items())
         raise ValueError(f"Unknown LED pin '{pin_spec}'. Safe candidates: {valid}") from exc
-    if pin_num not in S40_SAFE_LED_PINS.values():
-        valid = ", ".join(f"{k}({v})" for k, v in S40_SAFE_LED_PINS.items())
+    if pin_num not in PHON_SAFE_LED_PINS.values():
+        valid = ", ".join(f"{k}({v})" for k, v in PHON_SAFE_LED_PINS.items())
         raise ValueError(
             f"Refusing to probe GPIO {pin_num} (not in safe unmapped LED allowlist: {valid})"
         )
@@ -283,21 +283,21 @@ def build_led_probe_cdc_command(pin_spec: str | None = None) -> str:
 
 
 def resolve_tone_cdc_command(cue_spec: str) -> str:
-    """Resolve a numeric ID (`1..16`), symbolic name (`power_on`, `s40_cue_anc_on`), or `all`."""
+    """Resolve a numeric ID (`1..16`), symbolic name (`power_on`, `phon_cue_anc_on`), or `all`."""
     tok = cue_spec.strip().lower()
     if tok == "all":
         return "tone all"
-    if tok.startswith("s40_cue_"):
-        tok = tok[len("s40_cue_") :]
-    for cid, (name, _desc) in S40_CUE_CATALOG.items():
+    if tok.startswith("phon_cue_"):
+        tok = tok[len("phon_cue_") :]
+    for cid, (name, _desc) in PHON_CUE_CATALOG.items():
         if tok == name:
             return f"tone {cid}"
     try:
         cid = int(tok, 0)
     except ValueError as exc:
-        names = ", ".join(f"{k}={v[0]}" for k, v in S40_CUE_CATALOG.items())
+        names = ", ".join(f"{k}={v[0]}" for k, v in PHON_CUE_CATALOG.items())
         raise ValueError(f"Unknown audio cue '{cue_spec}'. Valid cues: all, {names}") from exc
-    if cid not in S40_CUE_CATALOG:
+    if cid not in PHON_CUE_CATALOG:
         raise ValueError(f"Audio cue ID {cid} out of range (expected 1..16 or 'all')")
     return f"tone {cid}"
 
@@ -392,7 +392,7 @@ def cmd_console(args: argparse.Namespace) -> int:
 def cmd_led_probe(args: argparse.Namespace) -> int:
     if args.list:
         print("Safe S40 LED Probe Allowlist (2.4 mA current-limited -> High-Z restore):")
-        for name, gpio_id in S40_SAFE_LED_PINS.items():
+        for name, gpio_id in PHON_SAFE_LED_PINS.items():
             primary = " [Primary S40 candidate]" if name == "PC02" else ""
             print(f"  {name:4s} -> GPIO {gpio_id:2d}{primary}")
         return 0
@@ -435,7 +435,7 @@ def cmd_led_probe(args: argparse.Namespace) -> int:
 def cmd_tone(args: argparse.Namespace) -> int:
     if args.list or args.cue is None:
         print("S40 Zero-DC Polyphonic Audio Cues (1..16):")
-        for cid, (name, desc) in S40_CUE_CATALOG.items():
+        for cid, (name, desc) in PHON_CUE_CATALOG.items():
             print(f"  {cid:2d}  {name:18s}  {desc}")
         return 0 if args.list else 2
 
@@ -489,9 +489,14 @@ def cmd_dfu(args: argparse.Namespace) -> int:
 
 def cmd_crash(args: argparse.Namespace) -> int:
     blob = args.file.read_bytes()
-    records = parse_crash_sector_or_dump(blob)
+    crash_addr = getattr(args, "crash_addr", PHON_CRASH_SECTOR_ADDR)
+    if len(blob) >= crash_addr + PHON_CRASH_SECTOR_SIZE:
+        sector = blob[crash_addr : crash_addr + PHON_CRASH_SECTOR_SIZE]
+        records = parse_crash_sector_or_dump(sector)
+    else:
+        records = parse_crash_sector_or_dump(blob)
     if not records:
-        print(f"No crash records found in {args.file.name} (0x1F4000 clean).")
+        print(f"No crash records found in {args.file.name} (0x{crash_addr:06X} clean).")
         return 0
     for rec in records:
         print(format_crash_record(rec, elf_path=args.elf, lst_path=args.lst))
@@ -500,8 +505,9 @@ def cmd_crash(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Phon S40 USB-C Rescue, Live CDC Console, LED Probe, Cue Synth & Crash Decoder CLI."
+        description="Phon USB-C Rescue, Live CDC Console, LED Probe, Cue Synth & Crash Decoder CLI."
     )
+    parser.add_argument("--board", type=str, default="phon_s40", help="Target board name (default: phon_s40)")
     sub = parser.add_subparsers(dest="subcmd", required=True)
 
     p_con = sub.add_parser("console", help="Stream live USB-C CDC ACM logs or run a shell command")
@@ -554,8 +560,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Decode and symbolicate 0x1F4000 crash records",
     )
     p_crash.add_argument("file", type=Path, help="Path to 128 B record, 4 KB sector, or 2 MB NOR flash dump")
-    p_crash.add_argument("--elf", type=Path, default=None, help="Optional phon-fw-jl708n.elf for addr2line/llvm-symbolizer")
-    p_crash.add_argument("--lst", type=Path, default=None, help="Optional phon-fw-jl708n.lst disassembly for symbol lookup")
+    p_crash.add_argument("--elf", type=Path, default=None, help="Optional firmware ELF for addr2line/llvm-symbolizer")
+    p_crash.add_argument("--lst", type=Path, default=None, help="Optional firmware .lst disassembly for symbol lookup")
+    p_crash.add_argument("--crash-addr", type=lambda x: int(x, 0), default=PHON_CRASH_SECTOR_ADDR, help="Crash sector offset in 2 MB dump (default: 0x1F4000)")
 
     p_dfu = sub.add_parser("dfu", help="Reboot S40 into MaskROM USB ISP DFU via Custom HID or CDC")
     p_dfu.add_argument("--vid", type=lambda x: int(x, 0), default=DEFAULT_USB_VID, help="USB Vendor ID")

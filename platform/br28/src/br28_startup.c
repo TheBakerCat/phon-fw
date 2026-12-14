@@ -1,7 +1,7 @@
 /*
  * Minimal Standalone Entry Point & Weak Stdio Fallbacks for JL701N (br28 / pi32v2).
  *
- * Clears .bss and calls the portable app_main() entry point from s40_app,
+ * Clears .bss and calls the portable app_main() entry point from phon_app,
  * proving the full core + board + bsp + platform/br28 stack links cleanly on
  * pi32v2 (-mcpu=r3 +fprev1) without any br50-specific headers or archives.
  *
@@ -10,7 +10,7 @@
  * automatically once SDK printf.a is linked.
  */
 
-#include "s40/util/fmt.h"
+#include "phon/util/fmt.h"
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -21,15 +21,15 @@
 #undef snprintf
 #undef sscanf
 
-extern uint8_t _s40_br28_bss_start;
-extern uint8_t _s40_br28_bss_end;
+extern uint8_t _phon_br28_bss_start;
+extern uint8_t _phon_br28_bss_end;
 
 extern void app_main(void);
 
 __attribute__((weak))
 int vsnprintf(char *restrict buf, size_t size, const char *restrict fmt, va_list ap)
 {
-    return s40_vsnprintf(buf, size, fmt, ap);
+    return phon_vsnprintf(buf, size, fmt, ap);
 }
 
 __attribute__((weak))
@@ -55,7 +55,7 @@ __attribute__((section(".text.startup"), used))
 #endif
 void _start(void)
 {
-    for (uint8_t *p = &_s40_br28_bss_start; p < &_s40_br28_bss_end; ++p) {
+    for (uint8_t *p = &_phon_br28_bss_start; p < &_phon_br28_bss_end; ++p) {
         *p = 0u;
     }
     app_main();

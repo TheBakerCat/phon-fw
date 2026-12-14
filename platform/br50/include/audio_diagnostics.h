@@ -1,19 +1,19 @@
-#ifndef S40_BR50_AUDIO_DIAGNOSTICS_H
-#define S40_BR50_AUDIO_DIAGNOSTICS_H
+#ifndef PHON_BR50_AUDIO_DIAGNOSTICS_H
+#define PHON_BR50_AUDIO_DIAGNOSTICS_H
 
-#include "s40/hal/audio_hw.h"
+#include "phon/hal/audio_hw.h"
 #include "audio_dac.h"
 #include <limits.h>
 
 extern struct audio_dac_hdl dac_hdl;
 
-void s40_br50_dac_trace_begin(void);
-void s40_br50_dac_trace_pre_peq(int frames);
-void s40_br50_dac_trace_write(int frames);
-bool s40_br50_dac_trace_freeze(uint32_t ticks, int frames);
+void phon_br50_dac_trace_begin(void);
+void phon_br50_dac_trace_pre_peq(int frames);
+void phon_br50_dac_trace_write(int frames);
+bool phon_br50_dac_trace_freeze(uint32_t ticks, int frames);
 
 /* Read-only samples of the queued frames, not an underrun interrupt count. */
-static inline int s40_br50_sample_dac_queue(volatile s40_dac_queue_diag_t *diag)
+static inline int phon_br50_sample_dac_queue(volatile phon_dac_queue_diag_t *diag)
 {
     if (!audio_dac_is_working(&dac_hdl)) { return INT_MIN; }
     const int frames = audio_dac_buffered_frames(&dac_hdl);

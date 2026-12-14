@@ -7,13 +7,13 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "s40/services/crash_store.h"
-#include "s40/services/ota_dualbank.h"
-#include "s40/services/usb_console.h"
-#include "s40/bsp/board_pins.h"
-#include "s40/hal/flash.h"
-#include "s40/hal/pm.h"
-#include "s40/hal/types.h"
+#include "phon/services/crash_store.h"
+#include "phon/services/ota_dualbank.h"
+#include "phon/services/usb_console.h"
+#include "phon/bsp/board_pins.h"
+#include "phon/hal/flash.h"
+#include "phon/hal/pm.h"
+#include "phon/hal/types.h"
 
 #include <string.h>
 
@@ -27,10 +27,10 @@ static bool crash_slot_valid(const phon_crash_record_t *rec)
         return false;
     }
     const uint8_t *raw = (const uint8_t *)rec;
-    return s40_crc16_xmodem(&raw[8], sizeof(*rec) - 8u) == rec->crc16;
+    return phon_crc16_xmodem(&raw[8], sizeof(*rec) - 8u) == rec->crc16;
 }
 
-int s40_crash_record_save_tagged(const uint32_t regs[16], uint32_t reti,
+int phon_crash_record_save_tagged(const uint32_t regs[16], uint32_t reti,
                                  uint32_t rets, uint32_t psr,
                                  uint32_t uptime_ms, const char *tag_log)
 {
@@ -38,8 +38,8 @@ int s40_crash_record_save_tagged(const uint32_t regs[16], uint32_t reti,
     memset(&rec, 0, sizeof(rec));
     rec.magic            = PHON_CRASH_MAGIC;
     rec.version          = PHON_CRASH_RECORD_VERSION;
-    rec.active_bank_base = s40_ota_get_active_bank_base();
-    rec.uptime_ms        = (uptime_ms != 0u) ? uptime_ms : s40_hal_uptime_ms();
+    rec.active_bank_base = phon_ota_get_active_bank_base();
+    rec.uptime_ms        = (uptime_ms != 0u) ? uptime_ms : phon_hal_uptime_ms();
     if (regs != NULL) {
         memcpy(rec.regs, regs, sizeof(rec.regs));
     }
@@ -54,19 +54,19 @@ int s40_crash_record_save_tagged(const uint32_t regs[16], uint32_t reti,
         }
         rec.last_log[n] = '\0';
     } else {
-        (void)s40_log_peek_tail(rec.last_log, sizeof(rec.last_log));
+        (void)phon_log_peek_tail(rec.last_log, sizeof(rec.last_log));
     }
 
     const uint8_t *raw = (const uint8_t *)&rec;
-    rec.crc16 = s40_crc16_xmodem(&raw[8], sizeof(rec) - 8u);
+    rec.crc16 = phon_crc16_xmodem(&raw[8], sizeof(rec) - 8u);
 
     uint32_t slot_addr = 0u;
     bool found_free = false;
     for (uint32_t i = 0u; i < PHON_CRASH_SLOTS_PER_SECTOR; i++) {
-        uint32_t candidate = S40_FLASH_CRASH_SECTOR_ADDR +
+        uint32_t candidate = PHON_FLASH_CRASH_SECTOR_ADDR +
                              i * (uint32_t)sizeof(phon_crash_record_t);
         uint32_t magic_word = 0u;
-        if (s40_hal_flash_read(candidate, (uint8_t *)&magic_word,
+        if (phon_hal_flash_read(candidate, (uint8_t *)&magic_word,
                                sizeof(magic_word)) == 0 &&
             magic_word == 0xFFFFFFFFu) {
             slot_addr = candidate;
@@ -76,34 +76,34 @@ int s40_crash_record_save_tagged(const uint32_t regs[16], uint32_t reti,
     }
 
     if (!found_free) {
-        if (s40_hal_flash_erase_4k(S40_FLASH_CRASH_SECTOR_ADDR) != 0) {
-            return S40_ERR_IO;
+        if (phon_hal_flash_erase_4k(PHON_FLASH_CRASH_SECTOR_ADDR) != 0) {
+            return PHON_ERR_IO;
         }
-        slot_addr = S40_FLASH_CRASH_SECTOR_ADDR;
+        slot_addr = PHON_FLASH_CRASH_SECTOR_ADDR;
     }
 
-    if (s40_hal_flash_write(slot_addr, (const uint8_t *)&rec, sizeof(rec)) != 0) {
-        return S40_ERR_IO;
+    if (phon_hal_flash_write(slot_addr, (const uint8_t *)&rec, sizeof(rec)) != 0) {
+        return PHON_ERR_IO;
     }
     g_crash_unread_init = true;
     g_crash_unread = true;
-    return S40_OK;
+    return PHON_OK;
 }
 
-int s40_crash_record_save(const uint32_t regs[16], uint32_t reti,
+int phon_crash_record_save(const uint32_t regs[16], uint32_t reti,
                           uint32_t rets, uint32_t psr)
 {
-    return s40_crash_record_save_tagged(regs, reti, rets, psr, 0u, NULL);
+    return phon_crash_record_save_tagged(regs, reti, rets, psr, 0u, NULL);
 }
 
-uint8_t s40_crash_slot_count(void)
+uint8_t phon_crash_slot_count(void)
 {
     uint8_t count = 0u;
     for (uint32_t i = 0u; i < PHON_CRASH_SLOTS_PER_SECTOR; i++) {
-        uint32_t addr = S40_FLASH_CRASH_SECTOR_ADDR +
+        uint32_t addr = PHON_FLASH_CRASH_SECTOR_ADDR +
                         i * (uint32_t)sizeof(phon_crash_record_t);
         phon_crash_record_t cur;
-        if (s40_hal_flash_read(addr, (uint8_t *)&cur, sizeof(cur)) != 0) {
+        if (phon_hal_flash_read(addr, (uint8_t *)&cur, sizeof(cur)) != 0) {
             break;
         }
         if (cur.magic == 0xFFFFFFFFu) {
@@ -116,17 +116,17 @@ uint8_t s40_crash_slot_count(void)
     return count;
 }
 
-int s40_crash_read_slot(uint8_t valid_index, uint8_t *out_buf, uint32_t max_len)
+int phon_crash_read_slot(uint8_t valid_index, uint8_t *out_buf, uint32_t max_len)
 {
     if (out_buf == NULL || max_len == 0u) {
-        return S40_ERR_ARG;
+        return PHON_ERR_ARG;
     }
     uint8_t seen = 0u;
     for (uint32_t i = 0u; i < PHON_CRASH_SLOTS_PER_SECTOR; i++) {
-        uint32_t addr = S40_FLASH_CRASH_SECTOR_ADDR +
+        uint32_t addr = PHON_FLASH_CRASH_SECTOR_ADDR +
                         i * (uint32_t)sizeof(phon_crash_record_t);
         phon_crash_record_t cur;
-        if (s40_hal_flash_read(addr, (uint8_t *)&cur, sizeof(cur)) != 0) {
+        if (phon_hal_flash_read(addr, (uint8_t *)&cur, sizeof(cur)) != 0) {
             break;
         }
         if (cur.magic == 0xFFFFFFFFu) {
@@ -146,7 +146,7 @@ int s40_crash_read_slot(uint8_t valid_index, uint8_t *out_buf, uint32_t max_len)
     return 0;
 }
 
-int s40_crash_read_all(uint8_t *out_buf, uint32_t max_len,
+int phon_crash_read_all(uint8_t *out_buf, uint32_t max_len,
                        uint32_t offset_bytes, uint32_t *out_total_bytes)
 {
     const uint32_t rec_sz = (uint32_t)sizeof(phon_crash_record_t);
@@ -154,9 +154,9 @@ int s40_crash_read_all(uint8_t *out_buf, uint32_t max_len,
     uint32_t written = 0u;
 
     for (uint32_t i = 0u; i < PHON_CRASH_SLOTS_PER_SECTOR; i++) {
-        uint32_t addr = S40_FLASH_CRASH_SECTOR_ADDR + i * rec_sz;
+        uint32_t addr = PHON_FLASH_CRASH_SECTOR_ADDR + i * rec_sz;
         phon_crash_record_t cur;
-        if (s40_hal_flash_read(addr, (uint8_t *)&cur, sizeof(cur)) != 0) {
+        if (phon_hal_flash_read(addr, (uint8_t *)&cur, sizeof(cur)) != 0) {
             break;
         }
         if (cur.magic == 0xFFFFFFFFu) {
@@ -190,20 +190,20 @@ int s40_crash_read_all(uint8_t *out_buf, uint32_t max_len,
     return (int)written;
 }
 
-int s40_crash_read_last(uint8_t *out_buf, uint32_t max_len)
+int phon_crash_read_last(uint8_t *out_buf, uint32_t max_len)
 {
     if (out_buf == NULL || max_len == 0u) {
-        return S40_ERR_ARG;
+        return PHON_ERR_ARG;
     }
 
     phon_crash_record_t last_valid;
     bool have_valid = false;
 
     for (uint32_t i = 0u; i < PHON_CRASH_SLOTS_PER_SECTOR; i++) {
-        uint32_t addr = S40_FLASH_CRASH_SECTOR_ADDR +
+        uint32_t addr = PHON_FLASH_CRASH_SECTOR_ADDR +
                         i * (uint32_t)sizeof(phon_crash_record_t);
         phon_crash_record_t cur;
-        if (s40_hal_flash_read(addr, (uint8_t *)&cur, sizeof(cur)) != 0) {
+        if (phon_hal_flash_read(addr, (uint8_t *)&cur, sizeof(cur)) != 0) {
             break;
         }
         if (cur.magic == 0xFFFFFFFFu) {
@@ -226,34 +226,34 @@ int s40_crash_read_last(uint8_t *out_buf, uint32_t max_len)
     return (int)copy_len;
 }
 
-void s40_crash_clear(void)
+void phon_crash_clear(void)
 {
-    (void)s40_hal_flash_erase_4k(S40_FLASH_CRASH_SECTOR_ADDR);
+    (void)phon_hal_flash_erase_4k(PHON_FLASH_CRASH_SECTOR_ADDR);
     g_crash_unread_init = true;
     g_crash_unread = false;
 }
 
-bool s40_crash_has_unread(void)
+bool phon_crash_has_unread(void)
 {
     if (!g_crash_unread_init) {
         g_crash_unread_init = true;
-        g_crash_unread = (s40_crash_slot_count() > 0u);
+        g_crash_unread = (phon_crash_slot_count() > 0u);
     }
     return g_crash_unread;
 }
 
-void s40_crash_mark_read(void)
+void phon_crash_mark_read(void)
 {
     g_crash_unread_init = true;
     g_crash_unread = false;
 }
 
-void s40_crash_set_silent_boot(bool silent)
+void phon_crash_set_silent_boot(bool silent)
 {
     g_crash_silent_boot = silent;
 }
 
-bool s40_crash_is_silent_boot(void)
+bool phon_crash_is_silent_boot(void)
 {
     return g_crash_silent_boot;
 }

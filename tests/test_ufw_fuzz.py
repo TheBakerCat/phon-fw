@@ -48,7 +48,7 @@ class TestUfwAndOtaFuzz(unittest.TestCase):
         priv = pack.derive_dev_private_key()
         pub = pack.p256_public_key_xy(priv)
         plain = b"PHON-S40-FUZZ-PAYLOAD" * 8
-        enc = pack.jl_sector_crypt(plain, pack.S40_CHIP_KEY, base_addr=0)
+        enc = pack.jl_sector_crypt(plain, pack.PHON_CHIP_KEY, base_addr=0)
         valid_ota = bytearray(pack.build_phonota_image(plain, enc, priv))
         # Confirm valid baseline passes
         info = pack.verify_phonota_image(bytes(valid_ota), pub)

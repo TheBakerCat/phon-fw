@@ -18,10 +18,10 @@
  *                           polite minor-third velvet Low Battery, warm OTA triad
  */
 
-#include "s40/dsp/cue_synth.h"
+#include "phon/dsp/cue_synth.h"
 #include "dsp_math.h"
 
-#define S40_CUE_ERR_ARG (-22)
+#define PHON_CUE_ERR_ARG (-22)
 
 typedef struct {
     uint16_t start_ms;
@@ -29,7 +29,7 @@ typedef struct {
     float    freq_hz;
     float    pan_l;
     float    pan_r;
-} s40_cue_voice_t;
+} phon_cue_voice_t;
 
 typedef struct {
     const char     *name;
@@ -40,10 +40,10 @@ typedef struct {
     float           harm3;
     float           decay_tau_ms;
     float           harm_tau_ms;
-    s40_cue_voice_t voices[S40_CUE_MAX_VOICES];
-} s40_cue_spec_t;
+    phon_cue_voice_t voices[PHON_CUE_MAX_VOICES];
+} phon_cue_spec_t;
 
-static const s40_cue_spec_t k_cues[S40_CUE_COUNT] = {
+static const phon_cue_spec_t k_cues[PHON_CUE_COUNT] = {
     /* 1: POWER_ON — lush AirPods/Sony-inspired ascending Dmaj9 chord bloom (D4-A4-E5-F#5) */
     { "POWER_ON", 520u, 14u, 95u, 0.24f, 0.06f, 270.0f, 54.0f,
       {{0u, 520u, 293.66f, 1.00f, 0.90f}, {70u, 450u, 440.00f, 0.92f, 1.00f},
@@ -125,13 +125,13 @@ static float smooth_env_f32(size_t idx, size_t len, size_t atk_f, float inv_atk,
     return e;
 }
 
-static void init_oscs(const s40_cue_spec_t *sp, uint32_t sr_hz, size_t total_f,
-                      s40_cue_osc_state_t o[S40_CUE_MAX_VOICES])
+static void init_oscs(const phon_cue_spec_t *sp, uint32_t sr_hz, size_t total_f,
+                      phon_cue_osc_state_t o[PHON_CUE_MAX_VOICES])
 {
     /* Honor each cue's tailored attack/release so chords bloom and ring out softly. */
     const size_t v_atk = ((size_t)((sp->atk_ms > 8u) ? sp->atk_ms : 8u) * sr_hz + 999u) / 1000u;
     const size_t v_rel = ((size_t)((sp->rel_ms > 16u) ? sp->rel_ms : 16u) * sr_hz + 999u) / 1000u;
-    for (size_t v = 0u; v < S40_CUE_MAX_VOICES; v++) {
+    for (size_t v = 0u; v < PHON_CUE_MAX_VOICES; v++) {
         memset(&o[v], 0, sizeof(o[v]));
         if (sp->voices[v].dur_ms == 0u || sp->voices[v].freq_hz <= 0.0f) continue;
         o[v].start_f = ((size_t)sp->voices[v].start_ms * sr_hz) / 1000u;
@@ -144,24 +144,24 @@ static void init_oscs(const s40_cue_spec_t *sp, uint32_t sr_hz, size_t total_f,
         o[v].inv_rel = (o[v].rel_f > 0u) ? (1.0f / ((float)o[v].rel_f + 1.0e-12f)) : 0.0f;
         o[v].c_cur   = 1.0f;
         double ss = 0.0, cs = 1.0;
-        s40_dsp_sin_cos((2.0 * S40_DSP_PI_D * (double)sp->voices[v].freq_hz) / (double)sr_hz, &ss, &cs);
+        phon_dsp_sin_cos((2.0 * PHON_DSP_PI_D * (double)sp->voices[v].freq_hz) / (double)sr_hz, &ss, &cs);
         o[v].s_step     = (float)ss;
         o[v].c_step     = (float)cs;
         o[v].decay_cur  = 1.0f;
-        o[v].decay_step = (float)s40_dsp_exp(-1000.0 / ((double)sp->decay_tau_ms * (double)sr_hz));
+        o[v].decay_step = (float)phon_dsp_exp(-1000.0 / ((double)sp->decay_tau_ms * (double)sr_hz));
         o[v].harm_cur   = 1.0f;
-        o[v].harm_step  = (float)s40_dsp_exp(-1000.0 / ((double)sp->harm_tau_ms * (double)sr_hz));
+        o[v].harm_step  = (float)phon_dsp_exp(-1000.0 / ((double)sp->harm_tau_ms * (double)sr_hz));
         o[v].pan_l      = sp->voices[v].pan_l;
         o[v].pan_r      = sp->voices[v].pan_r;
     }
 }
 
-static void step_frame(s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES],
+static void step_frame(phon_cue_osc_state_t osc[PHON_CUE_MAX_VOICES],
                        float harm2, float harm3,
                        size_t n, float m_env, float *out_l, float *out_r)
 {
     float sl = 0.0f, sr = 0.0f;
-    for (size_t v = 0u; v < S40_CUE_MAX_VOICES; v++) {
+    for (size_t v = 0u; v < PHON_CUE_MAX_VOICES; v++) {
         if (n < osc[v].start_f || n >= osc[v].end_f) continue;
         const float ve = smooth_env_f32(n - osc[v].start_f, osc[v].end_f - osc[v].start_f,
                                         osc[v].atk_f, osc[v].inv_atk,
@@ -186,32 +186,32 @@ static void step_frame(s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES],
     *out_r = sr * m_env;
 }
 
-const char *s40_cue_synth_name(s40_cue_id_t id)
+const char *phon_cue_synth_name(phon_cue_id_t id)
 {
-    return (id >= S40_CUE_POWER_ON && id <= S40_CUE_DFU_OR_OTA) ? k_cues[(size_t)id - 1u].name : "NONE";
+    return (id >= PHON_CUE_POWER_ON && id <= PHON_CUE_DFU_OR_OTA) ? k_cues[(size_t)id - 1u].name : "NONE";
 }
 
-uint16_t s40_cue_synth_duration_ms(s40_cue_id_t id)
+uint16_t phon_cue_synth_duration_ms(phon_cue_id_t id)
 {
-    return (id >= S40_CUE_POWER_ON && id <= S40_CUE_DFU_OR_OTA) ? k_cues[(size_t)id - 1u].total_ms : 0u;
+    return (id >= PHON_CUE_POWER_ON && id <= PHON_CUE_DFU_OR_OTA) ? k_cues[(size_t)id - 1u].total_ms : 0u;
 }
 
-size_t s40_cue_synth_frame_count(s40_cue_id_t id, uint32_t sr_hz)
+size_t phon_cue_synth_frame_count(phon_cue_id_t id, uint32_t sr_hz)
 {
-    if (id < S40_CUE_POWER_ON || id > S40_CUE_DFU_OR_OTA || sr_hz < 8000u || sr_hz > 192000u) return 0u;
+    if (id < PHON_CUE_POWER_ON || id > PHON_CUE_DFU_OR_OTA || sr_hz < 8000u || sr_hz > 192000u) return 0u;
     return ((size_t)k_cues[(size_t)id - 1u].total_ms * (size_t)sr_hz) / 1000u;
 }
 
-static uint32_t compute_max_simultaneous_voices(const s40_cue_spec_t *sp)
+static uint32_t compute_max_simultaneous_voices(const phon_cue_spec_t *sp)
 {
     uint32_t max_simul = 1u;
-    for (size_t i = 0u; i < S40_CUE_MAX_VOICES; i++) {
+    for (size_t i = 0u; i < PHON_CUE_MAX_VOICES; i++) {
         if (sp->voices[i].dur_ms == 0u || sp->voices[i].freq_hz <= 0.0f) {
             continue;
         }
         const uint32_t t = sp->voices[i].start_ms;
         uint32_t simul = 0u;
-        for (size_t j = 0u; j < S40_CUE_MAX_VOICES; j++) {
+        for (size_t j = 0u; j < PHON_CUE_MAX_VOICES; j++) {
             if (sp->voices[j].dur_ms == 0u || sp->voices[j].freq_hz <= 0.0f) {
                 continue;
             }
@@ -228,13 +228,13 @@ static uint32_t compute_max_simultaneous_voices(const s40_cue_spec_t *sp)
     return max_simul;
 }
 
-int s40_cue_synth_stream_init(s40_cue_stream_t *st, s40_cue_id_t id, uint32_t sr_hz, uint8_t vol_pct)
+int phon_cue_synth_stream_init(phon_cue_stream_t *st, phon_cue_id_t id, uint32_t sr_hz, uint8_t vol_pct)
 {
-    if (st == NULL || id < S40_CUE_POWER_ON || id > S40_CUE_DFU_OR_OTA ||
-        sr_hz < 8000u || sr_hz > 192000u) return S40_CUE_ERR_ARG;
-    const s40_cue_spec_t *sp = &k_cues[(size_t)id - 1u];
+    if (st == NULL || id < PHON_CUE_POWER_ON || id > PHON_CUE_DFU_OR_OTA ||
+        sr_hz < 8000u || sr_hz > 192000u) return PHON_CUE_ERR_ARG;
+    const phon_cue_spec_t *sp = &k_cues[(size_t)id - 1u];
     const size_t total_f = ((size_t)sp->total_ms * (size_t)sr_hz) / 1000u;
-    if (total_f < 4u) return S40_CUE_ERR_ARG;
+    if (total_f < 4u) return PHON_CUE_ERR_ARG;
     memset(st, 0, sizeof(*st));
     st->cue_id = (uint8_t)id; st->total_frames = total_f;
     st->harm2 = sp->harm2; st->harm3 = sp->harm3;
@@ -250,7 +250,7 @@ int s40_cue_synth_stream_init(s40_cue_stream_t *st, s40_cue_id_t id, uint32_t sr
         ? (7335.0f * ((float)vol_pct / 60.0f))
         : (7335.0f + (7301.0f * ((float)(vol_pct - 60u) / 40.0f)));
     const uint32_t max_simul = compute_max_simultaneous_voices(sp);
-    const float poly_denom = s40_dsp_sqrtf(1.0f + (0.35f * (float)(max_simul - 1u)));
+    const float poly_denom = phon_dsp_sqrtf(1.0f + (0.35f * (float)(max_simul - 1u)));
     const float target_peak = base_peak / poly_denom;
 
     st->m_atk = ((size_t)sp->atk_ms * sr_hz + 999u) / 1000u;
@@ -280,19 +280,19 @@ int s40_cue_synth_stream_init(s40_cue_stream_t *st, s40_cue_id_t id, uint32_t sr
         }
     }
     st->dc_kl = dc_kl; st->dc_kr = dc_kr;
-    st->scale = target_peak / s40_dsp_fmaxf(peak, 1.0e-12f);
+    st->scale = target_peak / phon_dsp_fmaxf(peak, 1.0e-12f);
     init_oscs(sp, sr_hz, total_f, st->osc);
     return 0;
 }
 
-int s40_cue_synth_stream(s40_cue_stream_t *st, int16_t *out_stereo_lr,
+int phon_cue_synth_stream(phon_cue_stream_t *st, int16_t *out_stereo_lr,
                          size_t max_frames, size_t *out_frames, bool *out_done)
 {
     if (out_frames != NULL) *out_frames = 0u;
     if (out_done != NULL) *out_done = false;
-    if (st == NULL || st->cue_id < S40_CUE_POWER_ON || st->cue_id > S40_CUE_DFU_OR_OTA ||
+    if (st == NULL || st->cue_id < PHON_CUE_POWER_ON || st->cue_id > PHON_CUE_DFU_OR_OTA ||
         st->total_frames < 4u || (max_frames != 0u && out_stereo_lr == NULL)) {
-        return S40_CUE_ERR_ARG;
+        return PHON_CUE_ERR_ARG;
     }
     const size_t rem = (st->frame_idx < st->total_frames) ? (st->total_frames - st->frame_idx) : 0u;
     const size_t emit = (max_frames < rem) ? max_frames : rem;
@@ -318,14 +318,14 @@ int s40_cue_synth_stream(s40_cue_stream_t *st, int16_t *out_stereo_lr,
     return 0;
 }
 
-int s40_cue_synth_render(s40_cue_id_t id, uint32_t sr_hz, uint8_t vol_pct,
+int phon_cue_synth_render(phon_cue_id_t id, uint32_t sr_hz, uint8_t vol_pct,
                          int16_t *out_stereo_lr, size_t max_frames, size_t *out_frames)
 {
     if (out_frames != NULL) *out_frames = 0u;
-    s40_cue_stream_t st;
-    if (out_stereo_lr == NULL || s40_cue_synth_stream_init(&st, id, sr_hz, vol_pct) != 0 ||
+    phon_cue_stream_t st;
+    if (out_stereo_lr == NULL || phon_cue_synth_stream_init(&st, id, sr_hz, vol_pct) != 0 ||
         max_frames < st.total_frames) {
-        return S40_CUE_ERR_ARG;
+        return PHON_CUE_ERR_ARG;
     }
-    return s40_cue_synth_stream(&st, out_stereo_lr, st.total_frames, out_frames, NULL);
+    return phon_cue_synth_stream(&st, out_stereo_lr, st.total_frames, out_frames, NULL);
 }

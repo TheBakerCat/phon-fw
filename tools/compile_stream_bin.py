@@ -174,7 +174,7 @@ def build_flat_user_peq_seed_blob() -> bytes:
     """
     Default neutral seed table for Stage 2 UserPEQ nodes in stream.bin.
     At runtime, up to 64 IEEE-754 float bands per channel are updated cleanly
-    via JL_EQ / s40_hw_eq_direct.
+    via JL_EQ / phon_hw_eq_direct.
     """
     octaves = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000, 24000, 32000]
     return build_eq_blob(
@@ -863,17 +863,22 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
 
 def main(argv: Sequence[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    default_out = repo_root / "assets" / "stream.bin"
 
     parser = argparse.ArgumentParser(
-        description="Deterministic plaintext TLV stream.bin compiler & verifier for Phon S40."
+        description="Deterministic plaintext TLV stream.bin compiler & verifier."
+    )
+    parser.add_argument(
+        "--board",
+        type=str,
+        default="phon_s40",
+        help="Board directory under boards/ (default: phon_s40)",
     )
     parser.add_argument(
         "-o",
         "--output",
         type=Path,
-        default=default_out,
-        help="Target stream.bin path (default: assets/stream.bin)",
+        default=None,
+        help="Target stream.bin path (default: boards/<board>/assets/stream.bin)",
     )
     parser.add_argument(
         "--verify",
@@ -881,6 +886,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Verify existing target stream.bin against all JL708N & 24-bit DSP invariants",
     )
     args = parser.parse_args(argv)
+    if args.output is None:
+        args.output = repo_root / "boards" / args.board / "assets" / "stream.bin"
 
     deterministic_bytes = compile_stream_bin_bytes()
 

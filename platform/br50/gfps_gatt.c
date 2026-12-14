@@ -14,16 +14,16 @@
 #include "app_ble_spp_api.h"
 #include "btstack/avctp_user.h"
 #include "btstack/le/att.h"
-#include "s40/services/ecosystem.h"
-#include "s40/services/ota_dualbank.h"
-#include "s40/util/crypto.h"
+#include "phon/services/ecosystem.h"
+#include "phon/services/ota_dualbank.h"
+#include "phon/util/crypto.h"
 
 extern const u8 *bt_get_mac_addr(void);
 extern u8 bt_get_total_connect_dev(void);
 extern void bt_set_user_ctrl_conn_num(u8 num) __attribute__((weak));
 extern void set_lmp_support_dual_con(u8 en) __attribute__((weak));
 extern void get_random_number(u8 *ptr, u8 len);
-extern void s40_log(const char *fmt, ...);
+extern void phon_log(const char *fmt, ...);
 
 static struct {
     void    *session_hdl;
@@ -39,9 +39,9 @@ static __attribute__((noinline)) void gfps_aes128_encrypt(const uint8_t key[16],
                                                           const uint8_t plain[16],
                                                           uint8_t cipher[16])
 {
-    s40_aes128_ctx_t ctx;
-    s40_aes128_init(&ctx, key);
-    s40_aes128_encrypt_block(&ctx, plain, cipher);
+    phon_aes128_ctx_t ctx;
+    phon_aes128_init(&ctx, key);
+    phon_aes128_encrypt_block(&ctx, plain, cipher);
     memset(&ctx, 0, sizeof(ctx));
 }
 
@@ -49,9 +49,9 @@ static __attribute__((noinline)) void gfps_aes128_decrypt(const uint8_t key[16],
                                                           const uint8_t cipher[16],
                                                           uint8_t plain[16])
 {
-    s40_aes128_ctx_t ctx;
-    s40_aes128_init(&ctx, key);
-    s40_aes128_decrypt_block(&ctx, cipher, plain);
+    phon_aes128_ctx_t ctx;
+    phon_aes128_init(&ctx, key);
+    phon_aes128_decrypt_block(&ctx, cipher, plain);
     memset(&ctx, 0, sizeof(ctx));
 }
 
@@ -85,7 +85,7 @@ static bool gfps_matches_local_addr(const uint8_t req_be[6], void *hdl)
             return true;
         }
     }
-    void *fp_hdl = s40_br50_ble_peek_fp_gatt_hdl();
+    void *fp_hdl = phon_br50_ble_peek_fp_gatt_hdl();
     if (fp_hdl != NULL && fp_hdl != hdl &&
         gfps_matches_le_addr(req_be, app_ble_adv_addr_get(fp_hdl))) {
         return true;
@@ -96,19 +96,19 @@ static bool gfps_matches_local_addr(const uint8_t req_be[6], void *hdl)
 static __attribute__((noinline)) bool gfps_derive_ecdh_aes_key(const uint8_t seeker_pub64[64],
                                                                uint8_t out_aes16[16])
 {
-    uint8_t priv32[S40_ECO_FP_KEY_LEN];
-    if (!s40_ecosystem_get_fp_priv_key(priv32)) {
+    uint8_t priv32[PHON_ECO_FP_KEY_LEN];
+    if (!phon_ecosystem_get_fp_priv_key(priv32)) {
         return false;
     }
     uint8_t shared_x[32];
-    const bool ok = s40_p256_ecdh(seeker_pub64, priv32, shared_x);
+    const bool ok = phon_p256_ecdh(seeker_pub64, priv32, shared_x);
     memset(priv32, 0, sizeof(priv32));
     if (!ok) {
         memset(shared_x, 0, sizeof(shared_x));
         return false;
     }
     uint8_t digest[32];
-    s40_sha256_compute(shared_x, sizeof(shared_x), digest);
+    phon_sha256_compute(shared_x, sizeof(shared_x), digest);
     memcpy(out_aes16, digest, 16u);
     memset(shared_x, 0, sizeof(shared_x));
     memset(digest, 0, sizeof(digest));
@@ -130,9 +130,9 @@ static void gfps_handle_kbp_write(void *hdl, const uint8_t *buf, uint16_t len)
             }
         }
     } else if (len == 16u) {
-        uint8_t keys[S40_ECO_FP_MAX_ACCOUNT_KEYS][S40_ECO_FP_ACCOUNT_KEY_LEN];
-        const uint8_t n = s40_ecosystem_get_fp_account_keys(keys, S40_ECO_FP_MAX_ACCOUNT_KEYS);
-        for (uint8_t i = 0u; i < n && i < S40_ECO_FP_MAX_ACCOUNT_KEYS; ++i) {
+        uint8_t keys[PHON_ECO_FP_MAX_ACCOUNT_KEYS][PHON_ECO_FP_ACCOUNT_KEY_LEN];
+        const uint8_t n = phon_ecosystem_get_fp_account_keys(keys, PHON_ECO_FP_MAX_ACCOUNT_KEYS);
+        for (uint8_t i = 0u; i < n && i < PHON_ECO_FP_MAX_ACCOUNT_KEYS; ++i) {
             gfps_aes128_decrypt(keys[i], buf, plain);
             if ((plain[0] == 0x00u || plain[0] == 0x10u) &&
                 gfps_matches_local_addr(&plain[2], hdl)) {
@@ -145,7 +145,7 @@ static void gfps_handle_kbp_write(void *hdl, const uint8_t *buf, uint16_t len)
     }
 
     if (!verified) {
-        s40_log("[S40:GFPS kbp_reject len=%u]\n", (unsigned)len);
+        phon_log("[PHON:GFPS kbp_reject len=%u]\n", (unsigned)len);
         memset(cand_key, 0, sizeof(cand_key));
         memset(plain, 0, sizeof(plain));
         return;
@@ -176,10 +176,10 @@ static void gfps_handle_kbp_write(void *hdl, const uint8_t *buf, uint16_t len)
     gfps_aes128_encrypt(g_gfps.aes_key, rsp_plain, rsp_enc);
 
     if (hdl != NULL) {
-        (void)app_ble_att_send_data(hdl, S40_ATT_HDL_GFPS_KBP_VAL,
+        (void)app_ble_att_send_data(hdl, PHON_ATT_HDL_GFPS_KBP_VAL,
                                     rsp_enc, sizeof(rsp_enc), ATT_OP_NOTIFY);
     }
-    s40_log("[S40:GFPS kbp_ok type=0x%02x]\n", (unsigned)plain[0]);
+    phon_log("[PHON:GFPS kbp_ok type=0x%02x]\n", (unsigned)plain[0]);
     memset(cand_key, 0, sizeof(cand_key));
     memset(plain, 0, sizeof(plain));
 }
@@ -206,7 +206,7 @@ static void gfps_handle_passkey_write(void *hdl, const uint8_t *buf, uint16_t le
     gfps_aes128_encrypt(g_gfps.aes_key, rsp_plain, rsp_enc);
 
     if (hdl != NULL) {
-        (void)app_ble_att_send_data(hdl, S40_ATT_HDL_GFPS_PK_VAL,
+        (void)app_ble_att_send_data(hdl, PHON_ATT_HDL_GFPS_PK_VAL,
                                     rsp_enc, sizeof(rsp_enc), ATT_OP_NOTIFY);
     }
     memset(plain, 0, sizeof(plain));
@@ -220,24 +220,24 @@ static void gfps_handle_account_key_write(const uint8_t *buf, uint16_t len)
     uint8_t plain[16];
     gfps_aes128_decrypt(g_gfps.aes_key, buf, plain);
     if (plain[0] == 0x04u) {
-        (void)s40_ecosystem_add_fp_account_key(plain);
-        s40_log("[S40:GFPS account_key_saved]\n");
+        (void)phon_ecosystem_add_fp_account_key(plain);
+        phon_log("[PHON:GFPS account_key_saved]\n");
     }
     memset(plain, 0, sizeof(plain));
 }
 
-bool s40_br50_gfps_handles_att(uint16_t att_handle)
+bool phon_br50_gfps_handles_att(uint16_t att_handle)
 {
-    return att_handle >= S40_ATT_HDL_GFPS_SVC && att_handle <= S40_ATT_HDL_GFPS_FW_VAL;
+    return att_handle >= PHON_ATT_HDL_GFPS_SVC && att_handle <= PHON_ATT_HDL_GFPS_FW_VAL;
 }
 
-uint16_t s40_br50_gfps_att_read(void *hdl, uint16_t att_handle, uint16_t offset,
+uint16_t phon_br50_gfps_att_read(void *hdl, uint16_t att_handle, uint16_t offset,
                                 uint8_t *buffer, uint16_t buffer_size)
 {
     (void)hdl;
-    if (att_handle == S40_ATT_HDL_GFPS_MODEL_VAL) {
-        s40_eco_pairing_cfg_t cfg;
-        s40_ecosystem_pairing_get_cfg(&cfg);
+    if (att_handle == PHON_ATT_HDL_GFPS_MODEL_VAL) {
+        phon_eco_pairing_cfg_t cfg;
+        phon_ecosystem_pairing_get_cfg(&cfg);
         if (offset >= 3u) { return 0u; }
         uint16_t rem = (uint16_t)(3u - offset);
         if (buffer != NULL) {
@@ -246,7 +246,7 @@ uint16_t s40_br50_gfps_att_read(void *hdl, uint16_t att_handle, uint16_t offset,
         }
         return rem;
     }
-    if (att_handle == S40_ATT_HDL_GFPS_FW_VAL) {
+    if (att_handle == PHON_ATT_HDL_GFPS_FW_VAL) {
         static const uint8_t k_fw_rev[5] = {'1', '.', '0', '.', '0'};
         if (offset >= sizeof(k_fw_rev)) { return 0u; }
         uint16_t rem = (uint16_t)(sizeof(k_fw_rev) - offset);
@@ -256,8 +256,8 @@ uint16_t s40_br50_gfps_att_read(void *hdl, uint16_t att_handle, uint16_t offset,
         }
         return rem;
     }
-    if (att_handle == S40_ATT_HDL_GFPS_KBP_CCC || att_handle == S40_ATT_HDL_GFPS_PK_CCC) {
-        const uint16_t ccc = (att_handle == S40_ATT_HDL_GFPS_KBP_CCC) ? g_gfps.ccc_kbp : g_gfps.ccc_pk;
+    if (att_handle == PHON_ATT_HDL_GFPS_KBP_CCC || att_handle == PHON_ATT_HDL_GFPS_PK_CCC) {
+        const uint16_t ccc = (att_handle == PHON_ATT_HDL_GFPS_KBP_CCC) ? g_gfps.ccc_kbp : g_gfps.ccc_pk;
         if (offset >= 2u) { return 0u; }
         uint16_t rem = (uint16_t)(2u - offset);
         if (buffer != NULL) {
@@ -270,25 +270,25 @@ uint16_t s40_br50_gfps_att_read(void *hdl, uint16_t att_handle, uint16_t offset,
     return 0u;
 }
 
-int s40_br50_gfps_att_write(void *hdl, uint16_t att_handle,
+int phon_br50_gfps_att_write(void *hdl, uint16_t att_handle,
                             const uint8_t *buf, uint16_t len)
 {
     if (buf == NULL || len == 0u) { return 0; }
-    if (att_handle == S40_ATT_HDL_GFPS_KBP_CCC && len >= 2u) {
+    if (att_handle == PHON_ATT_HDL_GFPS_KBP_CCC && len >= 2u) {
         g_gfps.ccc_kbp = (uint16_t)(buf[0] | ((uint16_t)buf[1] << 8u));
-    } else if (att_handle == S40_ATT_HDL_GFPS_PK_CCC && len >= 2u) {
+    } else if (att_handle == PHON_ATT_HDL_GFPS_PK_CCC && len >= 2u) {
         g_gfps.ccc_pk = (uint16_t)(buf[0] | ((uint16_t)buf[1] << 8u));
-    } else if (att_handle == S40_ATT_HDL_GFPS_KBP_VAL) {
+    } else if (att_handle == PHON_ATT_HDL_GFPS_KBP_VAL) {
         gfps_handle_kbp_write(hdl, buf, len);
-    } else if (att_handle == S40_ATT_HDL_GFPS_PK_VAL) {
+    } else if (att_handle == PHON_ATT_HDL_GFPS_PK_VAL) {
         gfps_handle_passkey_write(hdl, buf, len);
-    } else if (att_handle == S40_ATT_HDL_GFPS_AK_VAL) {
+    } else if (att_handle == PHON_ATT_HDL_GFPS_AK_VAL) {
         gfps_handle_account_key_write(buf, len);
     }
     return 0;
 }
 
-void s40_br50_gfps_on_disconnect(void *hdl)
+void phon_br50_gfps_on_disconnect(void *hdl)
 {
     if (hdl == NULL || hdl == g_gfps.session_hdl) {
         g_gfps.ccc_kbp = 0u;
@@ -299,12 +299,12 @@ void s40_br50_gfps_on_disconnect(void *hdl)
     }
 }
 
-bool s40_br50_gfps_is_session_active(void)
+bool phon_br50_gfps_is_session_active(void)
 {
     return g_gfps.session_valid;
 }
 
-void s40_br50_gfps_compute_rpa_from_irk(const uint8_t irk_be[16],
+void phon_br50_gfps_compute_rpa_from_irk(const uint8_t irk_be[16],
                                         const uint8_t prand_be[3],
                                         uint8_t out_rpa_le[6])
 {
@@ -338,7 +338,7 @@ void s40_br50_gfps_compute_rpa_from_irk(const uint8_t irk_be[16],
     out_rpa_le[0] = hash_block[15];
 }
 
-void s40_br50_gfps_generate_rpa(uint8_t out_rpa_le[6])
+void phon_br50_gfps_generate_rpa(uint8_t out_rpa_le[6])
 {
     if (out_rpa_le == NULL) {
         return;
@@ -355,7 +355,7 @@ void s40_br50_gfps_generate_rpa(uint8_t out_rpa_le[6])
         }
         seed[22] = 'R';
         seed[23] = 'P';
-        s40_sha256_compute(seed, sizeof(seed), digest);
+        phon_sha256_compute(seed, sizeof(seed), digest);
         memcpy(g_gfps.irk, digest, sizeof(g_gfps.irk));
         g_gfps.irk_ready = true;
         memset(seed, 0, sizeof(seed));
@@ -364,5 +364,5 @@ void s40_br50_gfps_generate_rpa(uint8_t out_rpa_le[6])
 
     uint8_t prand_be[3];
     get_random_number(prand_be, sizeof(prand_be));
-    s40_br50_gfps_compute_rpa_from_irk(g_gfps.irk, prand_be, out_rpa_le);
+    phon_br50_gfps_compute_rpa_from_irk(g_gfps.irk, prand_be, out_rpa_le);
 }

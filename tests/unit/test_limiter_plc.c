@@ -2,7 +2,7 @@
  * Unit Test Suite: R2 Brickwall Lookahead Limiter & Audio PLC
  */
 
-#include "s40/dsp/limiter_plc.h"
+#include "phon/dsp/limiter_plc.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -50,10 +50,10 @@ static double rms_buf(const float *buf, uint32_t len)
  * ========================================================================= */
 static void test_limiter_brickwall_and_stereo_link(void)
 {
-    s40_limiter_t lim;
-    s40_limiter_cfg_t cfg;
-    s40_limiter_default_cfg(&cfg);
-    CHECK_TRUE(s40_limiter_init(&lim, TEST_FS, &cfg) == 0, "limiter init default (-0.3 dBFS, la=16)");
+    phon_limiter_t lim;
+    phon_limiter_cfg_t cfg;
+    phon_limiter_default_cfg(&cfg);
+    CHECK_TRUE(phon_limiter_init(&lim, TEST_FS, &cfg) == 0, "limiter init default (-0.3 dBFS, la=16)");
 
     const double ceil_lin = pow(10.0, -0.3 / 20.0);
 
@@ -65,14 +65,14 @@ static void test_limiter_brickwall_and_stereo_link(void)
         l[n] = orig[n];
         r[n] = orig[n];
     }
-    CHECK_TRUE(s40_limiter_process_f32(&lim, l, r, N) == 0, "process sub-threshold");
-    CHECK_NEAR(s40_limiter_get_gain_reduction_db(&lim), 0.0, 1e-4, "0 dB GR below threshold");
+    CHECK_TRUE(phon_limiter_process_f32(&lim, l, r, N) == 0, "process sub-threshold");
+    CHECK_NEAR(phon_limiter_get_gain_reduction_db(&lim), 0.0, 1e-4, "0 dB GR below threshold");
     for (uint32_t n = cfg.lookahead_samples; n < N; n++) {
         CHECK_NEAR(l[n], orig[n - cfg.lookahead_samples], 1e-6, "transparent delayed passthrough");
     }
 
     /* B. Hot +6 dB sine burst (2.0 peak on L, 0.5 on R) + sudden 4.0 impulse */
-    s40_limiter_reset(&lim);
+    phon_limiter_reset(&lim);
     for (uint32_t n = 0u; n < N; n++) {
         double s = sin((2.0 * TEST_PI_D * 1000.0 * (double)n) / (double)TEST_FS);
         l[n] = (float)(2.0 * s);
@@ -80,7 +80,7 @@ static void test_limiter_brickwall_and_stereo_link(void)
     }
     l[500] = 4.0f;
     r[500] = 1.0f;
-    CHECK_TRUE(s40_limiter_process_f32(&lim, l, r, N) == 0, "process hot burst");
+    CHECK_TRUE(phon_limiter_process_f32(&lim, l, r, N) == 0, "process hot burst");
 
     double max_abs = 0.0;
     for (uint32_t n = 0u; n < N; n++) {
@@ -88,7 +88,7 @@ static void test_limiter_brickwall_and_stereo_link(void)
         if (a > max_abs) max_abs = a;
     }
     CHECK_TRUE(max_abs <= ceil_lin + 1.0e-5, "brickwall ceiling never exceeded (0 overshoot)");
-    CHECK_TRUE(s40_limiter_get_gain_reduction_db(&lim) < -5.0f, "active gain reduction reported");
+    CHECK_TRUE(phon_limiter_get_gain_reduction_db(&lim) < -5.0f, "active gain reduction reported");
 
     /* Stereo linking: L/R ratio 4.0 preserved even under heavy limiting */
     CHECK_NEAR(l[516] / r[516], 4.0, 1e-3, "stereo-linked GR preserves L/R balance");
@@ -97,18 +97,18 @@ static void test_limiter_brickwall_and_stereo_link(void)
     memset(l, 0, sizeof(l));
     memset(r, 0, sizeof(r));
     for (int blk = 0; blk < 16; blk++) {
-        CHECK_TRUE(s40_limiter_process_f32(&lim, l, r, N) == 0, "release silence");
+        CHECK_TRUE(phon_limiter_process_f32(&lim, l, r, N) == 0, "release silence");
     }
-    CHECK_TRUE(s40_limiter_get_gain_reduction_db(&lim) > -0.1f, "gain released cleanly");
+    CHECK_TRUE(phon_limiter_get_gain_reduction_db(&lim) > -0.1f, "gain released cleanly");
 
     /* D. Zero-latency mode (lookahead = 0) + int16 stereo path + bypass */
     cfg.lookahead_samples = 0u;
     cfg.ceiling_db        = -1.0f;
-    CHECK_TRUE(s40_limiter_set_cfg(&lim, &cfg) == 0, "set zero-latency -1 dBFS");
+    CHECK_TRUE(phon_limiter_set_cfg(&lim, &cfg) == 0, "set zero-latency -1 dBFS");
     const double ceil_m1 = pow(10.0, -1.0 / 20.0);
     float zl[4] = { 0.2f, 2.5f, -3.0f, 0.1f };
     float zr[4] = { 0.2f, 0.5f, -0.5f, 0.1f };
-    CHECK_TRUE(s40_limiter_process_f32(&lim, zl, zr, 4u) == 0, "zero-latency process");
+    CHECK_TRUE(phon_limiter_process_f32(&lim, zl, zr, 4u) == 0, "zero-latency process");
     CHECK_TRUE(fabs((double)zl[1]) <= ceil_m1 + 1e-5 && fabs((double)zl[2]) <= ceil_m1 + 1e-5,
                "zero-latency brickwall holds ceiling");
 
@@ -116,16 +116,16 @@ static void test_limiter_brickwall_and_stereo_link(void)
     for (uint32_t i = 0u; i < 64u; i++) {
         i16[i] = (i & 1u) ? 32767 : -32767;
     }
-    CHECK_TRUE(s40_limiter_process_i16(&lim, i16, 32u, 2u) == 0, "i16 stereo limiter");
+    CHECK_TRUE(phon_limiter_process_i16(&lim, i16, 32u, 2u) == 0, "i16 stereo limiter");
     const int16_t max_i16 = (int16_t)(ceil_m1 * 32767.0 + 2.0);
     for (uint32_t i = 0u; i < 64u; i++) {
         CHECK_TRUE(i16[i] <= max_i16 && i16[i] >= -max_i16, "i16 output obeys ceiling");
     }
 
     cfg.enabled = false;
-    CHECK_TRUE(s40_limiter_set_cfg(&lim, &cfg) == 0, "disable limiter");
+    CHECK_TRUE(phon_limiter_set_cfg(&lim, &cfg) == 0, "disable limiter");
     float bp[4] = { 1.5f, -2.0f, 0.25f, -0.75f };
-    CHECK_TRUE(s40_limiter_process_f32(&lim, bp, NULL, 4u) == 0, "limiter bypass");
+    CHECK_TRUE(phon_limiter_process_f32(&lim, bp, NULL, 4u) == 0, "limiter bypass");
     CHECK_TRUE(bp[0] == 1.5f && bp[1] == -2.0f, "limiter bypass bit-exact");
 }
 
@@ -134,10 +134,10 @@ static void test_limiter_brickwall_and_stereo_link(void)
  * ========================================================================= */
 static void test_plc_a2dp_stereo_48k(void)
 {
-    s40_plc_t plc;
-    s40_plc_cfg_t cfg;
-    s40_plc_default_cfg(&cfg, 2u);
-    CHECK_TRUE(s40_plc_init(&plc, TEST_FS, &cfg) == 0, "plc init 48k stereo");
+    phon_plc_t plc;
+    phon_plc_cfg_t cfg;
+    phon_plc_default_cfg(&cfg, 2u);
+    CHECK_TRUE(phon_plc_init(&plc, TEST_FS, &cfg) == 0, "plc init 48k stereo");
 
     /* 300 Hz tone @ 48 kHz -> exact pitch period = 160 samples */
     enum { FR = 256 };
@@ -148,15 +148,15 @@ static void test_plc_a2dp_stereo_48k(void)
             l[n] = 0.6f * (float)sin((2.0 * TEST_PI_D * 300.0 * (double)sample_idx) / (double)TEST_FS);
             r[n] = 0.4f * (float)cos((2.0 * TEST_PI_D * 300.0 * (double)sample_idx) / (double)TEST_FS);
         }
-        CHECK_TRUE(s40_plc_good_frame_f32(&plc, l, r, FR) == 0, "good frame");
+        CHECK_TRUE(phon_plc_good_frame_f32(&plc, l, r, FR) == 0, "good frame");
     }
     const float last_good_l = l[FR - 1u];
 
     /* Single dropped packet */
     float cl[FR], cr[FR];
-    CHECK_TRUE(s40_plc_conceal_frame_f32(&plc, cl, cr, FR) == 0, "conceal 1st lost frame");
-    CHECK_TRUE(s40_plc_is_in_loss(&plc), "plc in_loss == true");
-    const uint16_t pitch = s40_plc_get_pitch_period(&plc);
+    CHECK_TRUE(phon_plc_conceal_frame_f32(&plc, cl, cr, FR) == 0, "conceal 1st lost frame");
+    CHECK_TRUE(phon_plc_is_in_loss(&plc), "plc in_loss == true");
+    const uint16_t pitch = phon_plc_get_pitch_period(&plc);
     CHECK_TRUE(pitch >= 158u && pitch <= 162u, "detected ~160-sample pitch for 300 Hz @ 48k");
 
     /* Continuity at loss onset + preserved energy (no silent dropout hole!) */
@@ -172,14 +172,14 @@ static void test_plc_a2dp_stereo_48k(void)
         l[n] = -0.6f * (float)sin((2.0 * TEST_PI_D * 300.0 * (double)sample_idx) / (double)TEST_FS);
         r[n] = -0.4f * (float)cos((2.0 * TEST_PI_D * 300.0 * (double)sample_idx) / (double)TEST_FS);
     }
-    CHECK_TRUE(s40_plc_good_frame_f32(&plc, l, r, FR) == 0, "recover good frame");
-    CHECK_TRUE(!s40_plc_is_in_loss(&plc), "plc in_loss cleared on recovery");
+    CHECK_TRUE(phon_plc_good_frame_f32(&plc, l, r, FR) == 0, "recover good frame");
+    CHECK_TRUE(!phon_plc_is_in_loss(&plc), "plc in_loss cleared on recovery");
     CHECK_TRUE(fabsf(l[0] - last_plc_l) < 0.15f, "OLA crossfade prevents hard jump on recovery");
 
     /* Sustained dropout (>120 ms = 5760 samples = 23 frames) must decay smoothly to exact 0.0 */
     double prev_rms = 1.0;
     for (int f = 0; f < 26; f++) {
-        CHECK_TRUE(s40_plc_conceal_frame_f32(&plc, cl, cr, FR) == 0, "sustained conceal");
+        CHECK_TRUE(phon_plc_conceal_frame_f32(&plc, cl, cr, FR) == 0, "sustained conceal");
         double cur_rms = rms_buf(cl, FR);
         if (f > 0) {
             CHECK_TRUE(cur_rms <= prev_rms + 1e-4, "energy decays monotonically during sustained loss");
@@ -191,10 +191,10 @@ static void test_plc_a2dp_stereo_48k(void)
 
 static void test_plc_esco_mono_16k_i16(void)
 {
-    s40_plc_t plc;
-    s40_plc_cfg_t cfg;
-    s40_plc_default_cfg(&cfg, 1u);
-    CHECK_TRUE(s40_plc_init(&plc, 16000u, &cfg) == 0, "plc init 16k mono eSCO");
+    phon_plc_t plc;
+    phon_plc_cfg_t cfg;
+    phon_plc_default_cfg(&cfg, 1u);
+    CHECK_TRUE(phon_plc_init(&plc, 16000u, &cfg) == 0, "plc init 16k mono eSCO");
 
     /* 200 Hz voice pitch @ 16 kHz -> exact period = 80 samples, 120-sample mSBC frames */
     enum { FR = 120 };
@@ -205,12 +205,12 @@ static void test_plc_esco_mono_16k_i16(void)
             double v = 0.5 * sin((2.0 * TEST_PI_D * 200.0 * (double)sidx) / 16000.0);
             pcm[n] = (int16_t)(v * 32767.0);
         }
-        CHECK_TRUE(s40_plc_good_frame_i16(&plc, pcm, FR) == 0, "eSCO good i16");
+        CHECK_TRUE(phon_plc_good_frame_i16(&plc, pcm, FR) == 0, "eSCO good i16");
     }
 
     int16_t lost[FR];
-    CHECK_TRUE(s40_plc_conceal_frame_i16(&plc, lost, FR) == 0, "eSCO conceal i16");
-    const uint16_t pitch = s40_plc_get_pitch_period(&plc);
+    CHECK_TRUE(phon_plc_conceal_frame_i16(&plc, lost, FR) == 0, "eSCO conceal i16");
+    const uint16_t pitch = phon_plc_get_pitch_period(&plc);
     CHECK_TRUE(pitch >= 79u && pitch <= 81u, "eSCO detected ~80-sample pitch for 200 Hz @ 16k");
 
     int32_t max_amp = 0;
@@ -221,20 +221,20 @@ static void test_plc_esco_mono_16k_i16(void)
     CHECK_TRUE(max_amp > 10000 && max_amp <= 18000, "eSCO concealed amplitude sensible");
 
     /* Recover cleanly */
-    CHECK_TRUE(s40_plc_good_frame_i16(&plc, pcm, FR) == 0, "eSCO recover i16");
-    CHECK_TRUE(!s40_plc_is_in_loss(&plc), "eSCO exited loss");
+    CHECK_TRUE(phon_plc_good_frame_i16(&plc, pcm, FR) == 0, "eSCO recover i16");
+    CHECK_TRUE(!phon_plc_is_in_loss(&plc), "eSCO exited loss");
 }
 
 static void test_limiter_q23_impulse_thdn_and_12dbfs(void)
 {
-    s40_limiter_t lim;
-    s40_limiter_cfg_t cfg;
-    s40_limiter_default_cfg(&cfg);
+    phon_limiter_t lim;
+    phon_limiter_cfg_t cfg;
+    phon_limiter_default_cfg(&cfg);
     cfg.ceiling_db        = -0.5f;
     cfg.release_ms        = 100.0f;
     cfg.lookahead_samples = 16u;
     cfg.soft_clip         = true;
-    CHECK_TRUE(s40_limiter_init(&lim, TEST_FS, &cfg) == 0, "Q23 limiter init (-0.5 dBFS)");
+    CHECK_TRUE(phon_limiter_init(&lim, TEST_FS, &cfg) == 0, "Q23 limiter init (-0.5 dBFS)");
 
     const int32_t q23_fs   = 1 << 23; /* 8388608 */
     const double  ceil_lin = pow(10.0, -0.5 / 20.0);
@@ -247,7 +247,7 @@ static void test_limiter_q23_impulse_thdn_and_12dbfs(void)
     memset(imp_in, 0, sizeof(imp_in));
     imp_in[20 * 2]     = (int32_t)(0.5 * (double)q23_fs);
     imp_in[20 * 2 + 1] = -(int32_t)(0.25 * (double)q23_fs);
-    CHECK_TRUE(s40_limiter_process_q23(&lim, imp_in, imp_out, IMP_N, 2u, 23u) == 0,
+    CHECK_TRUE(phon_limiter_process_q23(&lim, imp_in, imp_out, IMP_N, 2u, 23u) == 0,
                "Q23 impulse response process");
     for (uint32_t n = 0u; n < IMP_N; n++) {
         if (n == 36u) {
@@ -259,7 +259,7 @@ static void test_limiter_q23_impulse_thdn_and_12dbfs(void)
     }
 
     /* 2. THD+N on -6 dBFS 1 kHz sine (exact integer cycles: 48 samples/cycle @ 48 kHz) */
-    s40_limiter_reset(&lim);
+    phon_limiter_reset(&lim);
     enum { SINE_N = 4800 };
     int32_t sine_buf[SINE_N * 2];
     for (uint32_t n = 0u; n < SINE_N; n++) {
@@ -268,7 +268,7 @@ static void test_limiter_q23_impulse_thdn_and_12dbfs(void)
         sine_buf[n * 2]     = q;
         sine_buf[n * 2 + 1] = q;
     }
-    CHECK_TRUE(s40_limiter_process_q23(&lim, sine_buf, sine_buf, SINE_N, 2u, 23u) == 0,
+    CHECK_TRUE(phon_limiter_process_q23(&lim, sine_buf, sine_buf, SINE_N, 2u, 23u) == 0,
                "Q23 sub-threshold sine");
     double sig_pow = 0.0;
     double err_pow = 0.0;
@@ -283,7 +283,7 @@ static void test_limiter_q23_impulse_thdn_and_12dbfs(void)
     CHECK_TRUE(thdn_db < -110.0, "Q23 sub-threshold THD+N < -110 dB");
 
     /* 3. +12 dBFS (4.0x full-scale) brickwall overload in 32-bit Q23: zero clipping/wrap */
-    s40_limiter_reset(&lim);
+    phon_limiter_reset(&lim);
     enum { HOT_N = 2048 };
     int32_t hot[HOT_N * 2];
     for (uint32_t n = 0u; n < HOT_N; n++) {
@@ -291,7 +291,7 @@ static void test_limiter_q23_impulse_thdn_and_12dbfs(void)
         hot[n * 2]     = (int32_t)llround(s * (double)q23_fs);
         hot[n * 2 + 1] = (int32_t)llround(0.5 * s * (double)q23_fs);
     }
-    CHECK_TRUE(s40_limiter_process_q23(&lim, hot, hot, HOT_N, 2u, 23u) == 0,
+    CHECK_TRUE(phon_limiter_process_q23(&lim, hot, hot, HOT_N, 2u, 23u) == 0,
                "Q23 +12 dBFS overload");
     int32_t max_q23 = 0;
     for (uint32_t n = 0u; n < HOT_N * 2u; n++) {
@@ -304,14 +304,14 @@ static void test_limiter_q23_impulse_thdn_and_12dbfs(void)
     /* Verify clean release back to unity after +12 dBFS burst */
     memset(hot, 0, sizeof(hot));
     for (int b = 0; b < 12; b++) {
-        CHECK_TRUE(s40_limiter_process_q23(&lim, hot, hot, HOT_N, 2u, 23u) == 0, "Q23 release");
+        CHECK_TRUE(phon_limiter_process_q23(&lim, hot, hot, HOT_N, 2u, 23u) == 0, "Q23 release");
     }
-    CHECK_TRUE(s40_limiter_get_gain_reduction_db(&lim) > -0.2f, "Q23 released back to ~0 dB GR");
+    CHECK_TRUE(phon_limiter_get_gain_reduction_db(&lim) > -0.2f, "Q23 released back to ~0 dB GR");
 
     /* 4. Input/output gain + error paths (NULL / 0 frames / bad channels) */
-    CHECK_TRUE(s40_limiter_process_q23(NULL, hot, hot, 16u, 2u, 23u) == S40_R2_ERR_ARG, "NULL st rejected");
-    CHECK_TRUE(s40_limiter_process_q23(&lim, hot, hot, 0u, 2u, 23u) == 0, "0 frames no-op");
-    CHECK_TRUE(s40_limiter_process_q23(&lim, hot, hot, 16u, 3u, 23u) == S40_R2_ERR_ARG, "ch=3 rejected");
+    CHECK_TRUE(phon_limiter_process_q23(NULL, hot, hot, 16u, 2u, 23u) == PHON_R2_ERR_ARG, "NULL st rejected");
+    CHECK_TRUE(phon_limiter_process_q23(&lim, hot, hot, 0u, 2u, 23u) == 0, "0 frames no-op");
+    CHECK_TRUE(phon_limiter_process_q23(&lim, hot, hot, 16u, 3u, 23u) == PHON_R2_ERR_ARG, "ch=3 rejected");
 }
 
 static void test_plc_q23_burst_loss_48k_and_96k(void)
@@ -321,10 +321,10 @@ static void test_plc_q23_burst_loss_48k_and_96k(void)
 
     for (int ri = 0; ri < 2; ri++) {
         const uint32_t fs = rates[ri];
-        s40_plc_t plc;
-        s40_plc_cfg_t cfg;
-        s40_plc_default_cfg(&cfg, 2u);
-        CHECK_TRUE(s40_plc_init(&plc, fs, &cfg) == 0, "Q23 plc init 48k/96k");
+        phon_plc_t plc;
+        phon_plc_cfg_t cfg;
+        phon_plc_default_cfg(&cfg, 2u);
+        CHECK_TRUE(phon_plc_init(&plc, fs, &cfg) == 0, "Q23 plc init 48k/96k");
 
         enum { FR = 256 };
         int32_t buf[FR * 2];
@@ -337,7 +337,7 @@ static void test_plc_q23_burst_loss_48k_and_96k(void)
                 buf[n * 2]     = (int32_t)llround(vl * (double)q23_fs);
                 buf[n * 2 + 1] = (int32_t)llround(vr * (double)q23_fs);
             }
-            CHECK_TRUE(s40_plc_good_frame_q23(&plc, buf, buf, FR, 23u) == 0, "Q23 good frame");
+            CHECK_TRUE(phon_plc_good_frame_q23(&plc, buf, buf, FR, 23u) == 0, "Q23 good frame");
         }
         const int32_t last_good_l = buf[(FR - 1u) * 2u];
 
@@ -345,8 +345,8 @@ static void test_plc_q23_burst_loss_48k_and_96k(void)
         int32_t concealed[FR * 2];
         int32_t prev_peak = q23_fs;
         for (int drop = 0; drop < 5; drop++) {
-            CHECK_TRUE(s40_plc_conceal_frame_q23(&plc, concealed, FR, 23u) == 0, "Q23 burst conceal");
-            CHECK_TRUE(s40_plc_is_in_loss(&plc), "Q23 in_loss during burst");
+            CHECK_TRUE(phon_plc_conceal_frame_q23(&plc, concealed, FR, 23u) == 0, "Q23 burst conceal");
+            CHECK_TRUE(phon_plc_is_in_loss(&plc), "Q23 in_loss during burst");
             if (drop == 0) {
                 CHECK_TRUE(abs(concealed[0] - last_good_l) < (q23_fs / 6),
                            "Q23 smooth onset on burst loss");
@@ -369,8 +369,8 @@ static void test_plc_q23_burst_loss_48k_and_96k(void)
             buf[n * 2]     = (int32_t)llround(vl * (double)q23_fs);
             buf[n * 2 + 1] = (int32_t)llround(vr * (double)q23_fs);
         }
-        CHECK_TRUE(s40_plc_good_frame_q23(&plc, buf, buf, FR, 23u) == 0, "Q23 recover after burst");
-        CHECK_TRUE(!s40_plc_is_in_loss(&plc), "Q23 exited loss after burst");
+        CHECK_TRUE(phon_plc_good_frame_q23(&plc, buf, buf, FR, 23u) == 0, "Q23 recover after burst");
+        CHECK_TRUE(!phon_plc_is_in_loss(&plc), "Q23 exited loss after burst");
         CHECK_TRUE(abs(buf[0] - last_plc_l) < (q23_fs / 4), "Q23 OLA click-free join after burst");
     }
 }
@@ -378,12 +378,12 @@ static void test_plc_q23_burst_loss_48k_and_96k(void)
 static void test_limiter_mixed_bitwidth_and_plc_edge_cases(void)
 {
     /* 1. Mixed bit-width limiter paths: 32->16 and 16->32 (no buffer overflow under ASan) */
-    s40_limiter_t lim;
-    s40_limiter_cfg_t cfg;
-    s40_limiter_default_cfg(&cfg);
+    phon_limiter_t lim;
+    phon_limiter_cfg_t cfg;
+    phon_limiter_default_cfg(&cfg);
     cfg.lookahead_samples = 0u;
     cfg.ceiling_db = -0.5f;
-    CHECK_TRUE(s40_limiter_init(&lim, 48000u, &cfg) == 0, "mixed limiter init");
+    CHECK_TRUE(phon_limiter_init(&lim, 48000u, &cfg) == 0, "mixed limiter init");
 
     enum { FR = 32 };
     int32_t in32[FR * 2];
@@ -391,7 +391,7 @@ static void test_limiter_mixed_bitwidth_and_plc_edge_cases(void)
     for (uint32_t i = 0u; i < FR * 2u; i++) {
         in32[i] = (i & 1u) ? (1 << 25) : -(1 << 25); /* +12 dBFS Q23 */
     }
-    CHECK_TRUE(s40_limiter_process_mixed(&lim, in32, out16, FR, 2u, true, false, 23u) == 0,
+    CHECK_TRUE(phon_limiter_process_mixed(&lim, in32, out16, FR, 2u, true, false, 23u) == 0,
                "mixed 32->16 limiter ok");
     const double ceil_m05 = pow(10.0, -0.5 / 20.0);
     const int16_t max_i16 = (int16_t)(ceil_m05 * 32768.0 + 2.0);
@@ -404,25 +404,25 @@ static void test_limiter_mixed_bitwidth_and_plc_edge_cases(void)
     for (uint32_t i = 0u; i < FR * 2u; i++) {
         in16[i] = (i & 1u) ? 16384 : -16384; /* -6 dBFS i16 */
     }
-    s40_limiter_reset(&lim);
-    CHECK_TRUE(s40_limiter_process_mixed(&lim, in16, out32, FR, 2u, false, true, 23u) == 0,
+    phon_limiter_reset(&lim);
+    CHECK_TRUE(phon_limiter_process_mixed(&lim, in16, out32, FR, 2u, false, true, 23u) == 0,
                "mixed 16->32 limiter ok");
     CHECK_TRUE(abs(out32[1] - (1 << 22)) <= 4 && abs(out32[0] + (1 << 22)) <= 4,
                "mixed 16->32 accurate Q23 conversion");
 
     /* 2. Bit-exact PLC good-frame passthrough for full-scale i16 & Q23 */
-    s40_plc_t plc;
-    s40_plc_cfg_t pcfg;
-    s40_plc_default_cfg(&pcfg, 2u);
-    CHECK_TRUE(s40_plc_init(&plc, 48000u, &pcfg) == 0, "plc bit-exact init");
+    phon_plc_t plc;
+    phon_plc_cfg_t pcfg;
+    phon_plc_default_cfg(&pcfg, 2u);
+    CHECK_TRUE(phon_plc_init(&plc, 48000u, &pcfg) == 0, "plc bit-exact init");
     int16_t exact16[8] = { -32768, 32767, -1, 0, 1, 12345, -12345, 32767 };
     int16_t copy16[8];
     memcpy(copy16, exact16, sizeof(exact16));
-    CHECK_TRUE(s40_plc_good_frame_i16(&plc, copy16, 4u) == 0, "plc good i16");
+    CHECK_TRUE(phon_plc_good_frame_i16(&plc, copy16, 4u) == 0, "plc good i16");
     CHECK_TRUE(memcmp(copy16, exact16, sizeof(exact16)) == 0, "plc good i16 bit-exact passthrough");
 
     /* 3. Right-only stereo PLC pitch detection (L==0, R=300 Hz @ 48 kHz -> period ~160) */
-    s40_plc_reset(&plc);
+    phon_plc_reset(&plc);
     float zl[256], rr[256], cl[256], cr[256];
     memset(zl, 0, sizeof(zl));
     uint32_t sidx = 0u;
@@ -430,30 +430,30 @@ static void test_limiter_mixed_bitwidth_and_plc_edge_cases(void)
         for (uint32_t n = 0u; n < 256u; n++, sidx++) {
             rr[n] = 0.5f * (float)sin((2.0 * TEST_PI_D * 300.0 * (double)sidx) / 48000.0);
         }
-        CHECK_TRUE(s40_plc_good_frame_f32(&plc, zl, rr, 256u) == 0, "right-only good frame");
+        CHECK_TRUE(phon_plc_good_frame_f32(&plc, zl, rr, 256u) == 0, "right-only good frame");
     }
-    CHECK_TRUE(s40_plc_conceal_frame_f32(&plc, cl, cr, 256u) == 0, "right-only conceal");
-    const uint16_t r_pitch = s40_plc_get_pitch_period(&plc);
+    CHECK_TRUE(phon_plc_conceal_frame_f32(&plc, cl, cr, 256u) == 0, "right-only conceal");
+    const uint16_t r_pitch = phon_plc_get_pitch_period(&plc);
     CHECK_TRUE(r_pitch >= 158u && r_pitch <= 162u, "right-only stereo detects ~160 pitch on R");
     CHECK_TRUE(rms_buf(cr, 256u) > 0.25, "right-only stereo preserves R energy during loss");
 
     /* 4. Early packet loss after only 64 good samples still conceals non-zero audio */
-    s40_plc_reset(&plc);
+    phon_plc_reset(&plc);
     for (uint32_t n = 0u; n < 64u; n++) {
         zl[n] = 0.5f * (float)sin((2.0 * TEST_PI_D * 1000.0 * (double)n) / 48000.0);
         rr[n] = zl[n];
     }
-    CHECK_TRUE(s40_plc_good_frame_f32(&plc, zl, rr, 64u) == 0, "early 64-sample good frame");
-    CHECK_TRUE(s40_plc_conceal_frame_f32(&plc, cl, cr, 64u) == 0, "early 64-sample conceal");
-    CHECK_TRUE(s40_plc_get_pitch_period(&plc) > 0u && s40_plc_get_pitch_period(&plc) <= 64u,
+    CHECK_TRUE(phon_plc_good_frame_f32(&plc, zl, rr, 64u) == 0, "early 64-sample good frame");
+    CHECK_TRUE(phon_plc_conceal_frame_f32(&plc, cl, cr, 64u) == 0, "early 64-sample conceal");
+    CHECK_TRUE(phon_plc_get_pitch_period(&plc) > 0u && phon_plc_get_pitch_period(&plc) <= 64u,
                "early loss pitch bounded by hist_filled");
     CHECK_TRUE(rms_buf(cl, 64u) > 0.15, "early loss conceals active energy");
 }
 
 static void test_footprints(void)
 {
-    CHECK_TRUE(sizeof(s40_limiter_t) <= 512u,  "limiter struct <= 512 B");
-    CHECK_TRUE(sizeof(s40_plc_t)     <= 4096u, "plc struct <= 4 KiB");
+    CHECK_TRUE(sizeof(phon_limiter_t) <= 512u,  "limiter struct <= 512 B");
+    CHECK_TRUE(sizeof(phon_plc_t)     <= 4096u, "plc struct <= 4 KiB");
 }
 
 int main(void)
@@ -469,7 +469,7 @@ int main(void)
     if (g_failures == 0) {
         printf("[PASS] test_limiter_plc: all R2 checks passed "
                "(limiter=%zu B, plc=%zu B)\n",
-               sizeof(s40_limiter_t), sizeof(s40_plc_t));
+               sizeof(phon_limiter_t), sizeof(phon_plc_t));
         return 0;
     }
     fprintf(stderr, "[FAIL] test_limiter_plc: %d failure(s)\n", g_failures);

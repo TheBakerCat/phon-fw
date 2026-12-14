@@ -18,9 +18,9 @@
  *   [end-4]  commit     = 0xC0117001 (written LAST after payload)
  */
 
-#include "s40/util/kv_store.h"
-#include "s40/util/bits.h"
-#include "s40/util/crc32.h"
+#include "phon/util/kv_store.h"
+#include "phon/util/bits.h"
+#include "phon/util/crc32.h"
 
 #include <string.h>
 
@@ -68,37 +68,37 @@ static bool kv_buf_is_erased(const uint8_t *buf, size_t len)
     return true;
 }
 
-static int kv_flash_read(const s40_kv_t *kv, uint32_t addr, uint8_t *out, size_t len)
+static int kv_flash_read(const phon_kv_t *kv, uint32_t addr, uint8_t *out, size_t len)
 {
-    return (kv->ops.read(kv->ops.ctx, addr, out, len) == 0) ? S40_KV_OK : S40_KV_ERR_IO;
+    return (kv->ops.read(kv->ops.ctx, addr, out, len) == 0) ? PHON_KV_OK : PHON_KV_ERR_IO;
 }
 
-static int kv_flash_write(const s40_kv_t *kv, uint32_t addr, const uint8_t *data, size_t len)
+static int kv_flash_write(const phon_kv_t *kv, uint32_t addr, const uint8_t *data, size_t len)
 {
-    return (kv->ops.write(kv->ops.ctx, addr, data, len) == 0) ? S40_KV_OK : S40_KV_ERR_IO;
+    return (kv->ops.write(kv->ops.ctx, addr, data, len) == 0) ? PHON_KV_OK : PHON_KV_ERR_IO;
 }
 
-static int kv_flash_erase(const s40_kv_t *kv, uint32_t sector_addr)
+static int kv_flash_erase(const phon_kv_t *kv, uint32_t sector_addr)
 {
-    return (kv->ops.erase_4k(kv->ops.ctx, sector_addr) == 0) ? S40_KV_OK : S40_KV_ERR_IO;
+    return (kv->ops.erase_4k(kv->ops.ctx, sector_addr) == 0) ? PHON_KV_OK : PHON_KV_ERR_IO;
 }
 
-static bool kv_read_sector_header(const s40_kv_t *kv, uint32_t sec_addr,
+static bool kv_read_sector_header(const phon_kv_t *kv, uint32_t sec_addr,
                                   uint32_t *out_gen, uint32_t *out_state)
 {
     uint8_t hdr[KV_SEC_HDR_SIZE];
-    if (kv_flash_read(kv, sec_addr, hdr, sizeof(hdr)) != S40_KV_OK) {
+    if (kv_flash_read(kv, sec_addr, hdr, sizeof(hdr)) != PHON_KV_OK) {
         return false;
     }
-    const uint32_t magic = s40_le32_read(&hdr[0]);
-    const uint32_t gen   = s40_le32_read(&hdr[4]);
-    const uint32_t crc   = s40_le32_read(&hdr[8]);
-    const uint32_t state = s40_le32_read(&hdr[12]);
+    const uint32_t magic = phon_le32_read(&hdr[0]);
+    const uint32_t gen   = phon_le32_read(&hdr[4]);
+    const uint32_t crc   = phon_le32_read(&hdr[8]);
+    const uint32_t state = phon_le32_read(&hdr[12]);
 
     if (magic != KV_SEC_MAGIC || gen == 0u) {
         return false;
     }
-    if (s40_crc32(hdr, 8u) != crc) {
+    if (phon_crc32(hdr, 8u) != crc) {
         return false;
     }
     *out_gen   = gen;
@@ -106,78 +106,78 @@ static bool kv_read_sector_header(const s40_kv_t *kv, uint32_t sec_addr,
     return true;
 }
 
-static int kv_write_sector_state(const s40_kv_t *kv, uint32_t sec_addr, uint32_t state)
+static int kv_write_sector_state(const phon_kv_t *kv, uint32_t sec_addr, uint32_t state)
 {
     uint8_t raw[4];
-    s40_le32_write(raw, state);
+    phon_le32_write(raw, state);
     return kv_flash_write(kv, sec_addr + KV_SEC_STATE_OFF, raw, sizeof(raw));
 }
 
-static int kv_format_sector_preparing(const s40_kv_t *kv, uint32_t sec_addr, uint32_t gen)
+static int kv_format_sector_preparing(const phon_kv_t *kv, uint32_t sec_addr, uint32_t gen)
 {
     int rc = kv_flash_erase(kv, sec_addr);
-    if (rc != S40_KV_OK) {
+    if (rc != PHON_KV_OK) {
         return rc;
     }
     uint8_t hdr[12];
-    s40_le32_write(&hdr[0], KV_SEC_MAGIC);
-    s40_le32_write(&hdr[4], gen);
-    s40_le32_write(&hdr[8], s40_crc32(hdr, 8u));
+    phon_le32_write(&hdr[0], KV_SEC_MAGIC);
+    phon_le32_write(&hdr[4], gen);
+    phon_le32_write(&hdr[8], phon_crc32(hdr, 8u));
     /* Leave bytes [12..15] erased (0xFFFFFFFF = PREPARING) for NOR 1->0 promotion. */
     return kv_flash_write(kv, sec_addr, hdr, sizeof(hdr));
 }
 
 /* Validates one record at sec_addr + off; returns 1=valid, 0=erased tail, -1=torn/corrupt. */
-static int kv_probe_record(const s40_kv_t *kv, uint32_t sec_addr, uint16_t off,
+static int kv_probe_record(const phon_kv_t *kv, uint32_t sec_addr, uint16_t off,
                            kv_rec_info_t *out_info)
 {
-    if ((uint32_t)off + KV_REC_OVERHEAD > S40_KV_SECTOR_SIZE) {
+    if ((uint32_t)off + KV_REC_OVERHEAD > PHON_KV_SECTOR_SIZE) {
         return 0;
     }
     uint8_t hdr[KV_REC_HDR_SIZE];
-    if (kv_flash_read(kv, sec_addr + off, hdr, sizeof(hdr)) != S40_KV_OK) {
+    if (kv_flash_read(kv, sec_addr + off, hdr, sizeof(hdr)) != PHON_KV_OK) {
         return -1;
     }
     if (kv_buf_is_erased(hdr, sizeof(hdr))) {
         return 0;
     }
 
-    const uint32_t magic    = s40_le32_read(&hdr[0]);
-    const uint16_t key      = s40_le16_read(&hdr[4]);
-    const uint16_t len      = s40_le16_read(&hdr[6]);
-    const uint16_t flags    = s40_le16_read(&hdr[8]);
-    const uint16_t reserved = s40_le16_read(&hdr[10]);
-    const uint32_t want_crc = s40_le32_read(&hdr[12]);
+    const uint32_t magic    = phon_le32_read(&hdr[0]);
+    const uint16_t key      = phon_le16_read(&hdr[4]);
+    const uint16_t len      = phon_le16_read(&hdr[6]);
+    const uint16_t flags    = phon_le16_read(&hdr[8]);
+    const uint16_t reserved = phon_le16_read(&hdr[10]);
+    const uint32_t want_crc = phon_le32_read(&hdr[12]);
 
-    if (magic != KV_REC_MAGIC || key == 0u || len > S40_KV_MAX_VALUE_BYTES ||
+    if (magic != KV_REC_MAGIC || key == 0u || len > PHON_KV_MAX_VALUE_BYTES ||
         reserved != 0xFFFFu) {
         return -1;
     }
     const uint16_t aligned = kv_align4(len);
     const uint32_t end_off = (uint32_t)off + KV_REC_OVERHEAD + aligned;
-    if (end_off > S40_KV_SECTOR_SIZE) {
+    if (end_off > PHON_KV_SECTOR_SIZE) {
         return -1;
     }
 
     uint8_t trl[KV_REC_TRL_SIZE];
-    if (kv_flash_read(kv, sec_addr + off + KV_REC_HDR_SIZE + aligned, trl, sizeof(trl)) != S40_KV_OK) {
+    if (kv_flash_read(kv, sec_addr + off + KV_REC_HDR_SIZE + aligned, trl, sizeof(trl)) != PHON_KV_OK) {
         return -1;
     }
-    if (s40_le32_read(trl) != KV_REC_COMMIT_MAGIC) {
+    if (phon_le32_read(trl) != KV_REC_COMMIT_MAGIC) {
         return -1;
     }
 
     /* Stream CRC-32 over header [4..11] + payload in small stack chunks. */
-    uint32_t crc = s40_crc32_update(0u, &hdr[4], 8u);
+    uint32_t crc = phon_crc32_update(0u, &hdr[4], 8u);
     uint8_t chunk[KV_CHUNK_BYTES];
     uint16_t rem = len;
     uint32_t paddr = sec_addr + off + KV_REC_HDR_SIZE;
     while (rem > 0u) {
         const size_t take = (rem > sizeof(chunk)) ? sizeof(chunk) : (size_t)rem;
-        if (kv_flash_read(kv, paddr, chunk, take) != S40_KV_OK) {
+        if (kv_flash_read(kv, paddr, chunk, take) != PHON_KV_OK) {
             return -1;
         }
-        crc = s40_crc32_update(crc, chunk, take);
+        crc = phon_crc32_update(crc, chunk, take);
         paddr += (uint32_t)take;
         rem = (uint16_t)(rem - take);
     }
@@ -195,13 +195,13 @@ static int kv_probe_record(const s40_kv_t *kv, uint32_t sec_addr, uint16_t off,
     return 1;
 }
 
-static void kv_scan_active_tail(s40_kv_t *kv)
+static void kv_scan_active_tail(phon_kv_t *kv)
 {
     const uint32_t sec = kv->sector_addr[kv->active_idx];
     uint16_t off = KV_SEC_HDR_SIZE;
     kv->has_torn_tail = false;
 
-    while ((uint32_t)off + KV_REC_OVERHEAD <= S40_KV_SECTOR_SIZE) {
+    while ((uint32_t)off + KV_REC_OVERHEAD <= PHON_KV_SECTOR_SIZE) {
         kv_rec_info_t rec;
         const int st = kv_probe_record(kv, sec, off, &rec);
         if (st == 1) {
@@ -216,7 +216,7 @@ static void kv_scan_active_tail(s40_kv_t *kv)
     kv->write_off = off;
 }
 
-static bool kv_find_latest(const s40_kv_t *kv, uint16_t key, kv_rec_info_t *out_rec)
+static bool kv_find_latest(const phon_kv_t *kv, uint16_t key, kv_rec_info_t *out_rec)
 {
     const uint32_t sec = kv->sector_addr[kv->active_idx];
     uint16_t off = KV_SEC_HDR_SIZE;
@@ -224,7 +224,7 @@ static bool kv_find_latest(const s40_kv_t *kv, uint16_t key, kv_rec_info_t *out_
     kv_rec_info_t best;
     memset(&best, 0, sizeof(best));
 
-    while (off < kv->write_off && (uint32_t)off + KV_REC_OVERHEAD <= S40_KV_SECTOR_SIZE) {
+    while (off < kv->write_off && (uint32_t)off + KV_REC_OVERHEAD <= PHON_KV_SECTOR_SIZE) {
         kv_rec_info_t rec;
         const int st = kv_probe_record(kv, sec, off, &rec);
         if (st != 1) {
@@ -246,34 +246,34 @@ static bool kv_find_latest(const s40_kv_t *kv, uint16_t key, kv_rec_info_t *out_
     return false;
 }
 
-static int kv_write_record_from_mem(const s40_kv_t *kv, uint32_t dst_sec, uint16_t dst_off,
+static int kv_write_record_from_mem(const phon_kv_t *kv, uint32_t dst_sec, uint16_t dst_off,
                                     uint16_t key, uint16_t flags,
                                     const uint8_t *data, uint16_t len)
 {
     const uint16_t aligned = kv_align4(len);
     uint8_t hdr[KV_REC_HDR_SIZE];
-    s40_le32_write(&hdr[0], KV_REC_MAGIC);
-    s40_le16_write(&hdr[4], key);
-    s40_le16_write(&hdr[6], len);
-    s40_le16_write(&hdr[8], flags);
-    s40_le16_write(&hdr[10], 0xFFFFu);
+    phon_le32_write(&hdr[0], KV_REC_MAGIC);
+    phon_le16_write(&hdr[4], key);
+    phon_le16_write(&hdr[6], len);
+    phon_le16_write(&hdr[8], flags);
+    phon_le16_write(&hdr[10], 0xFFFFu);
 
-    uint32_t crc = s40_crc32_update(0u, &hdr[4], 8u);
+    uint32_t crc = phon_crc32_update(0u, &hdr[4], 8u);
     if (len > 0u && data != NULL) {
-        crc = s40_crc32_update(crc, data, len);
+        crc = phon_crc32_update(crc, data, len);
     }
-    s40_le32_write(&hdr[12], crc);
+    phon_le32_write(&hdr[12], crc);
 
     /* 1. Write record header. */
     int rc = kv_flash_write(kv, dst_sec + dst_off, hdr, sizeof(hdr));
-    if (rc != S40_KV_OK) {
+    if (rc != PHON_KV_OK) {
         return rc;
     }
 
     /* 2. Write payload (and 0xFF alignment padding if needed). */
     if (len > 0u && data != NULL) {
         rc = kv_flash_write(kv, dst_sec + dst_off + KV_REC_HDR_SIZE, data, len);
-        if (rc != S40_KV_OK) {
+        if (rc != PHON_KV_OK) {
             return rc;
         }
     }
@@ -281,19 +281,19 @@ static int kv_write_record_from_mem(const s40_kv_t *kv, uint32_t dst_sec, uint16
         static const uint8_t k_pad[4] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu };
         rc = kv_flash_write(kv, dst_sec + dst_off + KV_REC_HDR_SIZE + len,
                             k_pad, (size_t)(aligned - len));
-        if (rc != S40_KV_OK) {
+        if (rc != PHON_KV_OK) {
             return rc;
         }
     }
 
     /* 3. Write commit trailer LAST to atomically finalize the record. */
     uint8_t trl[KV_REC_TRL_SIZE];
-    s40_le32_write(trl, KV_REC_COMMIT_MAGIC);
+    phon_le32_write(trl, KV_REC_COMMIT_MAGIC);
     return kv_flash_write(kv, dst_sec + dst_off + KV_REC_HDR_SIZE + aligned,
                           trl, sizeof(trl));
 }
 
-static int kv_copy_record_between_sectors(const s40_kv_t *kv,
+static int kv_copy_record_between_sectors(const phon_kv_t *kv,
                                           uint32_t src_sec, uint16_t src_off,
                                           uint32_t dst_sec, uint16_t dst_off,
                                           uint16_t payload_len)
@@ -308,18 +308,18 @@ static int kv_copy_record_between_sectors(const s40_kv_t *kv,
         const uint16_t rem = (uint16_t)(body_sz - copied);
         const size_t take = (rem > sizeof(chunk)) ? sizeof(chunk) : (size_t)rem;
         int rc = kv_flash_read(kv, src_sec + src_off + copied, chunk, take);
-        if (rc != S40_KV_OK) {
+        if (rc != PHON_KV_OK) {
             return rc;
         }
         rc = kv_flash_write(kv, dst_sec + dst_off + copied, chunk, take);
-        if (rc != S40_KV_OK) {
+        if (rc != PHON_KV_OK) {
             return rc;
         }
         copied = (uint16_t)(copied + take);
     }
 
     uint8_t trl[KV_REC_TRL_SIZE];
-    s40_le32_write(trl, KV_REC_COMMIT_MAGIC);
+    phon_le32_write(trl, KV_REC_COMMIT_MAGIC);
     return kv_flash_write(kv, dst_sec + dst_off + body_sz, trl, sizeof(trl));
 }
 
@@ -327,7 +327,7 @@ static int kv_copy_record_between_sectors(const s40_kv_t *kv,
  * Atomic ping-pong compaction into the standby sector, optionally replacing or
  * inserting `upd_key` (when upd_key != 0; skipped if upd_flags & DELETED).
  */
-static int kv_compact_internal(s40_kv_t *kv, uint16_t upd_key, uint16_t upd_flags,
+static int kv_compact_internal(phon_kv_t *kv, uint16_t upd_key, uint16_t upd_flags,
                                const uint8_t *upd_data, uint16_t upd_len)
 {
     const uint8_t  src_idx = kv->active_idx;
@@ -336,14 +336,14 @@ static int kv_compact_internal(s40_kv_t *kv, uint16_t upd_key, uint16_t upd_flag
     const uint32_t dst_sec = kv->sector_addr[dst_idx];
 
     /* Collect latest record offset per unique key in active sector (bounded stack). */
-    uint16_t live_keys[S40_KV_MAX_KEYS];
-    uint16_t live_offs[S40_KV_MAX_KEYS];
-    uint16_t live_lens[S40_KV_MAX_KEYS];
-    uint8_t  live_del[S40_KV_MAX_KEYS];
+    uint16_t live_keys[PHON_KV_MAX_KEYS];
+    uint16_t live_offs[PHON_KV_MAX_KEYS];
+    uint16_t live_lens[PHON_KV_MAX_KEYS];
+    uint8_t  live_del[PHON_KV_MAX_KEYS];
     size_t   live_cnt = 0u;
 
     uint16_t scan_off = KV_SEC_HDR_SIZE;
-    while (scan_off < kv->write_off && (uint32_t)scan_off + KV_REC_OVERHEAD <= S40_KV_SECTOR_SIZE) {
+    while (scan_off < kv->write_off && (uint32_t)scan_off + KV_REC_OVERHEAD <= PHON_KV_SECTOR_SIZE) {
         kv_rec_info_t rec;
         if (kv_probe_record(kv, src_sec, scan_off, &rec) != 1) {
             break;
@@ -356,8 +356,8 @@ static int kv_compact_internal(s40_kv_t *kv, uint16_t upd_key, uint16_t upd_flag
             }
         }
         if (idx == live_cnt) {
-            if (live_cnt >= S40_KV_MAX_KEYS) {
-                return S40_KV_ERR_NO_SPACE;
+            if (live_cnt >= PHON_KV_MAX_KEYS) {
+                return PHON_KV_ERR_NO_SPACE;
             }
             live_cnt++;
         }
@@ -379,14 +379,14 @@ static int kv_compact_internal(s40_kv_t *kv, uint16_t upd_key, uint16_t upd_flag
     if (upd_key != 0u && (upd_flags & KV_FLAG_DELETED) == 0u) {
         needed += kv_rec_total_size(upd_len);
     }
-    if (needed > S40_KV_SECTOR_SIZE) {
-        return S40_KV_ERR_NO_SPACE;
+    if (needed > PHON_KV_SECTOR_SIZE) {
+        return PHON_KV_ERR_NO_SPACE;
     }
 
     /* 1. Format standby sector in PREPARING state with generation + 1. */
     const uint32_t next_gen = kv->generation + 1u;
     int rc = kv_format_sector_preparing(kv, dst_sec, next_gen);
-    if (rc != S40_KV_OK) {
+    if (rc != PHON_KV_OK) {
         return rc;
     }
 
@@ -398,7 +398,7 @@ static int kv_compact_internal(s40_kv_t *kv, uint16_t upd_key, uint16_t upd_flag
         }
         rc = kv_copy_record_between_sectors(kv, src_sec, live_offs[i],
                                             dst_sec, dst_off, live_lens[i]);
-        if (rc != S40_KV_OK) {
+        if (rc != PHON_KV_OK) {
             return rc;
         }
         dst_off = (uint16_t)(dst_off + kv_rec_total_size(live_lens[i]));
@@ -407,7 +407,7 @@ static int kv_compact_internal(s40_kv_t *kv, uint16_t upd_key, uint16_t upd_flag
     /* 3. Append the updated/new key if not a deletion. */
     if (upd_key != 0u && (upd_flags & KV_FLAG_DELETED) == 0u) {
         rc = kv_write_record_from_mem(kv, dst_sec, dst_off, upd_key, 0u, upd_data, upd_len);
-        if (rc != S40_KV_OK) {
+        if (rc != PHON_KV_OK) {
             return rc;
         }
         dst_off = (uint16_t)(dst_off + kv_rec_total_size(upd_len));
@@ -415,7 +415,7 @@ static int kv_compact_internal(s40_kv_t *kv, uint16_t upd_key, uint16_t upd_flag
 
     /* 4. Atomic commit point: promote standby -> ACTIVE (0xFFFFFFFF -> 0x5555AAAA). */
     rc = kv_write_sector_state(kv, dst_sec, KV_SEC_ACTIVE);
-    if (rc != S40_KV_OK) {
+    if (rc != PHON_KV_OK) {
         return rc;
     }
 
@@ -426,10 +426,10 @@ static int kv_compact_internal(s40_kv_t *kv, uint16_t upd_key, uint16_t upd_flag
     kv->generation    = next_gen;
     kv->write_off     = dst_off;
     kv->has_torn_tail = false;
-    return S40_KV_OK;
+    return PHON_KV_OK;
 }
 
-static bool kv_value_equals_flash(const s40_kv_t *kv, uint16_t rec_off,
+static bool kv_value_equals_flash(const phon_kv_t *kv, uint16_t rec_off,
                                   const uint8_t *data, uint16_t len)
 {
     const uint32_t base = kv->sector_addr[kv->active_idx] + rec_off + KV_REC_HDR_SIZE;
@@ -438,7 +438,7 @@ static bool kv_value_equals_flash(const s40_kv_t *kv, uint16_t rec_off,
     while (done < len) {
         const uint16_t rem = (uint16_t)(len - done);
         const size_t take = (rem > sizeof(chunk)) ? sizeof(chunk) : (size_t)rem;
-        if (kv_flash_read(kv, base + done, chunk, take) != S40_KV_OK) {
+        if (kv_flash_read(kv, base + done, chunk, take) != PHON_KV_OK) {
             return false;
         }
         if (memcmp(chunk, data + done, take) != 0) {
@@ -449,15 +449,15 @@ static bool kv_value_equals_flash(const s40_kv_t *kv, uint16_t rec_off,
     return true;
 }
 
-int s40_kv_mount(s40_kv_t *kv, const s40_kv_flash_ops_t *ops,
+int phon_kv_mount(phon_kv_t *kv, const phon_kv_flash_ops_t *ops,
                  uint32_t sector_a_addr, uint32_t sector_b_addr)
 {
     if (kv == NULL || ops == NULL ||
         ops->read == NULL || ops->erase_4k == NULL || ops->write == NULL ||
         sector_a_addr == sector_b_addr ||
-        (sector_a_addr & (S40_KV_SECTOR_SIZE - 1u)) != 0u ||
-        (sector_b_addr & (S40_KV_SECTOR_SIZE - 1u)) != 0u) {
-        return S40_KV_ERR_ARG;
+        (sector_a_addr & (PHON_KV_SECTOR_SIZE - 1u)) != 0u ||
+        (sector_b_addr & (PHON_KV_SECTOR_SIZE - 1u)) != 0u) {
+        return PHON_KV_ERR_ARG;
     }
 
     memset(kv, 0, sizeof(*kv));
@@ -492,11 +492,11 @@ int s40_kv_mount(s40_kv_t *kv, const s40_kv_flash_ops_t *ops,
     } else {
         /* Fresh/unformatted storage: initialize sector A as generation 1. */
         int rc = kv_format_sector_preparing(kv, kv->sector_addr[0], 1u);
-        if (rc != S40_KV_OK) {
+        if (rc != PHON_KV_OK) {
             return rc;
         }
         rc = kv_write_sector_state(kv, kv->sector_addr[0], KV_SEC_ACTIVE);
-        if (rc != S40_KV_OK) {
+        if (rc != PHON_KV_OK) {
             return rc;
         }
         kv->active_idx = 0u;
@@ -505,102 +505,102 @@ int s40_kv_mount(s40_kv_t *kv, const s40_kv_flash_ops_t *ops,
 
     kv_scan_active_tail(kv);
     kv->mounted = true;
-    return S40_KV_OK;
+    return PHON_KV_OK;
 }
 
-int s40_kv_get(const s40_kv_t *kv, uint16_t key,
+int phon_kv_get(const phon_kv_t *kv, uint16_t key,
                void *out_buf, size_t out_cap, size_t *out_len)
 {
     if (kv == NULL || !kv->mounted || key == 0u) {
-        return S40_KV_ERR_ARG;
+        return PHON_KV_ERR_ARG;
     }
     kv_rec_info_t rec;
     if (!kv_find_latest(kv, key, &rec)) {
-        return S40_KV_ERR_NOT_FOUND;
+        return PHON_KV_ERR_NOT_FOUND;
     }
     if (out_len != NULL) {
         *out_len = rec.len;
     }
     if (rec.len == 0u) {
-        return S40_KV_OK;
+        return PHON_KV_OK;
     }
     if (out_buf == NULL || out_cap < rec.len) {
-        return S40_KV_ERR_BUF_SMALL;
+        return PHON_KV_ERR_BUF_SMALL;
     }
     const uint32_t addr = kv->sector_addr[kv->active_idx] + rec.rec_off + KV_REC_HDR_SIZE;
     return kv_flash_read(kv, addr, (uint8_t *)out_buf, rec.len);
 }
 
-int s40_kv_put(s40_kv_t *kv, uint16_t key, const void *data, size_t len)
+int phon_kv_put(phon_kv_t *kv, uint16_t key, const void *data, size_t len)
 {
     if (kv == NULL || !kv->mounted || key == 0u ||
-        len > S40_KV_MAX_VALUE_BYTES || (len > 0u && data == NULL)) {
-        return S40_KV_ERR_ARG;
+        len > PHON_KV_MAX_VALUE_BYTES || (len > 0u && data == NULL)) {
+        return PHON_KV_ERR_ARG;
     }
 
     /* Deduplicate identical value writes to preserve flash endurance. */
     kv_rec_info_t existing;
     if (kv_find_latest(kv, key, &existing) && existing.len == len &&
         (len == 0u || kv_value_equals_flash(kv, existing.rec_off, (const uint8_t *)data, (uint16_t)len))) {
-        return S40_KV_OK;
+        return PHON_KV_OK;
     }
 
     const uint16_t rec_sz = kv_rec_total_size((uint16_t)len);
-    if (kv->has_torn_tail || (uint32_t)kv->write_off + rec_sz > S40_KV_SECTOR_SIZE) {
+    if (kv->has_torn_tail || (uint32_t)kv->write_off + rec_sz > PHON_KV_SECTOR_SIZE) {
         return kv_compact_internal(kv, key, 0u, (const uint8_t *)data, (uint16_t)len);
     }
 
     const uint32_t sec = kv->sector_addr[kv->active_idx];
     const int rc = kv_write_record_from_mem(kv, sec, kv->write_off, key, 0u,
                                             (const uint8_t *)data, (uint16_t)len);
-    if (rc != S40_KV_OK) {
+    if (rc != PHON_KV_OK) {
         /* A failed append may leave torn bytes at write_off; force compaction next time. */
         kv->has_torn_tail = true;
         return rc;
     }
     kv->write_off = (uint16_t)(kv->write_off + rec_sz);
-    return S40_KV_OK;
+    return PHON_KV_OK;
 }
 
-int s40_kv_del(s40_kv_t *kv, uint16_t key)
+int phon_kv_del(phon_kv_t *kv, uint16_t key)
 {
     if (kv == NULL || !kv->mounted || key == 0u) {
-        return S40_KV_ERR_ARG;
+        return PHON_KV_ERR_ARG;
     }
     if (!kv_find_latest(kv, key, NULL)) {
-        return S40_KV_OK;
+        return PHON_KV_OK;
     }
     const uint16_t rec_sz = kv_rec_total_size(0u);
-    if (kv->has_torn_tail || (uint32_t)kv->write_off + rec_sz > S40_KV_SECTOR_SIZE) {
+    if (kv->has_torn_tail || (uint32_t)kv->write_off + rec_sz > PHON_KV_SECTOR_SIZE) {
         return kv_compact_internal(kv, key, KV_FLAG_DELETED, NULL, 0u);
     }
     const uint32_t sec = kv->sector_addr[kv->active_idx];
     const int rc = kv_write_record_from_mem(kv, sec, kv->write_off, key, KV_FLAG_DELETED, NULL, 0u);
-    if (rc != S40_KV_OK) {
+    if (rc != PHON_KV_OK) {
         kv->has_torn_tail = true;
         return rc;
     }
     kv->write_off = (uint16_t)(kv->write_off + rec_sz);
-    return S40_KV_OK;
+    return PHON_KV_OK;
 }
 
-int s40_kv_compact(s40_kv_t *kv)
+int phon_kv_compact(phon_kv_t *kv)
 {
     if (kv == NULL || !kv->mounted) {
-        return S40_KV_ERR_ARG;
+        return PHON_KV_ERR_ARG;
     }
     return kv_compact_internal(kv, 0u, 0u, NULL, 0u);
 }
 
-uint32_t s40_kv_free_bytes(const s40_kv_t *kv)
+uint32_t phon_kv_free_bytes(const phon_kv_t *kv)
 {
-    if (kv == NULL || !kv->mounted || kv->has_torn_tail || kv->write_off >= S40_KV_SECTOR_SIZE) {
+    if (kv == NULL || !kv->mounted || kv->has_torn_tail || kv->write_off >= PHON_KV_SECTOR_SIZE) {
         return 0u;
     }
-    return (uint32_t)(S40_KV_SECTOR_SIZE - kv->write_off);
+    return (uint32_t)(PHON_KV_SECTOR_SIZE - kv->write_off);
 }
 
-uint32_t s40_kv_generation(const s40_kv_t *kv)
+uint32_t phon_kv_generation(const phon_kv_t *kv)
 {
     return (kv != NULL && kv->mounted) ? kv->generation : 0u;
 }

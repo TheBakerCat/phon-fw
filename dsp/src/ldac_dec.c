@@ -1,4 +1,4 @@
-#include "s40/dsp/ldac_dec.h"
+#include "phon/dsp/ldac_dec.h"
 #include "dsp_math.h"
 #include <string.h>
 
@@ -66,12 +66,12 @@ static const uint32_t k_sf1_huff[57] = {
     0x040404u,0x040205u,0x040306u,0x040507u,0x040908u,0x051009u,0x06230Au,0x061A1Eu,0x07330Bu,0x07360Cu,0x076E0Du,0x076F14u,0x076D15u,0x076C16u,0x076B17u,0x076A18u,0x076819u,0x07691Au,0x07451Bu,0x07441Cu,0x07371Du,0x08600Eu,0x08650Fu,0x086210u,0x086111u,0x086312u,0x086413u
 };
 
-S40_DSP_ALWAYS_INLINE uint16_t qu_nsps(uint32_t q)
+PHON_DSP_ALWAYS_INLINE uint16_t qu_nsps(uint32_t q)
 {
     return (q < 8u) ? 2u : ((q < 20u) ? 4u : ((q < 24u) ? 8u : 16u));
 }
 
-S40_DSP_ALWAYS_INLINE int32_t f_to_q23(float v)
+PHON_DSP_ALWAYS_INLINE int32_t f_to_q23(float v)
 {
     if (!(v > -8388608.0f)) {
         return (v != v) ? 0 : -8388608;
@@ -82,7 +82,7 @@ S40_DSP_ALWAYS_INLINE int32_t f_to_q23(float v)
     return (int32_t)((v >= 0.0f) ? (v + 0.5f) : (v - 0.5f));
 }
 
-S40_DSP_ALWAYS_INLINE int32_t s_ext(uint32_t u, uint32_t w)
+PHON_DSP_ALWAYS_INLINE int32_t s_ext(uint32_t u, uint32_t w)
 {
     const uint32_t m = 1u << (w - 1u);
     return (int32_t)(((u & ((m << 1) - 1u)) ^ m) - m);
@@ -97,7 +97,7 @@ static inline void br_init(ldac_br_t *br, const uint8_t *buf, size_t len_bytes)
     br->avail = 0u;
 }
 
-S40_DSP_ALWAYS_INLINE void br_refill(ldac_br_t *br)
+PHON_DSP_ALWAYS_INLINE void br_refill(ldac_br_t *br)
 {
     while (br->avail <= 24u && br->byte_pos < br->len_bytes) {
         br->acc |= ((uint32_t)br->buf[br->byte_pos++]) << (24u - br->avail);
@@ -105,12 +105,12 @@ S40_DSP_ALWAYS_INLINE void br_refill(ldac_br_t *br)
     }
 }
 
-S40_DSP_ALWAYS_INLINE size_t br_bits_used(const ldac_br_t *br)
+PHON_DSP_ALWAYS_INLINE size_t br_bits_used(const ldac_br_t *br)
 {
     return (br->byte_pos * 8u) - (size_t)br->avail;
 }
 
-S40_DSP_ALWAYS_INLINE int br_read24(ldac_br_t *br, uint32_t w, uint32_t *out)
+PHON_DSP_ALWAYS_INLINE int br_read24(ldac_br_t *br, uint32_t w, uint32_t *out)
 {
     if (br->avail < w) {
         br_refill(br);
@@ -124,7 +124,7 @@ S40_DSP_ALWAYS_INLINE int br_read24(ldac_br_t *br, uint32_t w, uint32_t *out)
     return 0;
 }
 
-S40_DSP_ALWAYS_INLINE int br_read(ldac_br_t *br, uint32_t w, uint32_t *out)
+PHON_DSP_ALWAYS_INLINE int br_read(ldac_br_t *br, uint32_t w, uint32_t *out)
 {
     if (w == 0u || w > 32u) {
         return -1;
@@ -174,7 +174,7 @@ static int huff_dec(ldac_br_t *br, const uint32_t *tbl, size_t n, uint32_t *sym)
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
-static void ensure_imdct_tables(s40_ldac_dec_t *dec, uint16_t n)
+static void ensure_imdct_tables(phon_ldac_dec_t *dec, uint16_t n)
 {
     if (dec->cached_n == n) {
         return;
@@ -184,7 +184,7 @@ static void ensure_imdct_tables(s40_ldac_dec_t *dec, uint16_t n)
     const uint16_t logm = (m == 64u) ? 6u : 7u;
     for (uint16_t k = 0u; k < m; k++) {
         double sv = 0.0, cv = 0.0;
-        s40_dsp_sin_cos((2.0 * S40_DSP_PI_D * ((double)k + 0.125)) / (2.0 * (double)n), &sv, &cv);
+        phon_dsp_sin_cos((2.0 * PHON_DSP_PI_D * ((double)k + 0.125)) / (2.0 * (double)n), &sv, &cv);
         dec->cos_t[k] = (float)cv;
         dec->sin_t[k] = (float)sv;
         uint8_t rev = 0u;
@@ -195,13 +195,13 @@ static void ensure_imdct_tables(s40_ldac_dec_t *dec, uint16_t n)
     }
     for (uint16_t k = 0u; k < half_m; k++) {
         double sv = 0.0, cv = 0.0;
-        s40_dsp_sin_cos((2.0 * S40_DSP_PI_D * (double)k) / (double)m, &sv, &cv);
+        phon_dsp_sin_cos((2.0 * PHON_DSP_PI_D * (double)k) / (double)m, &sv, &cv);
         dec->fft_wr[k] = (float)cv;
         dec->fft_wi[k] = (float)sv;
     }
     for (uint16_t i = 0u; i < n; i++) {
         double sv = 0.0;
-        s40_dsp_sin_cos((S40_DSP_PI_D * ((double)i + 0.5)) / (2.0 * (double)n), &sv, NULL);
+        phon_dsp_sin_cos((PHON_DSP_PI_D * ((double)i + 0.5)) / (2.0 * (double)n), &sv, NULL);
         const double ha0 = sv * sv;
         const double ha1 = 1.0 - ha0;
         dec->win[i] = (float)(ha0 / ((ha0 * ha0) + (ha1 * ha1)));
@@ -209,7 +209,7 @@ static void ensure_imdct_tables(s40_ldac_dec_t *dec, uint16_t n)
     dec->cached_n = n;
 }
 
-static void imdct_ola(s40_ldac_dec_t *dec, const float *spec, float *ov,
+static void imdct_ola(phon_ldac_dec_t *dec, const float *spec, float *ov,
                       int32_t *pcm, uint16_t n, uint32_t stride)
 {
     ensure_imdct_tables(dec, n);
@@ -359,7 +359,7 @@ static int unpack_sf(ldac_br_t *br, uint32_t ch, uint32_t nqus, int8_t idsf[34],
     return 0;
 }
 
-static int unpack_ch(s40_ldac_dec_t *dec, ldac_br_t *br, uint32_t ch, uint32_t nqus,
+static int unpack_ch(phon_ldac_dec_t *dec, ldac_br_t *br, uint32_t ch, uint32_t nqus,
                      uint32_t gm, uint32_t nadj, const int8_t grad[34],
                      int8_t ch0[34], float spec[256])
 {
@@ -447,13 +447,13 @@ static int unpack_ch(s40_ldac_dec_t *dec, ldac_br_t *br, uint32_t ch, uint32_t n
         }
         pos += ns;
     }
-    if (total_bins < S40_LDAC_MAX_SAMPLES) {
-        memset(spec + total_bins, 0, (S40_LDAC_MAX_SAMPLES - total_bins) * sizeof(float));
+    if (total_bins < PHON_LDAC_MAX_SAMPLES) {
+        memset(spec + total_bins, 0, (PHON_LDAC_MAX_SAMPLES - total_bins) * sizeof(float));
     }
     return 0;
 }
 
-static int unpack_block(s40_ldac_dec_t *dec, ldac_br_t *br, const s40_ldac_header_t *hdr,
+static int unpack_block(phon_ldac_dec_t *dec, ldac_br_t *br, const phon_ldac_header_t *hdr,
                         uint32_t chans, float *spec0, float *spec1)
 {
     uint32_t b_raw = 0u, ef = 0u, em = 0u, el = 0u, gm = 0u;
@@ -522,19 +522,19 @@ static int unpack_block(s40_ldac_dec_t *dec, ldac_br_t *br, const s40_ldac_heade
     return pad ? br_read(br, pad, &u) : 0;
 }
 
-size_t s40_ldac_dec_state_size(void)
+size_t phon_ldac_dec_state_size(void)
 {
-    return sizeof(s40_ldac_dec_t);
+    return sizeof(phon_ldac_dec_t);
 }
 
-void s40_ldac_dec_init(s40_ldac_dec_t *dec)
+void phon_ldac_dec_init(phon_ldac_dec_t *dec)
 {
     if (dec != NULL) {
         memset(dec, 0, sizeof(*dec));
     }
 }
 
-void s40_ldac_dec_reset(s40_ldac_dec_t *dec)
+void phon_ldac_dec_reset(phon_ldac_dec_t *dec)
 {
     if (dec != NULL) {
         memset(dec->overlap, 0, sizeof(dec->overlap));
@@ -542,39 +542,39 @@ void s40_ldac_dec_reset(s40_ldac_dec_t *dec)
     }
 }
 
-int s40_ldac_parse_header(const uint8_t *frame, size_t len, s40_ldac_header_t *out)
+int phon_ldac_parse_header(const uint8_t *frame, size_t len, phon_ldac_header_t *out)
 {
-    if (!frame || !out || (len < 3u) || (frame[0] != S40_LDAC_SYNCWORD)) {
+    if (!frame || !out || (len < 3u) || (frame[0] != PHON_LDAC_SYNCWORD)) {
         return -1;
     }
     const uint32_t r = (frame[1] >> 5) & 7u;
     const uint32_t ch = (frame[1] >> 3) & 3u;
     const uint16_t plen = (uint16_t)(((((uint16_t)(frame[1] & 7u)) << 6) | (frame[2] >> 2)) + 1u);
-    const uint16_t min_plen = (ch == (uint32_t)S40_LDAC_CH_MONO) ? 11u : 22u;
+    const uint16_t min_plen = (ch == (uint32_t)PHON_LDAC_CH_MONO) ? 11u : 22u;
     if ((r >= 4u) || (ch >= 3u) || (plen < min_plen) || ((size_t)plen + 3u > len)) {
         return -1;
     }
     out->sample_rate_hz = k_rates[r];
-    out->ch_mode = (s40_ldac_ch_mode_t)ch;
+    out->ch_mode = (phon_ldac_ch_mode_t)ch;
     out->payload_bytes = plen;
     out->samples_per_channel = (out->sample_rate_hz <= 48000u) ? 128u : 256u;
     out->status = frame[2] & 3u;
     return 0;
 }
 
-int s40_ldac_dec_frame(s40_ldac_dec_t *dec, const uint8_t *frame, size_t frame_bytes,
-                       int32_t *out_pcm_q23, size_t max_frames, s40_ldac_header_t *out_hdr)
+int phon_ldac_dec_frame(phon_ldac_dec_t *dec, const uint8_t *frame, size_t frame_bytes,
+                       int32_t *out_pcm_q23, size_t max_frames, phon_ldac_header_t *out_hdr)
 {
-    s40_ldac_header_t hdr;
-    if (!dec || !out_pcm_q23 || s40_ldac_parse_header(frame, frame_bytes, &hdr) ||
+    phon_ldac_header_t hdr;
+    if (!dec || !out_pcm_q23 || phon_ldac_parse_header(frame, frame_bytes, &hdr) ||
         (frame_bytes != (size_t)hdr.payload_bytes + 3u) || (max_frames < hdr.samples_per_channel)) {
         return -1;
     }
     /* Unpack spectral blocks BEFORE mutating overlap/mode so corrupt frames never wipe live state */
     ldac_br_t br;
     br_init(&br, frame + 3, (size_t)hdr.payload_bytes);
-    const uint32_t out_chs = (hdr.ch_mode == S40_LDAC_CH_MONO) ? 1u : 2u;
-    if (hdr.ch_mode == S40_LDAC_CH_DUAL) {
+    const uint32_t out_chs = (hdr.ch_mode == PHON_LDAC_CH_MONO) ? 1u : 2u;
+    if (hdr.ch_mode == PHON_LDAC_CH_DUAL) {
         if (unpack_block(dec, &br, &hdr, 1u, dec->spec[0], NULL) ||
             unpack_block(dec, &br, &hdr, 1u, dec->spec[1], NULL)) {
             return -1;

@@ -11,7 +11,7 @@
  *   - Supports L / R / LR_MEAN channel mixing, partial output mode, and BFI PLC
  */
 
-#include "s40/dsp/lc3_dec.h"
+#include "phon/dsp/lc3_dec.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -19,11 +19,11 @@
 
 #include "codec/lc3_codec_api.h"
 
-#define S40_LC3_BRIDGE_MAX_IN   (S40_LC3_MAX_FRAME_BYTES * S40_LC3_MAX_CHANNELS)
-#define S40_LC3_BRIDGE_MAX_OUT  (S40_LC3_MAX_SAMPLES * S40_LC3_MAX_CHANNELS * 4u)
+#define PHON_LC3_BRIDGE_MAX_IN   (PHON_LC3_MAX_FRAME_BYTES * PHON_LC3_MAX_CHANNELS)
+#define PHON_LC3_BRIDGE_MAX_OUT  (PHON_LC3_MAX_SAMPLES * PHON_LC3_MAX_CHANNELS * 4u)
 
 typedef struct {
-    s40_lc3_dec_t        dec;
+    phon_lc3_dec_t        dec;
     LC3_CODEC_IO         io;
     LC3_CODEC_INFO       info;
     LC3_DEC_CH_OPUT_PARA ch_para;
@@ -31,21 +31,21 @@ typedef struct {
     uint32_t             total_frame_bytes;
     uint16_t             out_pos;
     uint16_t             out_len;
-    uint8_t              rx_buf[S40_LC3_BRIDGE_MAX_IN];
-    uint8_t              out_buf[S40_LC3_BRIDGE_MAX_OUT];
-} s40_sdk_lc3_ctx_t;
+    uint8_t              rx_buf[PHON_LC3_BRIDGE_MAX_IN];
+    uint8_t              out_buf[PHON_LC3_BRIDGE_MAX_OUT];
+} phon_sdk_lc3_ctx_t;
 
 static u32 open_lc3_need_dcbuf_size(void *para)
 {
     (void)para;
-    return (u32)sizeof(s40_sdk_lc3_ctx_t);
+    return (u32)sizeof(phon_sdk_lc3_ctx_t);
 }
 
 static u32 open_lc3_need_stbuf_size(void *para)
 {
     (void)para;
     /* lc3_decoder_run() asserts zalloc(need_stbuf_size) != NULL, so return exact scratch size. */
-    return (u32)s40_lc3_dec_scratch_size();
+    return (u32)phon_lc3_dec_scratch_size();
 }
 
 static u32 open_lc3_open(void *work_buf, const LC3_CODEC_IO *audioIO, void *para)
@@ -53,7 +53,7 @@ static u32 open_lc3_open(void *work_buf, const LC3_CODEC_IO *audioIO, void *para
     if (work_buf == NULL || audioIO == NULL || para == NULL) {
         return 1u;
     }
-    s40_sdk_lc3_ctx_t *ctx = (s40_sdk_lc3_ctx_t *)work_buf;
+    phon_sdk_lc3_ctx_t *ctx = (phon_sdk_lc3_ctx_t *)work_buf;
     const LC3_CODEC_INFO *info = (const LC3_CODEC_INFO *)para;
     memset(ctx, 0, sizeof(*ctx));
     ctx->io = *audioIO;
@@ -72,12 +72,12 @@ static u32 open_lc3_open(void *work_buf, const LC3_CODEC_IO *audioIO, void *para
     if (fbytes < (uint32_t)(20u * nch)) {
         fbytes = (uint32_t)(20u * nch);
     }
-    if (fbytes > S40_LC3_BRIDGE_MAX_IN) {
-        fbytes = S40_LC3_BRIDGE_MAX_IN;
+    if (fbytes > PHON_LC3_BRIDGE_MAX_IN) {
+        fbytes = PHON_LC3_BRIDGE_MAX_IN;
     }
     ctx->total_frame_bytes = fbytes;
 
-    s40_lc3_cfg_t cfg;
+    phon_lc3_cfg_t cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.sample_rate_hz = info->sr;
     cfg.frame_dms      = dms;
@@ -86,13 +86,13 @@ static u32 open_lc3_open(void *work_buf, const LC3_CODEC_IO *audioIO, void *para
     cfg.channels       = (uint8_t)nch;
     cfg.fade_in_ms     = 10u;
 
-    if (s40_lc3_dec_init(&ctx->dec, &cfg) != S40_LC3_OK) {
+    if (phon_lc3_dec_init(&ctx->dec, &cfg) != PHON_LC3_OK) {
         return 1u;
     }
     return 0u;
 }
 
-static u32 open_lc3_flush_output(s40_sdk_lc3_ctx_t *ctx)
+static u32 open_lc3_flush_output(phon_sdk_lc3_ctx_t *ctx)
 {
     if (ctx->io.output_data == NULL || ctx->out_pos >= ctx->out_len) {
         ctx->out_pos = 0u;
@@ -117,7 +117,7 @@ static u32 open_lc3_run(void *work_buf, void *scratch)
     if (work_buf == NULL || scratch == NULL) {
         return 1u;
     }
-    s40_sdk_lc3_ctx_t *ctx = (s40_sdk_lc3_ctx_t *)work_buf;
+    phon_sdk_lc3_ctx_t *ctx = (phon_sdk_lc3_ctx_t *)work_buf;
     if (ctx->out_pos < ctx->out_len) {
         (void)open_lc3_flush_output(ctx);
         if (ctx->out_pos < ctx->out_len) {
@@ -142,7 +142,7 @@ static u32 open_lc3_run(void *work_buf, void *scratch)
 
     if (ctx->info.if_s24 == 0u) {
         int16_t *pcm16 = (int16_t *)(void *)ctx->out_buf;
-        if (s40_lc3_dec_frame_i16(&ctx->dec, (s40_lc3_scratch_t *)scratch,
+        if (phon_lc3_dec_frame_i16(&ctx->dec, (phon_lc3_scratch_t *)scratch,
                                   frame_ptr, frame_len, pcm16) < 0) {
             return LC3_ERROR_FRLEN_MISMATCH;
         }
@@ -166,7 +166,7 @@ static u32 open_lc3_run(void *work_buf, void *scratch)
         }
     } else {
         int32_t *pcm24 = (int32_t *)(void *)ctx->out_buf;
-        if (s40_lc3_dec_frame_q23(&ctx->dec, (s40_lc3_scratch_t *)scratch,
+        if (phon_lc3_dec_frame_q23(&ctx->dec, (phon_lc3_scratch_t *)scratch,
                                   frame_ptr, frame_len, pcm24) < 0) {
             return LC3_ERROR_FRLEN_MISMATCH;
         }
@@ -201,7 +201,7 @@ static u32 open_lc3_codec_config(void *work_buf, u32 cmd, void *parm)
     if (work_buf == NULL) {
         return 1u;
     }
-    s40_sdk_lc3_ctx_t *ctx = (s40_sdk_lc3_ctx_t *)work_buf;
+    phon_sdk_lc3_ctx_t *ctx = (phon_sdk_lc3_ctx_t *)work_buf;
     switch (cmd) {
     case GET_EDFRAME_LEN:
         return ctx->total_frame_bytes;
@@ -209,9 +209,9 @@ static u32 open_lc3_codec_config(void *work_buf, u32 cmd, void *parm)
         if (parm != NULL) {
             u32 len = *(const u32 *)parm;
             const u32 nch = (ctx->dec.channels >= 2u) ? 2u : 1u;
-            if (len >= (20u * nch) && len <= S40_LC3_BRIDGE_MAX_IN) {
+            if (len >= (20u * nch) && len <= PHON_LC3_BRIDGE_MAX_IN) {
                 ctx->total_frame_bytes = len;
-                (void)s40_lc3_dec_set_frame_bytes(&ctx->dec, (uint16_t)(len / nch));
+                (void)phon_lc3_dec_set_frame_bytes(&ctx->dec, (uint16_t)(len / nch));
             }
         }
         return 0u;
@@ -238,7 +238,7 @@ static u32 open_lc3_codec_config(void *work_buf, u32 cmd, void *parm)
     }
 }
 
-static LC3_CODEC_OPS s40_open_lc3_dec_ops = {
+static LC3_CODEC_OPS phon_open_lc3_dec_ops = {
     .open            = open_lc3_open,
     .run             = open_lc3_run,
     .need_dcbuf_size = open_lc3_need_dcbuf_size,
@@ -248,5 +248,5 @@ static LC3_CODEC_OPS s40_open_lc3_dec_ops = {
 
 LC3_CODEC_OPS *get_lc3_dec_ops(void)
 {
-    return &s40_open_lc3_dec_ops;
+    return &phon_open_lc3_dec_ops;
 }

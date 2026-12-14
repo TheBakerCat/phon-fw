@@ -3,38 +3,38 @@
  * Zero SDK headers, zero heap allocations, stack <= 384 B.
  */
 
-#include "s40/util/crypto_bt.h"
-#include "s40/util/crypto.h"
+#include "phon/util/crypto_bt.h"
+#include "phon/util/crypto.h"
 
 #include <string.h>
 
-#define S40_BI_PERM_REFS   0x7FFF55AA
-#define S40_BI_MAX_COMPS   14
-#define S40_BI_ALIGN_UP(x) (((x) + 7u) & ~7u)
-#define S40_BI_SLOT_BYTES  (S40_BI_ALIGN_UP(sizeof(s40_bigint_t)) + \
-                            S40_BI_MAX_COMPS * sizeof(uint32_t))
+#define PHON_BI_PERM_REFS   0x7FFF55AA
+#define PHON_BI_MAX_COMPS   14
+#define PHON_BI_ALIGN_UP(x) (((x) + 7u) & ~7u)
+#define PHON_BI_SLOT_BYTES  (PHON_BI_ALIGN_UP(sizeof(phon_bigint_t)) + \
+                            PHON_BI_MAX_COMPS * sizeof(uint32_t))
 
-static s40_bigint_t *bi_alloc(s40_bi_ctx_t *ctx, int size)
+static phon_bigint_t *bi_alloc(phon_bi_ctx_t *ctx, int size)
 {
     if (ctx == NULL) { return NULL; }
     if (size < 1) { size = 1; }
-    if (size > S40_BI_MAX_COMPS) { size = S40_BI_MAX_COMPS; }
+    if (size > PHON_BI_MAX_COMPS) { size = PHON_BI_MAX_COMPS; }
 
-    s40_bigint_t *bi = ctx->free_list;
+    phon_bigint_t *bi = ctx->free_list;
     if (bi != NULL) {
         ctx->free_list = bi->next;
         if (ctx->free_count > 0) { ctx->free_count--; }
     } else {
         if (ctx->pool_cur == NULL ||
-            ctx->pool_used + (uint32_t)S40_BI_SLOT_BYTES > ctx->pool_cap_bytes) {
+            ctx->pool_used + (uint32_t)PHON_BI_SLOT_BYTES > ctx->pool_cap_bytes) {
             return NULL;
         }
         uint8_t *slot = ctx->pool_cur;
-        ctx->pool_cur += S40_BI_SLOT_BYTES;
-        ctx->pool_used += (uint32_t)S40_BI_SLOT_BYTES;
-        bi = (s40_bigint_t *)slot;
-        bi->comps = (uint32_t *)(slot + S40_BI_ALIGN_UP(sizeof(s40_bigint_t)));
-        bi->max_comps = S40_BI_MAX_COMPS;
+        ctx->pool_cur += PHON_BI_SLOT_BYTES;
+        ctx->pool_used += (uint32_t)PHON_BI_SLOT_BYTES;
+        bi = (phon_bigint_t *)slot;
+        bi->comps = (uint32_t *)(slot + PHON_BI_ALIGN_UP(sizeof(phon_bigint_t)));
+        bi->max_comps = PHON_BI_MAX_COMPS;
     }
 
     bi->next = ctx->active_list;
@@ -46,7 +46,7 @@ static s40_bigint_t *bi_alloc(s40_bi_ctx_t *ctx, int size)
     return bi;
 }
 
-static void bi_more_comps(s40_bigint_t *bi, int size)
+static void bi_more_comps(phon_bigint_t *bi, int size)
 {
     if (bi == NULL) { return; }
     if (size > bi->max_comps) { size = bi->max_comps; }
@@ -56,7 +56,7 @@ static void bi_more_comps(s40_bigint_t *bi, int size)
     }
 }
 
-static int bi_highest_bit(const s40_bigint_t *bi)
+static int bi_highest_bit(const phon_bigint_t *bi)
 {
     if (bi == NULL || bi->size <= 0) { return -1; }
     for (int w = (int)bi->size - 1; w >= 0; w--) {
@@ -73,22 +73,22 @@ static int bi_highest_bit(const s40_bigint_t *bi)
     return -1;
 }
 
-void s40_bi_initialize(s40_bi_ctx_t *ctx, void *pool_buf, uint32_t pool_bytes)
+void phon_bi_initialize(phon_bi_ctx_t *ctx, void *pool_buf, uint32_t pool_bytes)
 {
     if (ctx == NULL) { return; }
     memset(ctx, 0, sizeof(*ctx));
     ctx->pool_cur = (uint8_t *)pool_buf;
     ctx->pool_cap_bytes = pool_bytes;
-    s40_bigint_t *radix = bi_alloc(ctx, 2);
+    phon_bigint_t *radix = bi_alloc(ctx, 2);
     if (radix != NULL) {
         radix->comps[0] = 0u;
         radix->comps[1] = 1u;
-        radix->refs = S40_BI_PERM_REFS;
+        radix->refs = PHON_BI_PERM_REFS;
         ctx->bi_radix = radix;
     }
 }
 
-void s40_bi_trim(s40_bigint_t *bi)
+void phon_bi_trim(phon_bigint_t *bi)
 {
     if (bi == NULL) { return; }
     while (bi->size > 1 && bi->comps[bi->size - 1] == 0u) {
@@ -96,10 +96,10 @@ void s40_bi_trim(s40_bigint_t *bi)
     }
 }
 
-s40_bigint_t *s40_bi_read_from_byte(s40_bi_ctx_t *ctx, const uint8_t data16[16])
+phon_bigint_t *phon_bi_read_from_byte(phon_bi_ctx_t *ctx, const uint8_t data16[16])
 {
     if (ctx == NULL || data16 == NULL) { return NULL; }
-    s40_bigint_t *bi = bi_alloc(ctx, 4);
+    phon_bigint_t *bi = bi_alloc(ctx, 4);
     if (bi == NULL) { return NULL; }
     for (int w = 0; w < 4; w++) {
         int off = (3 - w) * 4;
@@ -108,11 +108,11 @@ s40_bigint_t *s40_bi_read_from_byte(s40_bi_ctx_t *ctx, const uint8_t data16[16])
                        ((uint32_t)data16[off + 2] << 8)  |
                        ((uint32_t)data16[off + 3]);
     }
-    s40_bi_trim(bi);
+    phon_bi_trim(bi);
     return bi;
 }
 
-s40_bigint_t *s40_bi_lshift(s40_bigint_t *bi, int bits)
+phon_bigint_t *phon_bi_lshift(phon_bigint_t *bi, int bits)
 {
     if (bi == NULL || bits <= 0) { return bi; }
     int word_shift = bits >> 5;
@@ -133,11 +133,11 @@ s40_bigint_t *s40_bi_lshift(s40_bigint_t *bi, int bits)
         }
         bi->comps[i] = v;
     }
-    s40_bi_trim(bi);
+    phon_bi_trim(bi);
     return bi;
 }
 
-s40_bigint_t *s40_bi_rshift(s40_bigint_t *bi, int bits)
+phon_bigint_t *phon_bi_rshift(phon_bigint_t *bi, int bits)
 {
     if (bi == NULL || bits <= 0) { return bi; }
     int word_shift = bits >> 5;
@@ -157,11 +157,11 @@ s40_bigint_t *s40_bi_rshift(s40_bigint_t *bi, int bits)
         bi->comps[i] = v;
     }
     bi->size = (int16_t)new_size;
-    s40_bi_trim(bi);
+    phon_bi_trim(bi);
     return bi;
 }
 
-s40_bigint_t *s40_bi_xor(s40_bigint_t *a, const s40_bigint_t *b)
+phon_bigint_t *phon_bi_xor(phon_bigint_t *a, const phon_bigint_t *b)
 {
     if (a == NULL || b == NULL) { return a; }
     if (b->size > a->size) {
@@ -174,14 +174,14 @@ s40_bigint_t *s40_bi_xor(s40_bigint_t *a, const s40_bigint_t *b)
     return a;
 }
 
-void s40_bi_free(s40_bi_ctx_t *ctx, s40_bigint_t *bi)
+void phon_bi_free(phon_bi_ctx_t *ctx, phon_bigint_t *bi)
 {
     if (ctx == NULL || bi == NULL || bi->comps == NULL) { return; }
-    if (bi->refs == S40_BI_PERM_REFS) { return; }
+    if (bi->refs == PHON_BI_PERM_REFS) { return; }
     bi->refs--;
     if (bi->refs > 0) { return; }
     /* Remove from active_list if present so active_count stays accurate */
-    s40_bigint_t **pp = &ctx->active_list;
+    phon_bigint_t **pp = &ctx->active_list;
     while (*pp != NULL) {
         if (*pp == bi) {
             *pp = bi->next;
@@ -195,7 +195,7 @@ void s40_bi_free(s40_bi_ctx_t *ctx, s40_bigint_t *bi)
     if (ctx->active_count > 0) { ctx->active_count--; }
 }
 
-void s40_bi_terminate(s40_bi_ctx_t *ctx)
+void phon_bi_terminate(phon_bi_ctx_t *ctx)
 {
     if (ctx == NULL) { return; }
     ctx->active_list = NULL;
@@ -205,16 +205,16 @@ void s40_bi_terminate(s40_bi_ctx_t *ctx)
     ctx->free_count = 0;
 }
 
-s40_bigint_t *s40_bi_poly_mod2(s40_bi_ctx_t *ctx, s40_bigint_t *a, s40_bigint_t *m)
+phon_bigint_t *phon_bi_poly_mod2(phon_bi_ctx_t *ctx, phon_bigint_t *a, phon_bigint_t *m)
 {
     if (a == NULL || m == NULL) { return a; }
-    s40_bi_trim(m);
+    phon_bi_trim(m);
     int deg_m = bi_highest_bit(m);
     if (deg_m < 0) {
-        s40_bi_free(ctx, m);
+        phon_bi_free(ctx, m);
         return a;
     }
-    s40_bi_trim(a);
+    phon_bi_trim(a);
     int deg_a = bi_highest_bit(a);
     while (deg_a >= deg_m) {
         int shift = deg_a - deg_m;
@@ -235,24 +235,24 @@ s40_bigint_t *s40_bi_poly_mod2(s40_bi_ctx_t *ctx, s40_bigint_t *a, s40_bigint_t 
                 }
             }
         }
-        s40_bi_trim(a);
+        phon_bi_trim(a);
         deg_a = bi_highest_bit(a);
     }
-    s40_bi_free(ctx, m);
+    phon_bi_free(ctx, m);
     return a;
 }
 
-s40_bigint_t *s40_bi_poly_mul(s40_bi_ctx_t *ctx, s40_bigint_t *a, s40_bigint_t *b)
+phon_bigint_t *phon_bi_poly_mul(phon_bi_ctx_t *ctx, phon_bigint_t *a, phon_bigint_t *b)
 {
     if (ctx == NULL || a == NULL || b == NULL) { return a; }
-    s40_bi_trim(a);
-    s40_bi_trim(b);
+    phon_bi_trim(a);
+    phon_bi_trim(b);
     int res_words = (int)a->size + (int)b->size;
-    if (res_words > S40_BI_MAX_COMPS) { res_words = S40_BI_MAX_COMPS; }
-    s40_bigint_t *res = bi_alloc(ctx, res_words);
+    if (res_words > PHON_BI_MAX_COMPS) { res_words = PHON_BI_MAX_COMPS; }
+    phon_bigint_t *res = bi_alloc(ctx, res_words);
     if (res == NULL) {
-        s40_bi_free(ctx, a);
-        s40_bi_free(ctx, b);
+        phon_bi_free(ctx, a);
+        phon_bi_free(ctx, b);
         return NULL;
     }
     int deg_b = bi_highest_bit(b);
@@ -272,13 +272,13 @@ s40_bigint_t *s40_bi_poly_mul(s40_bi_ctx_t *ctx, s40_bigint_t *a, s40_bigint_t *
             }
         }
     }
-    s40_bi_trim(res);
-    s40_bi_free(ctx, a);
-    s40_bi_free(ctx, b);
+    phon_bi_trim(res);
+    phon_bi_free(ctx, a);
+    phon_bi_free(ctx, b);
     return res;
 }
 
-void s40_bi_write_to_byte(int size, const uint32_t *comps, uint8_t *out)
+void phon_bi_write_to_byte(int size, const uint32_t *comps, uint8_t *out)
 {
     if (comps == NULL || out == NULL || size <= 0) { return; }
     for (int w = size - 1; w >= 0; w--) {
@@ -305,7 +305,7 @@ static uint8_t clamp_bt_key_bytes(uint8_t kb)
     return (kb == 24u) ? 24u : 32u;
 }
 
-uint32_t s40_bt_g_func(uint8_t key_bytes,
+uint32_t phon_bt_g_func(uint8_t key_bytes,
                        const uint8_t *U_le, const uint8_t *V_le,
                        const uint8_t X_le[16], const uint8_t Y_le[16])
 {
@@ -317,7 +317,7 @@ uint32_t s40_bt_g_func(uint8_t key_bytes,
     copy_rev(&msg[2u * kb + 16u], Y_le, 16u);
 
     uint8_t digest[32];
-    s40_crypto_sha256_compute(msg, (size_t)(2u * kb + 32u), digest);
+    phon_crypto_sha256_compute(msg, (size_t)(2u * kb + 32u), digest);
     const uint32_t v = ((uint32_t)digest[28] << 24) |
                        ((uint32_t)digest[29] << 16) |
                        ((uint32_t)digest[30] << 8)  |
@@ -325,7 +325,7 @@ uint32_t s40_bt_g_func(uint8_t key_bytes,
     return v % 1000000u;
 }
 
-void s40_bt_f1_func(uint8_t key_bytes,
+void phon_bt_f1_func(uint8_t key_bytes,
                     const uint8_t *U_le, const uint8_t *V_le,
                     const uint8_t X_le[16], uint8_t Z,
                     uint8_t out_le[16])
@@ -339,11 +339,11 @@ void s40_bt_f1_func(uint8_t key_bytes,
     msg[2u * kb] = Z;
 
     uint8_t mac[32];
-    s40_hmac_sha256(key_be, 16u, msg, (size_t)(2u * kb + 1u), mac);
+    phon_hmac_sha256(key_be, 16u, msg, (size_t)(2u * kb + 1u), mac);
     copy_rev(out_le, mac, 16u);
 }
 
-void s40_bt_f2_func(uint8_t key_bytes,
+void phon_bt_f2_func(uint8_t key_bytes,
                     const uint8_t *W_le,
                     const uint8_t N1_le[16], const uint8_t N2_le[16],
                     const uint8_t A1_le[6], const uint8_t A2_le[6],
@@ -363,11 +363,11 @@ void s40_bt_f2_func(uint8_t key_bytes,
     copy_rev(&msg[42], A2_le, 6u);
 
     uint8_t mac[32];
-    s40_hmac_sha256(key_be, kb, msg, sizeof(msg), mac);
+    phon_hmac_sha256(key_be, kb, msg, sizeof(msg), mac);
     copy_rev(out_le, mac, 16u);
 }
 
-void s40_bt_f3_func(uint8_t key_bytes,
+void phon_bt_f3_func(uint8_t key_bytes,
                     const uint8_t *W_le,
                     const uint8_t N1_le[16], const uint8_t N2_le[16],
                     const uint8_t R_le[16], const uint8_t IOcap_le[3],
@@ -386,6 +386,6 @@ void s40_bt_f3_func(uint8_t key_bytes,
     copy_rev(&msg[57], A2_le, 6u);
 
     uint8_t mac[32];
-    s40_hmac_sha256(key_be, kb, msg, sizeof(msg), mac);
+    phon_hmac_sha256(key_be, kb, msg, sizeof(msg), mac);
     copy_rev(out_le, mac, 16u);
 }

@@ -2,7 +2,7 @@
 #
 # JL701N (br28 / pi32v2 r3 +fprev1) Skeleton Cross-Compilation & Link Pipeline
 #
-# Invoked from root CMakeLists.txt ONLY when S40_TARGET_BR28=ON.
+# Invoked from root CMakeLists.txt ONLY when PHON_TARGET_BR28=ON.
 # Verifies that the 3-layer stack (core + board + platform/br28) compiles and
 # links cleanly for JL701N (640 KB SRAM 0x100000..0x1A0000, XIP 0x6000120).
 
@@ -14,50 +14,50 @@ else()
     message(STATUS "  Read-only SDK : not attached (standalone HAL skeleton mode)")
 endif()
 
-set(S40_BR28_LD      "${CMAKE_CURRENT_SOURCE_DIR}/platform/br28/ld/br28_minimal.ld")
-set(S40_BR28_USED    "${CMAKE_CURRENT_BINARY_DIR}/br28_used_list.used")
-set(S40_BR28_OUT_ELF "${CMAKE_CURRENT_BINARY_DIR}/phon-fw-br28.elf")
-set(S40_BR28_OUT_MAP "${CMAKE_CURRENT_BINARY_DIR}/phon-fw-br28.map")
-set(S40_BR28_SEGS    "${CMAKE_CURRENT_BINARY_DIR}/segment_list.txt")
+set(PHON_BR28_LD      "${CMAKE_CURRENT_SOURCE_DIR}/platform/br28/ld/br28_minimal.ld")
+set(PHON_BR28_USED    "${CMAKE_CURRENT_BINARY_DIR}/br28_used_list.used")
+set(PHON_BR28_OUT_ELF "${CMAKE_CURRENT_BINARY_DIR}/phon-fw-br28.elf")
+set(PHON_BR28_OUT_MAP "${CMAKE_CURRENT_BINARY_DIR}/phon-fw-br28.map")
+set(PHON_BR28_SEGS    "${CMAKE_CURRENT_BINARY_DIR}/segment_list.txt")
 
-file(WRITE "${S40_BR28_USED}" "_start\napp_main\n")
+file(WRITE "${PHON_BR28_USED}" "_start\napp_main\n")
 
 add_custom_command(
-    OUTPUT "${S40_BR28_OUT_ELF}" "${S40_BR28_OUT_MAP}" "${S40_BR28_SEGS}"
+    OUTPUT "${PHON_BR28_OUT_ELF}" "${PHON_BR28_OUT_MAP}" "${PHON_BR28_SEGS}"
     COMMAND "${PI32V2_LTO_WRAPPER}"
-            -o "${S40_BR28_OUT_ELF}"
+            -o "${PHON_BR28_OUT_ELF}"
             --plugin-opt=mcpu=r3
             --plugin-opt=-mattr=+fprev1
             --plugin-opt=-pi32v2-large-program=true
-            --plugin-opt=-used-symbol-file=${S40_BR28_USED}
+            --plugin-opt=-used-symbol-file=${PHON_BR28_USED}
             --sort-common
             --gc-sections
             --start-group
-            $<TARGET_LINKER_FILE:s40_platform_br28>
-            $<TARGET_LINKER_FILE:s40_app>
-            $<TARGET_LINKER_FILE:s40_proto>
-            $<TARGET_LINKER_FILE:s40_services>
-            $<TARGET_LINKER_FILE:s40_dsp>
-            $<TARGET_LINKER_FILE:s40_drivers>
-            $<TARGET_LINKER_FILE:s40_bsp>
-            $<TARGET_LINKER_FILE:${S40_BOARD_TARGET}>
-            $<TARGET_LINKER_FILE:s40_common_util>
+            $<TARGET_LINKER_FILE:phon_platform_br28>
+            $<TARGET_LINKER_FILE:phon_app>
+            $<TARGET_LINKER_FILE:phon_fw_proto>
+            $<TARGET_LINKER_FILE:phon_services>
+            $<TARGET_LINKER_FILE:phon_dsp>
+            $<TARGET_LINKER_FILE:phon_drivers>
+            $<TARGET_LINKER_FILE:phon_bsp>
+            $<TARGET_LINKER_FILE:${PHON_BOARD_TARGET}>
+            $<TARGET_LINKER_FILE:phon_common_util>
             --end-group
-            -T "${S40_BR28_LD}"
-            -M=${S40_BR28_OUT_MAP}
+            -T "${PHON_BR28_LD}"
+            -M=${PHON_BR28_OUT_MAP}
             -L "${PI32V2_SYS_LIB_DIR}"
             "${PI32V2_SYS_LIB_DIR}/libm.a"
             "${PI32V2_SYS_LIB_DIR}/libc.a"
             "${PI32V2_SYS_LIB_DIR}/libm.a"
             "${PI32V2_SYS_LIB_DIR}/libcompiler-rt.a"
-    COMMAND "${PI32V2_OBJDUMP}" -section-headers -address-mask=0x7ffffff "${S40_BR28_OUT_ELF}" > "${S40_BR28_SEGS}"
+    COMMAND "${PI32V2_OBJDUMP}" -section-headers -address-mask=0x7ffffff "${PHON_BR28_OUT_ELF}" > "${PHON_BR28_SEGS}"
     DEPENDS
-        s40_platform_br28 s40_app s40_proto s40_services s40_dsp s40_drivers
-        s40_bsp ${S40_BOARD_TARGET} s40_common_util
-        "${S40_BR28_LD}" "${S40_BR28_USED}"
+        phon_platform_br28 phon_app phon_fw_proto phon_services phon_dsp phon_drivers
+        phon_bsp ${PHON_BOARD_TARGET} phon_common_util
+        "${PHON_BR28_LD}" "${PHON_BR28_USED}"
     COMMAND_EXPAND_LISTS
     COMMENT "Linking JL701N (br28 / pi32v2 r3 +fprev1) phon-fw-br28.elf"
     VERBATIM
 )
 
-add_custom_target(phon-fw-br28 ALL DEPENDS "${S40_BR28_OUT_ELF}" "${S40_BR28_SEGS}")
+add_custom_target(phon-fw-br28 ALL DEPENDS "${PHON_BR28_OUT_ELF}" "${PHON_BR28_SEGS}")

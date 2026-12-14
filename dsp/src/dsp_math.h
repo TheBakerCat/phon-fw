@@ -1,5 +1,5 @@
-#ifndef S40_DSP_MATH_H
-#define S40_DSP_MATH_H
+#ifndef PHON_DSP_MATH_H
+#define PHON_DSP_MATH_H
 
 /*
  * Freestanding Pure C11 IEEE-754 Math Primitives (Zero <math.h> / Zero libm)
@@ -9,37 +9,37 @@
 #include <stdint.h>
 #include <string.h>
 
-#define S40_DSP_PI_D            3.14159265358979323846
-#define S40_DSP_PI_F            3.14159265358979323846f
-#define S40_DSP_TWO_OVER_PI_D   0.63661977236758134308
-#define S40_DSP_HALF_PI_HI_D    1.57079632679489655800
-#define S40_DSP_HALF_PI_LO_D    6.12323399573676603587e-17
-#define S40_DSP_LN2_D           0.69314718055994530942
-#define S40_DSP_INV_LN2_D       1.44269504088896340736
-#define S40_DSP_LN10_D          2.30258509299404568402
+#define PHON_DSP_PI_D            3.14159265358979323846
+#define PHON_DSP_PI_F            3.14159265358979323846f
+#define PHON_DSP_TWO_OVER_PI_D   0.63661977236758134308
+#define PHON_DSP_HALF_PI_HI_D    1.57079632679489655800
+#define PHON_DSP_HALF_PI_LO_D    6.12323399573676603587e-17
+#define PHON_DSP_LN2_D           0.69314718055994530942
+#define PHON_DSP_INV_LN2_D       1.44269504088896340736
+#define PHON_DSP_LN10_D          2.30258509299404568402
 
 #if defined(__GNUC__) || defined(__clang__)
-#define S40_DSP_ALWAYS_INLINE static inline __attribute__((always_inline))
+#define PHON_DSP_ALWAYS_INLINE static inline __attribute__((always_inline))
 #else
-#define S40_DSP_ALWAYS_INLINE static inline
+#define PHON_DSP_ALWAYS_INLINE static inline
 #endif
 
-S40_DSP_ALWAYS_INLINE float s40_dsp_fabsf(float x)
+PHON_DSP_ALWAYS_INLINE float phon_dsp_fabsf(float x)
 {
     return (x < 0.0f) ? -x : x;
 }
 
-S40_DSP_ALWAYS_INLINE float s40_dsp_fmaxf(float a, float b)
+PHON_DSP_ALWAYS_INLINE float phon_dsp_fmaxf(float a, float b)
 {
     return (a > b) ? a : b;
 }
 
-S40_DSP_ALWAYS_INLINE float s40_dsp_fminf(float a, float b)
+PHON_DSP_ALWAYS_INLINE float phon_dsp_fminf(float a, float b)
 {
     return (a < b) ? a : b;
 }
 
-S40_DSP_ALWAYS_INLINE float s40_dsp_flush_subnormal_f32(float x)
+PHON_DSP_ALWAYS_INLINE float phon_dsp_flush_subnormal_f32(float x)
 {
     uint32_t bits = 0u;
     memcpy(&bits, &x, sizeof(bits));
@@ -48,7 +48,7 @@ S40_DSP_ALWAYS_INLINE float s40_dsp_flush_subnormal_f32(float x)
 }
 
 /* Division-free IEEE-754 reciprocal for strictly positive x > 0 (2-step NR, ~1e-6 rel err) */
-S40_DSP_ALWAYS_INLINE float s40_dsp_rcpf_pos(float x)
+PHON_DSP_ALWAYS_INLINE float phon_dsp_rcpf_pos(float x)
 {
     uint32_t bits = 0u;
     memcpy(&bits, &x, sizeof(bits));
@@ -60,7 +60,7 @@ S40_DSP_ALWAYS_INLINE float s40_dsp_rcpf_pos(float x)
     return r;
 }
 
-S40_DSP_ALWAYS_INLINE float s40_dsp_sos_eval_df2t(const float c[5], float st[2], float x)
+PHON_DSP_ALWAYS_INLINE float phon_dsp_sos_eval_df2t(const float c[5], float st[2], float x)
 {
     const float u = c[0] * x;
     const float y = u + st[0];
@@ -69,7 +69,7 @@ S40_DSP_ALWAYS_INLINE float s40_dsp_sos_eval_df2t(const float c[5], float st[2],
     return y;
 }
 
-static inline double s40_dsp_sos_mag2_d(const float sos[5], double cos_w, double cos_2w)
+static inline double phon_dsp_sos_mag2_d(const float sos[5], double cos_w, double cos_2w)
 {
     const double c0 = (double)sos[0];
     const double c1 = (double)sos[1];
@@ -85,21 +85,21 @@ static inline double s40_dsp_sos_mag2_d(const float sos[5], double cos_w, double
     return (c0 * c0) * (num / den);
 }
 
-static inline bool s40_dsp_isfinite_f32(float x)
+static inline bool phon_dsp_isfinite_f32(float x)
 {
     uint32_t bits = 0u;
     memcpy(&bits, &x, sizeof(bits));
     return (bits & 0x7F800000u) != 0x7F800000u;
 }
 
-static inline bool s40_dsp_isfinite_f64(double x)
+static inline bool phon_dsp_isfinite_f64(double x)
 {
     uint64_t bits = 0u;
     memcpy(&bits, &x, sizeof(bits));
     return (bits & 0x7FF0000000000000ULL) != 0x7FF0000000000000ULL;
 }
 
-static inline double s40_dsp_sqrt(double x)
+static inline double phon_dsp_sqrt(double x)
 {
     if (x <= 0.0) {
         return 0.0;
@@ -115,12 +115,12 @@ static inline double s40_dsp_sqrt(double x)
     return y;
 }
 
-static inline void s40_dsp_sin_cos(double x, double *out_sin, double *out_cos)
+static inline void phon_dsp_sin_cos(double x, double *out_sin, double *out_cos)
 {
-    const double qf = x * S40_DSP_TWO_OVER_PI_D;
+    const double qf = x * PHON_DSP_TWO_OVER_PI_D;
     const int64_t k = (qf >= 0.0) ? (int64_t)(qf + 0.5) : (int64_t)(qf - 0.5);
-    const double r  = (x - ((double)k * S40_DSP_HALF_PI_HI_D)) -
-                      ((double)k * S40_DSP_HALF_PI_LO_D);
+    const double r  = (x - ((double)k * PHON_DSP_HALF_PI_HI_D)) -
+                      ((double)k * PHON_DSP_HALF_PI_LO_D);
     const double r2 = r * r;
 
     const double s = r * (1.0 - r2 * ((1.0 / 6.0) - r2 * ((1.0 / 120.0) -
@@ -150,7 +150,7 @@ static inline void s40_dsp_sin_cos(double x, double *out_sin, double *out_cos)
     }
 }
 
-static inline double s40_dsp_exp(double x)
+static inline double phon_dsp_exp(double x)
 {
     if (x < -700.0) {
         return 0.0;
@@ -158,9 +158,9 @@ static inline double s40_dsp_exp(double x)
     if (x > 700.0) {
         x = 700.0;
     }
-    const double kf = x * S40_DSP_INV_LN2_D;
+    const double kf = x * PHON_DSP_INV_LN2_D;
     const int k     = (kf >= 0.0) ? (int)(kf + 0.5) : (int)(kf - 0.5);
-    const double r  = x - ((double)k * S40_DSP_LN2_D);
+    const double r  = x - ((double)k * PHON_DSP_LN2_D);
 
     const double poly = 1.0 + r * (1.0 + r * (0.5 + r * ((1.0 / 6.0) +
                         r * ((1.0 / 24.0) + r * ((1.0 / 120.0) +
@@ -173,14 +173,14 @@ static inline double s40_dsp_exp(double x)
     return poly * scale;
 }
 
-static inline double s40_dsp_pow10(double x)
+static inline double phon_dsp_pow10(double x)
 {
-    return s40_dsp_exp(x * S40_DSP_LN10_D);
+    return phon_dsp_exp(x * PHON_DSP_LN10_D);
 }
 
-static inline double s40_dsp_log10(double x)
+static inline double phon_dsp_log10(double x)
 {
-    if (x <= 0.0 || !s40_dsp_isfinite_f64(x)) {
+    if (x <= 0.0 || !phon_dsp_isfinite_f64(x)) {
         return -300.0;
     }
     uint64_t bits = 0u;
@@ -197,15 +197,15 @@ static inline double s40_dsp_log10(double x)
     const double u2 = u * u;
     const double ln_m = 2.0 * u * (1.0 + u2 * ((1.0 / 3.0) + u2 * ((1.0 / 5.0) +
                         u2 * ((1.0 / 7.0) + u2 * (1.0 / 9.0)))));
-    return (((double)exp2 * S40_DSP_LN2_D) + ln_m) / S40_DSP_LN10_D;
+    return (((double)exp2 * PHON_DSP_LN2_D) + ln_m) / PHON_DSP_LN10_D;
 }
 
-S40_DSP_ALWAYS_INLINE float s40_dsp_clampf(float x, float lo, float hi)
+PHON_DSP_ALWAYS_INLINE float phon_dsp_clampf(float x, float lo, float hi)
 {
     return (x < lo) ? lo : ((x > hi) ? hi : x);
 }
 
-static inline float s40_dsp_sqrtf(float x)
+static inline float phon_dsp_sqrtf(float x)
 {
     if (x <= 0.0f) { return 0.0f; }
     uint32_t bits = 0u;
@@ -217,7 +217,7 @@ static inline float s40_dsp_sqrtf(float x)
     return y;
 }
 
-static inline void s40_dsp_sin_cosf(float x, float *out_sin, float *out_cos)
+static inline void phon_dsp_sin_cosf(float x, float *out_sin, float *out_cos)
 {
     const float qf = x * 0.63661977f;
     const int32_t k = (qf >= 0.0f) ? (int32_t)(qf + 0.5f) : (int32_t)(qf - 0.5f);
@@ -234,9 +234,9 @@ static inline void s40_dsp_sin_cosf(float x, float *out_sin, float *out_cos)
     if (out_cos != NULL) { *out_cos = rc; }
 }
 
-static inline float s40_dsp_log10f(float x)
+static inline float phon_dsp_log10f(float x)
 {
-    if (x <= 0.0f || !s40_dsp_isfinite_f32(x)) { return -300.0f; }
+    if (x <= 0.0f || !phon_dsp_isfinite_f32(x)) { return -300.0f; }
     uint32_t bits = 0u;
     memcpy(&bits, &x, sizeof(bits));
     int exp2 = (int)((bits >> 23u) & 0xFFu) - 127;
@@ -250,4 +250,4 @@ static inline float s40_dsp_log10f(float x)
     return (((float)exp2 * 0.69314718f) + ln_m) * 0.43429448f;
 }
 
-#endif /* S40_DSP_MATH_H */
+#endif /* PHON_DSP_MATH_H */

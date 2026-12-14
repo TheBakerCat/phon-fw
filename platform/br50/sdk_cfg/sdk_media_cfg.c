@@ -158,7 +158,7 @@ const int mp3encode_input_mode                        = 1;
 struct audio_dac_hdl dac_hdl;
 struct audio_adc_hdl adc_hdl;
 
-static struct audio_general_params g_s40_audio_general_param = {
+static struct audio_general_params g_phon_audio_general_param = {
     .sample_rate         = 48000,
     .bit_width_update    = DATA_BIT_WIDE_24BIT,
     .system_bit_width    = DATA_BIT_WIDE_24BIT,
@@ -170,7 +170,7 @@ static struct audio_general_params g_s40_audio_general_param = {
 
 struct audio_general_params *audio_general_get_param(void)
 {
-    return &g_s40_audio_general_param;
+    return &g_phon_audio_general_param;
 }
 
 int audio_general_init(void)
@@ -215,7 +215,7 @@ __attribute__((weak)) void eq_sqrt(float x, float *o) { if (o != NULL) { *o = (x
 __attribute__((weak)) void eq_exp(float x, float *o)  { if (o != NULL) { *o = expf(x); } }
 __attribute__((weak)) float eq_ln(float x)            { return (x > 0.0f) ? logf(x) : -87.336544f; }
 
-void s40_br50_media_cfg_anchor(void) {}
+void phon_br50_media_cfg_anchor(void) {}
 
 int jlstream_event_notify(enum stream_event event, int arg)
 {

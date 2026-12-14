@@ -17,7 +17,7 @@
  *     eliminates dynamic heap fragmentation / low-heap failures under LDAC+ANC.
  *   - 100% non-blocking btstack GATT callbacks: preset/IR swaps & clears stage
  *     pending jobs in <20 us and run ramp-down + RFFT partition loading inside
- *     s40_br50_fx_poll() on app_core (never blocking the BLE ATT mutex).
+ *     phon_br50_fx_poll() on app_core (never blocking the BLE ATT mutex).
  *   - 64-frame stereo float chunking (in audio-thread-only BSS) keeps every stack
  *     frame strictly < 512 B, with independent 4 ms per-module clickless slews.
  *
@@ -27,11 +27,11 @@
 #include "audio_fx_chain.h"
 #include "a2dp_player.h"
 
-#include "s40/dsp/convolver.h"
-#include "s40/dsp/loudness.h"
-#include "s40/dsp/psycho_fx.h"
-#include "s40/dsp/spatial_bs2b.h"
-#include "s40/proto/gatt_router.h"
+#include "phon/dsp/convolver.h"
+#include "phon/dsp/loudness.h"
+#include "phon/dsp/psycho_fx.h"
+#include "phon/dsp/spatial_bs2b.h"
+#include "phon/proto/gatt_router.h"
 
 #include "system/includes.h"
 #include "system/malloc.h"
@@ -39,30 +39,30 @@
 
 #include <string.h>
 
-extern void s40_log(const char *fmt, ...);
+extern void phon_log(const char *fmt, ...);
 
-#define S40_FX_CHUNK_FRAMES      64u
-#define S40_FX_MOD_COUNT         4u
-#define S40_FX_MOD_SLEW_STEP     (1.0f / 192.0f) /* 4.0 ms @ 48 kHz clickless wet/dry slew */
-#define S40_FX_PCM24_INV_SCALE   (1.0f / 8388608.0f)
-#define S40_FX_PCM24_MAX_F       8388607.0f
-#define S40_FX_Q23_CLAMP_F       8.0f
+#define PHON_FX_CHUNK_FRAMES      64u
+#define PHON_FX_MOD_COUNT         4u
+#define PHON_FX_MOD_SLEW_STEP     (1.0f / 192.0f) /* 4.0 ms @ 48 kHz clickless wet/dry slew */
+#define PHON_FX_PCM24_INV_SCALE   (1.0f / 8388608.0f)
+#define PHON_FX_PCM24_MAX_F       8388607.0f
+#define PHON_FX_Q23_CLAMP_F       8.0f
 
 enum {
-    S40_FX_MOD_LOUDNESS = 0,
-    S40_FX_MOD_SPATIAL  = 1,
-    S40_FX_MOD_TUBE     = 2,
-    S40_FX_MOD_PBASS    = 3,
+    PHON_FX_MOD_LOUDNESS = 0,
+    PHON_FX_MOD_SPATIAL  = 1,
+    PHON_FX_MOD_TUBE     = 2,
+    PHON_FX_MOD_PBASS    = 3,
 };
 
-static const uint8_t k_fx_mod_flags[S40_FX_MOD_COUNT] = {
+static const uint8_t k_fx_mod_flags[PHON_FX_MOD_COUNT] = {
     PHON_PSYCHO_FLAG_LOUDNESS_EN,
     PHON_PSYCHO_FLAG_SPATIAL_MS_EN,
     PHON_PSYCHO_FLAG_TUBE_EN,
     PHON_PSYCHO_FLAG_PBASS_EN,
 };
 
-static inline void s40_fx_smp_mb(void)
+static inline void phon_fx_smp_mb(void)
 {
     __asm__ volatile("csync" ::: "memory");
 }
@@ -71,11 +71,11 @@ static inline void s40_fx_smp_mb(void)
 typedef struct {
     uint32_t           sample_rate_hz;
     uint8_t            flags;
-    s40_loudness_t     loud;
-    s40_spatial_bs2b_t spatial;
-    s40_tube_warmth_t  tube;
-    s40_psycho_bass_t  pbass;
-} s40_fx_coeff_slot_t;
+    phon_loudness_t     loud;
+    phon_spatial_bs2b_t spatial;
+    phon_tube_warmth_t  tube;
+    phon_psycho_bass_t  pbass;
+} phon_fx_coeff_slot_t;
 
 /* Precomputed float32-only Convolver target bundle (writer -> audio) */
 typedef struct {
@@ -83,7 +83,7 @@ typedef struct {
     float active_target;
     float wet_target;
     float gain_target;
-} s40_fx_conv_param_slot_t;
+} phon_fx_conv_param_slot_t;
 
 /* Audio-thread-exclusive DSP states (never touched by control/GATT writers) */
 typedef struct {
@@ -94,31 +94,31 @@ typedef struct {
     uint32_t           applied_coeff_gen;
     uint32_t           applied_start_gen;
     uint32_t           applied_conv_gen;
-    float              mix_cur[S40_FX_MOD_COUNT];
-    s40_loudness_t     loud;
-    s40_spatial_bs2b_t spatial;
-    s40_tube_warmth_t  tube;
-    s40_psycho_bass_t  pbass;
-    float              chunk_l[S40_FX_CHUNK_FRAMES];
-    float              chunk_r[S40_FX_CHUNK_FRAMES];
-    float              wet_l[S40_FX_CHUNK_FRAMES];
-    float              wet_r[S40_FX_CHUNK_FRAMES];
-} s40_br50_fx_audio_t;
+    float              mix_cur[PHON_FX_MOD_COUNT];
+    phon_loudness_t     loud;
+    phon_spatial_bs2b_t spatial;
+    phon_tube_warmth_t  tube;
+    phon_psycho_bass_t  pbass;
+    float              chunk_l[PHON_FX_CHUNK_FRAMES];
+    float              chunk_r[PHON_FX_CHUNK_FRAMES];
+    float              wet_l[PHON_FX_CHUNK_FRAMES];
+    float              wet_r[PHON_FX_CHUNK_FRAMES];
+} phon_br50_fx_audio_t;
 
-static s40_br50_fx_audio_t g_audio;
+static phon_br50_fx_audio_t g_audio;
 
 /* Control-path writer serialization (NEVER acquired by audio thread!) */
 static OS_MUTEX              g_writer_mutex;
 static bool                  g_fx_clk_held;
 static uint32_t              g_fx_clk_hz;
 static volatile bool         g_fx_streaming;
-static s40_psycho_wire_cfg_t g_writer_psycho;
+static phon_psycho_wire_cfg_t g_writer_psycho;
 static uint32_t              g_writer_sr = 48000u;
 static uint8_t               g_writer_a2dp_vol_pct = 100u;
 static volatile uint8_t      g_writer_vol_hint = 0xFFu;
 
 /* Lock-free double-buffered float32 psychoacoustics coefficients */
-static s40_fx_coeff_slot_t   g_coeff_slots[2];
+static phon_fx_coeff_slot_t   g_coeff_slots[2];
 static volatile uint8_t      g_coeff_slot_idx;
 static volatile uint32_t     g_coeff_gen;
 static volatile uint8_t      g_psycho_active_hint;
@@ -128,21 +128,21 @@ static volatile uint32_t     g_stream_start_gen;
 
 /* Zero-heap static RAM0 Convolver instance + static IR scratch + async app_core worker */
 typedef enum {
-    S40_CONV_JOB_NONE = 0,
-    S40_CONV_JOB_LOAD_BUILTIN,
-    S40_CONV_JOB_LOAD_CUSTOM,
-    S40_CONV_JOB_CLEAR,
-} s40_conv_job_kind_t;
+    PHON_CONV_JOB_NONE = 0,
+    PHON_CONV_JOB_LOAD_BUILTIN,
+    PHON_CONV_JOB_LOAD_CUSTOM,
+    PHON_CONV_JOB_CLEAR,
+} phon_conv_job_kind_t;
 
 typedef enum {
-    S40_CONV_W_IDLE = 0,
-    S40_CONV_W_RAMP_DOWN = 1,
-} s40_conv_worker_state_t;
+    PHON_CONV_W_IDLE = 0,
+    PHON_CONV_W_RAMP_DOWN = 1,
+} phon_conv_worker_state_t;
 
-static s40_convolver_t           g_conv_inst __attribute__((aligned(8)));
-static s40_convolver_t *volatile g_conv_ptr;
+static phon_convolver_t           g_conv_inst __attribute__((aligned(8)));
+static phon_convolver_t *volatile g_conv_ptr;
 static volatile uint32_t         g_conv_in_audio;
-static s40_fx_conv_param_slot_t  g_conv_param_slots[2];
+static phon_fx_conv_param_slot_t  g_conv_param_slots[2];
 static volatile uint8_t          g_conv_param_idx;
 static volatile uint32_t         g_conv_param_gen;
 static volatile uint8_t          g_conv_active_hint; /* Audio-thread live hint */
@@ -153,7 +153,7 @@ static int8_t                    g_conv_gain_x10 = 0;
 static uint8_t                   g_conv_src_ch = 0u;
 static uint16_t                  g_conv_taps = 0u;
 
-/* Staged Convolver request (written in <20 us on btstack, executed by s40_br50_fx_poll) */
+/* Staged Convolver request (written in <20 us on btstack, executed by phon_br50_fx_poll) */
 static volatile uint8_t          g_conv_job_kind;
 static uint8_t                   g_conv_job_preset;
 static uint16_t                  g_conv_job_taps;
@@ -170,8 +170,8 @@ static bool psycho_flags_any_enabled(uint8_t flags)
 
 /* --- Control-Thread Coefficient Precomputation (Double Allowed Here Only) --- */
 
-static void writer_build_coeff_slot(s40_fx_coeff_slot_t *out,
-                                    const s40_psycho_wire_cfg_t *w,
+static void writer_build_coeff_slot(phon_fx_coeff_slot_t *out,
+                                    const phon_psycho_wire_cfg_t *w,
                                     uint32_t sr,
                                     uint8_t a2dp_vol_pct)
 {
@@ -180,45 +180,45 @@ static void writer_build_coeff_slot(s40_fx_coeff_slot_t *out,
 
     /* Always compute active coefficients (enabled=true); per-module ON/OFF and
      * 4 ms clickless wet/dry slews are gated by out->flags on the audio thread. */
-    s40_loudness_cfg_t lcfg;
-    s40_loudness_default_cfg(&lcfg);
+    phon_loudness_cfg_t lcfg;
+    phon_loudness_default_cfg(&lcfg);
     lcfg.enabled       = true;
     lcfg.auto_headroom = (w->flags & PHON_PSYCHO_FLAG_LOUD_HEADROOM) != 0u;
     lcfg.ref_spl_db    = (float)w->loud_ref_spl;
     lcfg.strength      = (float)w->loud_strength_pct * 0.01f;
-    (void)s40_loudness_init(&out->loud, sr, &lcfg);
+    (void)phon_loudness_init(&out->loud, sr, &lcfg);
     const uint8_t vol_pct = (w->loud_vol_override_pct == PHON_PSYCHO_VOL_FOLLOW_A2DP)
                                 ? a2dp_vol_pct
                                 : w->loud_vol_override_pct;
-    (void)s40_loudness_set_volume_step(&out->loud, vol_pct, 100u);
+    (void)phon_loudness_set_volume_step(&out->loud, vol_pct, 100u);
 
-    s40_spatial_cfg_t scfg;
-    s40_spatial_default_cfg(&scfg);
+    phon_spatial_cfg_t scfg;
+    phon_spatial_default_cfg(&scfg);
     scfg.enabled        = true;
-    scfg.preset         = (s40_bs2b_preset_t)w->bs2b_preset;
+    scfg.preset         = (phon_bs2b_preset_t)w->bs2b_preset;
     scfg.custom_fcut_hz = (float)w->crossfeed_fcut_hz;
     scfg.custom_feed_db = (float)w->crossfeed_feed_db_x10 * 0.1f;
     scfg.ms_width       = (float)w->ms_width_pct * 0.01f;
     scfg.clip_protect   = (w->flags & PHON_PSYCHO_FLAG_MS_CLIP_PROTECT) != 0u;
-    (void)s40_spatial_init(&out->spatial, sr, &scfg);
+    (void)phon_spatial_init(&out->spatial, sr, &scfg);
 
-    s40_tube_cfg_t tcfg;
-    s40_tube_default_cfg(&tcfg);
+    phon_tube_cfg_t tcfg;
+    phon_tube_default_cfg(&tcfg);
     tcfg.enabled = true;
     tcfg.drive   = (float)w->tube_drive_pct * 0.01f;
     tcfg.warmth  = (float)w->tube_warmth_pct * 0.01f;
     tcfg.blend   = (float)w->tube_blend_pct * 0.01f;
-    (void)s40_tube_init(&out->tube, sr, &tcfg);
+    (void)phon_tube_init(&out->tube, sr, &tcfg);
 
-    s40_psycho_bass_cfg_t bcfg;
-    s40_psycho_bass_default_cfg(&bcfg);
+    phon_psycho_bass_cfg_t bcfg;
+    phon_psycho_bass_default_cfg(&bcfg);
     float pb_fc = (float)w->pbass_cutoff_hz;
     if (pb_fc < 45.0f) { pb_fc = 45.0f; } else if (pb_fc > 140.0f) { pb_fc = 140.0f; }
     bcfg.enabled   = true;
     bcfg.cutoff_hz = pb_fc;
     bcfg.blend     = (float)w->pbass_blend_pct * 0.01f;
     bcfg.drive     = (float)w->pbass_drive_x10 * 0.1f;
-    (void)s40_psycho_bass_init(&out->pbass, sr, &bcfg);
+    (void)phon_psycho_bass_init(&out->pbass, sr, &bcfg);
 }
 
 static void writer_publish_psycho_locked(void)
@@ -228,18 +228,18 @@ static void writer_publish_psycho_locked(void)
                             &g_writer_psycho,
                             g_writer_sr,
                             g_writer_a2dp_vol_pct);
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     g_coeff_slot_idx     = next;
     g_psycho_active_hint = psycho_flags_any_enabled(g_writer_psycho.flags) ? 1u : 0u;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     g_coeff_gen          = g_coeff_gen + 1u;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
 }
 
 static void writer_publish_conv_params_locked(bool en, bool has_ir)
 {
-    s40_convolver_cfg_t ccfg;
-    s40_convolver_default_cfg(&ccfg);
+    phon_convolver_cfg_t ccfg;
+    phon_convolver_default_cfg(&ccfg);
     ccfg.enabled = en && has_ir;
     ccfg.wet_mix = (float)g_conv_wet_pct * 0.01f;
     ccfg.gain_db = (float)g_conv_gain_x10 * 0.1f;
@@ -247,33 +247,33 @@ static void writer_publish_conv_params_locked(bool en, bool has_ir)
     float act_t = 0.0f;
     float wet_t = ccfg.wet_mix;
     float gain_t = 1.0f;
-    (void)s40_convolver_stage_targets(&ccfg, has_ir, &act_t, &wet_t, &gain_t);
+    (void)phon_convolver_stage_targets(&ccfg, has_ir, &act_t, &wet_t, &gain_t);
 
     const uint8_t next = (uint8_t)((g_conv_param_idx ^ 1u) & 1u);
     g_conv_param_slots[next].enabled       = ccfg.enabled;
     g_conv_param_slots[next].active_target = act_t;
     g_conv_param_slots[next].wet_target    = wet_t;
     g_conv_param_slots[next].gain_target   = gain_t;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     g_conv_param_idx   = next;
     g_conv_active_hint = ccfg.enabled ? 1u : 0u;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     g_conv_param_gen   = g_conv_param_gen + 1u;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
 }
 
 /* --- Audio-Thread Pure-Float32 Coefficient Sync (ZERO double / ZERO reset) --- */
 
 static void audio_reset_psycho_delays(void)
 {
-    s40_loudness_reset(&g_audio.loud);
+    phon_loudness_reset(&g_audio.loud);
     g_audio.loud.gain_cur = g_audio.loud.gain_target;
-    s40_spatial_reset(&g_audio.spatial);
-    s40_tube_reset(&g_audio.tube);
-    s40_psycho_bass_reset(&g_audio.pbass);
+    phon_spatial_reset(&g_audio.spatial);
+    phon_tube_reset(&g_audio.tube);
+    phon_psycho_bass_reset(&g_audio.pbass);
 }
 
-static void audio_copy_coeffs_preserve_state(const s40_fx_coeff_slot_t *s,
+static void audio_copy_coeffs_preserve_state(const phon_fx_coeff_slot_t *s,
                                              bool reset_all)
 {
     const bool sr_changed = (s->sample_rate_hz != g_audio.sample_rate_hz);
@@ -292,7 +292,7 @@ static void audio_copy_coeffs_preserve_state(const s40_fx_coeff_slot_t *s,
 
     /* 1. Loudness: if silent & turning ON, reset clean; if live, preserve DF2T delays */
     if ((s->flags & PHON_PSYCHO_FLAG_LOUDNESS_EN) != 0u) {
-        if (g_audio.mix_cur[S40_FX_MOD_LOUDNESS] <= 0.0f) {
+        if (g_audio.mix_cur[PHON_FX_MOD_LOUDNESS] <= 0.0f) {
             g_audio.loud          = s->loud;
             g_audio.loud.gain_cur = s->loud.gain_target;
         } else {
@@ -309,7 +309,7 @@ static void audio_copy_coeffs_preserve_state(const s40_fx_coeff_slot_t *s,
 
     /* 2. Spatial BS2B + M/S: preserve 1-pole & smooth limiter states while live */
     if ((s->flags & PHON_PSYCHO_FLAG_SPATIAL_MS_EN) != 0u) {
-        if (g_audio.mix_cur[S40_FX_MOD_SPATIAL] <= 0.0f) {
+        if (g_audio.mix_cur[PHON_FX_MOD_SPATIAL] <= 0.0f) {
             g_audio.spatial = s->spatial;
         } else {
             g_audio.spatial.sample_rate_hz = s->spatial.sample_rate_hz;
@@ -325,7 +325,7 @@ static void audio_copy_coeffs_preserve_state(const s40_fx_coeff_slot_t *s,
 
     /* 3. Warm Tube: preserve DC & LP states while live */
     if ((s->flags & PHON_PSYCHO_FLAG_TUBE_EN) != 0u) {
-        if (g_audio.mix_cur[S40_FX_MOD_TUBE] <= 0.0f) {
+        if (g_audio.mix_cur[PHON_FX_MOD_TUBE] <= 0.0f) {
             g_audio.tube = s->tube;
         } else {
             g_audio.tube.sample_rate_hz = s->tube.sample_rate_hz;
@@ -340,7 +340,7 @@ static void audio_copy_coeffs_preserve_state(const s40_fx_coeff_slot_t *s,
 
     /* 4. Psycho-Bass: preserve DF2T states while live */
     if ((s->flags & PHON_PSYCHO_FLAG_PBASS_EN) != 0u) {
-        if (g_audio.mix_cur[S40_FX_MOD_PBASS] <= 0.0f) {
+        if (g_audio.mix_cur[PHON_FX_MOD_PBASS] <= 0.0f) {
             g_audio.pbass = s->pbass;
         } else {
             g_audio.pbass.sample_rate_hz = s->pbass.sample_rate_hz;
@@ -468,31 +468,31 @@ static void fx_synth_builtin_ir(uint8_t preset_id, float *ir_l, float *ir_r, uin
 static bool conv_wait_audio_quiescent(void)
 {
     for (unsigned i = 0u; i < 25u; i++) {
-        s40_fx_smp_mb();
+        phon_fx_smp_mb();
         if (g_conv_in_audio == 0u) {
             return true;
         }
         os_time_dly(1);
     }
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     return g_conv_in_audio == 0u;
 }
 
-static s40_convolver_t *conv_detach_ptr(void)
+static phon_convolver_t *conv_detach_ptr(void)
 {
     local_irq_disable();
-    s40_convolver_t *old_conv = g_conv_ptr;
+    phon_convolver_t *old_conv = g_conv_ptr;
     g_conv_ptr = NULL;
     g_conv_active_hint = 0u;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     local_irq_enable();
     return old_conv;
 }
 
 static uint32_t fx_desired_clock_hz(void)
 {
-    const bool conv_busy = (g_conv_job_kind != (uint8_t)S40_CONV_JOB_NONE) ||
-                           (g_conv_w_state != (uint8_t)S40_CONV_W_IDLE);
+    const bool conv_busy = (g_conv_job_kind != (uint8_t)PHON_CONV_JOB_NONE) ||
+                           (g_conv_w_state != (uint8_t)PHON_CONV_W_IDLE);
     const bool fx_active = g_fx_streaming &&
                            ((g_psycho_active_hint != 0u) || (g_conv_active_hint != 0u));
     if (!fx_active && !conv_busy) {
@@ -511,18 +511,18 @@ static void fx_update_clock_locked(void)
     if (target_hz != 0u) {
         if (!g_fx_clk_held || g_fx_clk_hz != target_hz) {
             if (g_fx_clk_held) {
-                clock_free("s40_fx");
+                clock_free("phon_fx");
                 g_fx_clk_held = false;
                 g_fx_clk_hz = 0u;
             }
             if (memory_get_size(P_MEMORY_UNUSED) >= 4096u) {
-                clock_alloc("s40_fx", target_hz);
+                clock_alloc("phon_fx", target_hz);
                 g_fx_clk_held = true;
                 g_fx_clk_hz = target_hz;
             }
         }
     } else if (g_fx_clk_held) {
-        clock_free("s40_fx");
+        clock_free("phon_fx");
         g_fx_clk_held = false;
         g_fx_clk_hz = 0u;
     }
@@ -533,23 +533,23 @@ static void fx_acquire_clock_locked(void)
     fx_update_clock_locked();
 }
 
-bool s40_br50_fx_has_pending_job(void)
+bool phon_br50_fx_has_pending_job(void)
 {
     return g_conv_upload_busy ||
-           (g_conv_job_kind != (uint8_t)S40_CONV_JOB_NONE) ||
-           (g_conv_w_state != (uint8_t)S40_CONV_W_IDLE);
+           (g_conv_job_kind != (uint8_t)PHON_CONV_JOB_NONE) ||
+           (g_conv_w_state != (uint8_t)PHON_CONV_W_IDLE);
 }
 
 /* Runs every 10 ms on app_core (NEVER on btstack ATT callback!): performs non-blocking
  * 20 ms ramp-down, quiescent detach, 192 MHz IR synthesis + RFFT partition load into
  * static RAM0 g_conv_inst (aliasing fdl[0..1] as IR scratch), and lock-free attach. */
-void s40_br50_fx_poll(uint32_t now_ms)
+void phon_br50_fx_poll(uint32_t now_ms)
 {
     if (!g_audio.initialized || g_conv_upload_busy) {
         return;
     }
-    const bool job_pending = (g_conv_job_kind != (uint8_t)S40_CONV_JOB_NONE) ||
-                             (g_conv_w_state != (uint8_t)S40_CONV_W_IDLE);
+    const bool job_pending = (g_conv_job_kind != (uint8_t)PHON_CONV_JOB_NONE) ||
+                             (g_conv_w_state != (uint8_t)PHON_CONV_W_IDLE);
     const uint32_t want_hz = fx_desired_clock_hz();
     const bool clk_mismatch = (want_hz == 0u) ? g_fx_clk_held
                                               : (!g_fx_clk_held || g_fx_clk_hz != want_hz);
@@ -561,8 +561,8 @@ void s40_br50_fx_poll(uint32_t now_ms)
     }
 
     if (g_conv_upload_busy ||
-        (g_conv_job_kind == (uint8_t)S40_CONV_JOB_NONE &&
-         g_conv_w_state == (uint8_t)S40_CONV_W_IDLE)) {
+        (g_conv_job_kind == (uint8_t)PHON_CONV_JOB_NONE &&
+         g_conv_w_state == (uint8_t)PHON_CONV_W_IDLE)) {
         fx_update_clock_locked();
         os_mutex_post(&g_writer_mutex);
         return;
@@ -571,11 +571,11 @@ void s40_br50_fx_poll(uint32_t now_ms)
     fx_acquire_clock_locked();
 
     /* Phase 1: If a live convolver is playing on A2DP, initiate 20 ms smooth ramp-down */
-    if (g_conv_w_state == (uint8_t)S40_CONV_W_IDLE) {
-        if (g_conv_ptr != NULL && g_conv_inst.active_cur > 1.0e-4f && s40_br50_a2dp_is_active()) {
-            s40_convolver_set_active(&g_conv_inst, false);
+    if (g_conv_w_state == (uint8_t)PHON_CONV_W_IDLE) {
+        if (g_conv_ptr != NULL && g_conv_inst.active_cur > 1.0e-4f && phon_br50_a2dp_is_active()) {
+            phon_convolver_set_active(&g_conv_inst, false);
             writer_publish_conv_params_locked(false, true);
-            g_conv_w_state         = (uint8_t)S40_CONV_W_RAMP_DOWN;
+            g_conv_w_state         = (uint8_t)PHON_CONV_W_RAMP_DOWN;
             g_conv_w_ramp_start_ms = now_ms;
             os_mutex_post(&g_writer_mutex);
             return;
@@ -583,7 +583,7 @@ void s40_br50_fx_poll(uint32_t now_ms)
     } else {
         /* Phase 2: Wait non-blockingly for 20 ms ramp-down to settle */
         if ((now_ms - g_conv_w_ramp_start_ms) < 20u &&
-            s40_br50_a2dp_is_active() &&
+            phon_br50_a2dp_is_active() &&
             g_conv_ptr != NULL &&
             g_conv_inst.active_cur > 1.0e-3f) {
             os_mutex_post(&g_writer_mutex);
@@ -602,10 +602,10 @@ void s40_br50_fx_poll(uint32_t now_ms)
     uint16_t       taps   = g_conv_job_taps;
     uint8_t        src_ch = g_conv_job_src_ch;
     const bool     en     = g_conv_job_enable;
-    g_conv_job_kind = (uint8_t)S40_CONV_JOB_NONE;
-    g_conv_w_state  = (uint8_t)S40_CONV_W_IDLE;
+    g_conv_job_kind = (uint8_t)PHON_CONV_JOB_NONE;
+    g_conv_w_state  = (uint8_t)PHON_CONV_W_IDLE;
 
-    if (kind == (uint8_t)S40_CONV_JOB_CLEAR || kind == (uint8_t)S40_CONV_JOB_NONE) {
+    if (kind == (uint8_t)PHON_CONV_JOB_CLEAR || kind == (uint8_t)PHON_CONV_JOB_NONE) {
         g_conv_taps    = 0u;
         g_conv_src_ch  = 0u;
         g_conv_user_en = 0u;
@@ -615,8 +615,8 @@ void s40_br50_fx_poll(uint32_t now_ms)
         return;
     }
 
-    s40_convolver_cfg_t ccfg;
-    s40_convolver_default_cfg(&ccfg);
+    phon_convolver_cfg_t ccfg;
+    phon_convolver_default_cfg(&ccfg);
     ccfg.enabled = en;
     ccfg.wet_mix = (float)g_conv_wet_pct * 0.01f;
     ccfg.gain_db = (float)g_conv_gain_x10 * 0.1f;
@@ -624,18 +624,18 @@ void s40_br50_fx_poll(uint32_t now_ms)
     float *const scratch_l = (float *)(void *)g_conv_inst.fdl[0];
     float *const scratch_r = (float *)(void *)g_conv_inst.fdl[1];
 
-    if (kind == (uint8_t)S40_CONV_JOB_LOAD_BUILTIN) {
+    if (kind == (uint8_t)PHON_CONV_JOB_LOAD_BUILTIN) {
         taps   = (preset == 1u) ? 384u : 256u;
         src_ch = 2u;
-        (void)s40_convolver_init(&g_conv_inst, 48000u, &ccfg);
+        (void)phon_convolver_init(&g_conv_inst, 48000u, &ccfg);
         fx_synth_builtin_ir(preset, scratch_l, scratch_r, taps);
     } else {
         /* Custom IR is already in fdl[0..1]; update cfg without zeroing fdl! */
-        (void)s40_convolver_set_cfg(&g_conv_inst, &ccfg);
+        (void)phon_convolver_set_cfg(&g_conv_inst, &ccfg);
     }
 
     const float *ir_r = (src_ch >= 2u) ? scratch_r : NULL;
-    const int rc = s40_convolver_load_ir_f32(&g_conv_inst, scratch_l, ir_r, taps);
+    const int rc = phon_convolver_load_ir_f32(&g_conv_inst, scratch_l, ir_r, taps);
     if (rc != 0) {
         g_conv_taps    = 0u;
         g_conv_src_ch  = 0u;
@@ -650,13 +650,13 @@ void s40_br50_fx_poll(uint32_t now_ms)
     g_conv_taps    = taps;
     g_conv_user_en = en ? 1u : 0u;
     g_conv_ptr     = &g_conv_inst;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     writer_publish_conv_params_locked(en, true);
     fx_update_clock_locked();
     os_mutex_post(&g_writer_mutex);
 }
 
-int s40_br50_fx_convolver_load_builtin_preset(uint8_t preset_id)
+int phon_br50_fx_convolver_load_builtin_preset(uint8_t preset_id)
 {
     if (!g_audio.initialized || preset_id > 2u) { return -1; }
     if (os_mutex_pend(&g_writer_mutex, 50) != 0) { return -1; }
@@ -669,19 +669,19 @@ int s40_br50_fx_convolver_load_builtin_preset(uint8_t preset_id)
     g_conv_taps        = taps;
     g_conv_src_ch      = 2u;
     g_conv_user_en     = 1u;
-    s40_fx_smp_mb();
-    g_conv_job_kind    = (uint8_t)S40_CONV_JOB_LOAD_BUILTIN;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
+    g_conv_job_kind    = (uint8_t)PHON_CONV_JOB_LOAD_BUILTIN;
+    phon_fx_smp_mb();
     os_mutex_post(&g_writer_mutex);
     return 0;
 }
 
-static int fx_op_apply_psycho(const s40_psycho_wire_cfg_t *cfg)
+static int fx_op_apply_psycho(const phon_psycho_wire_cfg_t *cfg)
 {
     if (!g_audio.initialized || cfg == NULL) { return -1; }
     if (os_mutex_pend(&g_writer_mutex, 50) != 0) { return -1; }
     g_writer_psycho       = *cfg;
-    g_writer_a2dp_vol_pct = s40_br50_a2dp_get_volume_pct();
+    g_writer_a2dp_vol_pct = phon_br50_a2dp_get_volume_pct();
     g_writer_vol_hint     = g_writer_a2dp_vol_pct;
     writer_publish_psycho_locked();
     fx_update_clock_locked();
@@ -695,8 +695,8 @@ static int fx_op_conv_set_params(bool enabled, uint8_t wet_pct, int8_t gain_db_x
     if (os_mutex_pend(&g_writer_mutex, 50) != 0) { return -1; }
     g_conv_wet_pct  = wet_pct;
     g_conv_gain_x10 = gain_db_x10;
-    const bool load_pending = (g_conv_job_kind == (uint8_t)S40_CONV_JOB_LOAD_BUILTIN) ||
-                              (g_conv_job_kind == (uint8_t)S40_CONV_JOB_LOAD_CUSTOM);
+    const bool load_pending = (g_conv_job_kind == (uint8_t)PHON_CONV_JOB_LOAD_BUILTIN) ||
+                              (g_conv_job_kind == (uint8_t)PHON_CONV_JOB_LOAD_CUSTOM);
     if (enabled && g_conv_taps == 0u && !load_pending) {
         /* Auto-stage built-in Studio Nearfield (256 taps) non-blockingly */
         g_conv_upload_busy = false;
@@ -707,9 +707,9 @@ static int fx_op_conv_set_params(bool enabled, uint8_t wet_pct, int8_t gain_db_x
         g_conv_taps        = 256u;
         g_conv_src_ch      = 2u;
         g_conv_user_en     = 1u;
-        s40_fx_smp_mb();
-        g_conv_job_kind    = (uint8_t)S40_CONV_JOB_LOAD_BUILTIN;
-        s40_fx_smp_mb();
+        phon_fx_smp_mb();
+        g_conv_job_kind    = (uint8_t)PHON_CONV_JOB_LOAD_BUILTIN;
+        phon_fx_smp_mb();
     } else if (load_pending) {
         g_conv_job_enable = enabled;
         g_conv_user_en    = enabled ? 1u : 0u;
@@ -730,16 +730,16 @@ static int fx_op_conv_get_upload_buf(float **out_l, float **out_r, uint16_t *out
     }
     if (os_mutex_pend(&g_writer_mutex, 50) != 0) { return -1; }
     g_conv_upload_busy = true;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     (void)conv_detach_ptr();
     if (!conv_wait_audio_quiescent()) {
         g_conv_upload_busy = false;
-        s40_fx_smp_mb();
+        phon_fx_smp_mb();
         os_mutex_post(&g_writer_mutex);
         return -1;
     }
-    g_conv_job_kind    = (uint8_t)S40_CONV_JOB_NONE;
-    g_conv_w_state     = (uint8_t)S40_CONV_W_IDLE;
+    g_conv_job_kind    = (uint8_t)PHON_CONV_JOB_NONE;
+    g_conv_w_state     = (uint8_t)PHON_CONV_W_IDLE;
     g_conv_src_ch      = 0u;
     g_conv_taps        = 0u;
     g_conv_user_en     = 0u;
@@ -748,7 +748,7 @@ static int fx_op_conv_get_upload_buf(float **out_l, float **out_r, uint16_t *out
     fx_update_clock_locked();
     *out_l        = (float *)(void *)g_conv_inst.fdl[0];
     *out_r        = (float *)(void *)g_conv_inst.fdl[1];
-    *out_max_taps = S40_CONV_MAX_TAPS;
+    *out_max_taps = PHON_CONV_MAX_TAPS;
     os_mutex_post(&g_writer_mutex);
     return 0;
 }
@@ -757,7 +757,7 @@ static int fx_op_conv_load_ir(const float *ir_l, const float *ir_r,
                               uint16_t taps, uint8_t src_ch, uint32_t sr_hz)
 {
     if (!g_audio.initialized || ir_l == NULL || taps == 0u ||
-        taps > S40_CONV_MAX_TAPS || sr_hz != 48000u) {
+        taps > PHON_CONV_MAX_TAPS || sr_hz != 48000u) {
         return -1;
     }
     if (os_mutex_pend(&g_writer_mutex, 50) != 0) { return -1; }
@@ -782,9 +782,9 @@ static int fx_op_conv_load_ir(const float *ir_l, const float *ir_r,
     g_conv_taps        = taps;
     g_conv_src_ch      = src_ch;
     g_conv_user_en     = 1u;
-    s40_fx_smp_mb();
-    g_conv_job_kind    = (uint8_t)S40_CONV_JOB_LOAD_CUSTOM;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
+    g_conv_job_kind    = (uint8_t)PHON_CONV_JOB_LOAD_CUSTOM;
+    phon_fx_smp_mb();
     os_mutex_post(&g_writer_mutex);
     return 0;
 }
@@ -798,23 +798,23 @@ static void fx_op_conv_clear(void)
     g_conv_taps        = 0u;
     g_conv_user_en     = 0u;
     g_conv_job_enable  = false;
-    s40_fx_smp_mb();
-    g_conv_job_kind    = (uint8_t)S40_CONV_JOB_CLEAR;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
+    g_conv_job_kind    = (uint8_t)PHON_CONV_JOB_CLEAR;
+    phon_fx_smp_mb();
     os_mutex_post(&g_writer_mutex);
 }
 
-static void fx_op_conv_get_status(s40_convolver_status_t *out)
+static void fx_op_conv_get_status(phon_convolver_status_t *out)
 {
     if (out == NULL) { return; }
     memset(out, 0, sizeof(*out));
-    out->max_taps = S40_CONV_MAX_TAPS;
+    out->max_taps = PHON_CONV_MAX_TAPS;
     out->sample_rate_hz = 48000u;
     if (!g_audio.initialized) {
         out->wet_pct = 100u;
         return;
     }
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     out->enabled     = g_conv_user_en ? 1u : 0u;
     out->channels    = g_conv_src_ch;
     out->wet_pct     = g_conv_wet_pct;
@@ -822,7 +822,7 @@ static void fx_op_conv_get_status(s40_convolver_status_t *out)
     out->loaded_taps = g_conv_taps;
 }
 
-static const s40_audio_fx_ops_t k_br50_fx_ops = {
+static const phon_audio_fx_ops_t k_br50_fx_ops = {
     .apply_psycho        = fx_op_apply_psycho,
     .conv_set_params     = fx_op_conv_set_params,
     .conv_load_ir        = fx_op_conv_load_ir,
@@ -833,7 +833,7 @@ static const s40_audio_fx_ops_t k_br50_fx_ops = {
 
 /* --- Public Lifecycle, Volume Notification & Lock-Free Hot Audio Frame --- */
 
-void s40_br50_fx_init(void)
+void phon_br50_fx_init(void)
 {
     if (g_audio.initialized) {
         return;
@@ -845,7 +845,7 @@ void s40_br50_fx_init(void)
     g_fx_streaming         = false;
     g_audio.sample_rate_hz = 48000u;
 
-    const s40_psycho_wire_cfg_t def = {
+    const phon_psycho_wire_cfg_t def = {
         .flags                 = PHON_PSYCHO_FLAG_LOUD_HEADROOM | PHON_PSYCHO_FLAG_MS_CLIP_PROTECT,
         .loud_ref_spl          = 80u,
         .loud_strength_pct     = 100u,
@@ -863,7 +863,7 @@ void s40_br50_fx_init(void)
     };
     g_writer_psycho       = def;
     g_writer_sr           = 48000u;
-    g_writer_a2dp_vol_pct = s40_br50_a2dp_get_volume_pct();
+    g_writer_a2dp_vol_pct = phon_br50_a2dp_get_volume_pct();
     g_writer_vol_hint     = g_writer_a2dp_vol_pct;
 
     writer_build_coeff_slot(&g_coeff_slots[0], &def, 48000u, g_writer_a2dp_vol_pct);
@@ -872,10 +872,10 @@ void s40_br50_fx_init(void)
     g_coeff_gen          = 1u;
     g_psycho_active_hint = 0u;
 
-    s40_convolver_cfg_t cdef;
-    s40_convolver_default_cfg(&cdef);
+    phon_convolver_cfg_t cdef;
+    phon_convolver_default_cfg(&cdef);
     cdef.enabled = false;
-    (void)s40_convolver_init(&g_conv_inst, 48000u, &cdef);
+    (void)phon_convolver_init(&g_conv_inst, 48000u, &cdef);
 
     g_stream_start_gen   = 0u;
     g_conv_ptr           = NULL;
@@ -885,19 +885,19 @@ void s40_br50_fx_init(void)
     g_conv_active_hint   = 0u;
     g_conv_user_en       = 0u;
     g_conv_upload_busy   = false;
-    g_conv_job_kind      = (uint8_t)S40_CONV_JOB_NONE;
-    g_conv_w_state       = (uint8_t)S40_CONV_W_IDLE;
-    s40_fx_smp_mb();
+    g_conv_job_kind      = (uint8_t)PHON_CONV_JOB_NONE;
+    g_conv_w_state       = (uint8_t)PHON_CONV_W_IDLE;
+    phon_fx_smp_mb();
 
     audio_copy_coeffs_preserve_state(&g_coeff_slots[0], true);
     g_audio.applied_coeff_gen = 1u;
     g_audio.initialized       = true;
 
-    s40_proto_register_audio_fx_ops(&k_br50_fx_ops);
-    s40_proto_restore_saved_configs();
+    phon_proto_register_audio_fx_ops(&k_br50_fx_ops);
+    phon_proto_restore_saved_configs();
 }
 
-void s40_br50_fx_stream_start(uint32_t sample_rate_hz)
+void phon_br50_fx_stream_start(uint32_t sample_rate_hz)
 {
     if (!g_audio.initialized || sample_rate_hz < 8000u || sample_rate_hz > 192000u) {
         return;
@@ -913,18 +913,18 @@ void s40_br50_fx_stream_start(uint32_t sample_rate_hz)
             os_mutex_post(&g_writer_mutex);
         }
     }
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     g_stream_start_gen = g_stream_start_gen + 1u;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
 }
 
-void s40_br50_fx_stream_stop(void)
+void phon_br50_fx_stream_stop(void)
 {
     if (!g_audio.initialized) {
         return;
     }
     g_fx_streaming = false;
-    s40_fx_smp_mb();
+    phon_fx_smp_mb();
     if (!cpu_in_irq() && !cpu_irq_disabled()) {
         if (os_mutex_pend(&g_writer_mutex, 5) == 0) {
             fx_update_clock_locked();
@@ -933,7 +933,7 @@ void s40_br50_fx_stream_stop(void)
     }
 }
 
-void s40_br50_fx_notify_volume_pct(uint8_t vol_pct)
+void phon_br50_fx_notify_volume_pct(uint8_t vol_pct)
 {
     if (!g_audio.initialized || cpu_in_irq() || cpu_irq_disabled()) {
         return;
@@ -965,10 +965,10 @@ static void fx_run_module_chunk(unsigned mod, bool target_on,
     }
     if (target_on && mix >= 1.0f) {
         switch (mod) {
-        case S40_FX_MOD_LOUDNESS: (void)s40_loudness_process_f32(&g_audio.loud, buf_l, buf_r, n); break;
-        case S40_FX_MOD_SPATIAL:  (void)s40_spatial_process_f32(&g_audio.spatial, buf_l, buf_r, n); break;
-        case S40_FX_MOD_TUBE:     (void)s40_tube_process_f32(&g_audio.tube, buf_l, buf_r, n); break;
-        default:                  (void)s40_psycho_bass_process_f32(&g_audio.pbass, buf_l, buf_r, n); break;
+        case PHON_FX_MOD_LOUDNESS: (void)phon_loudness_process_f32(&g_audio.loud, buf_l, buf_r, n); break;
+        case PHON_FX_MOD_SPATIAL:  (void)phon_spatial_process_f32(&g_audio.spatial, buf_l, buf_r, n); break;
+        case PHON_FX_MOD_TUBE:     (void)phon_tube_process_f32(&g_audio.tube, buf_l, buf_r, n); break;
+        default:                  (void)phon_psycho_bass_process_f32(&g_audio.pbass, buf_l, buf_r, n); break;
         }
         return;
     }
@@ -980,17 +980,17 @@ static void fx_run_module_chunk(unsigned mod, bool target_on,
         wr[i] = buf_r[i];
     }
     switch (mod) {
-    case S40_FX_MOD_LOUDNESS: (void)s40_loudness_process_f32(&g_audio.loud, wl, wr, n); break;
-    case S40_FX_MOD_SPATIAL:  (void)s40_spatial_process_f32(&g_audio.spatial, wl, wr, n); break;
-    case S40_FX_MOD_TUBE:     (void)s40_tube_process_f32(&g_audio.tube, wl, wr, n); break;
-    default:                  (void)s40_psycho_bass_process_f32(&g_audio.pbass, wl, wr, n); break;
+    case PHON_FX_MOD_LOUDNESS: (void)phon_loudness_process_f32(&g_audio.loud, wl, wr, n); break;
+    case PHON_FX_MOD_SPATIAL:  (void)phon_spatial_process_f32(&g_audio.spatial, wl, wr, n); break;
+    case PHON_FX_MOD_TUBE:     (void)phon_tube_process_f32(&g_audio.tube, wl, wr, n); break;
+    default:                  (void)phon_psycho_bass_process_f32(&g_audio.pbass, wl, wr, n); break;
     }
     for (unsigned i = 0u; i < n; i++) {
         if (target_on) {
-            mix += S40_FX_MOD_SLEW_STEP;
+            mix += PHON_FX_MOD_SLEW_STEP;
             if (mix > 1.0f) { mix = 1.0f; }
         } else {
-            mix -= S40_FX_MOD_SLEW_STEP;
+            mix -= PHON_FX_MOD_SLEW_STEP;
             if (mix < 0.0f) { mix = 0.0f; }
         }
         buf_l[i] += mix * (wl[i] - buf_l[i]);
@@ -1003,23 +1003,23 @@ static __attribute__((noinline)) void fx_process_chunk(int32_t *pcm,
                                                        unsigned n,
                                                        uint32_t sr,
                                                        uint8_t active_flags,
-                                                       s40_convolver_t *conv)
+                                                       phon_convolver_t *conv)
 {
     float *buf_l = g_audio.chunk_l;
     float *buf_r = g_audio.chunk_r;
 
     for (unsigned i = 0u; i < n; i++) {
-        buf_l[i] = (float)pcm[i * 2u]      * S40_FX_PCM24_INV_SCALE;
-        buf_r[i] = (float)pcm[i * 2u + 1u] * S40_FX_PCM24_INV_SCALE;
+        buf_l[i] = (float)pcm[i * 2u]      * PHON_FX_PCM24_INV_SCALE;
+        buf_r[i] = (float)pcm[i * 2u + 1u] * PHON_FX_PCM24_INV_SCALE;
     }
 
-    for (unsigned m = 0u; m < S40_FX_MOD_COUNT; m++) {
+    for (unsigned m = 0u; m < PHON_FX_MOD_COUNT; m++) {
         const bool target_on = (active_flags & k_fx_mod_flags[m]) != 0u;
         fx_run_module_chunk(m, target_on, buf_l, buf_r, n);
     }
 
     if (conv != NULL && sr == 48000u) {
-        (void)s40_convolver_process_f32(conv, buf_l, buf_r, n);
+        (void)phon_convolver_process_f32(conv, buf_l, buf_r, n);
     }
 
     /* Preserve full Q23 headroom (±8.0f = +18 dB above 0 dBFS, well inside int32_t)
@@ -1027,16 +1027,16 @@ static __attribute__((noinline)) void fx_process_chunk(int32_t *pcm,
     for (unsigned i = 0u; i < n; i++) {
         float l = buf_l[i];
         float r = buf_r[i];
-        if (l > S40_FX_Q23_CLAMP_F) { l = S40_FX_Q23_CLAMP_F; }
-        else if (l < -S40_FX_Q23_CLAMP_F) { l = -S40_FX_Q23_CLAMP_F; }
-        if (r > S40_FX_Q23_CLAMP_F) { r = S40_FX_Q23_CLAMP_F; }
-        else if (r < -S40_FX_Q23_CLAMP_F) { r = -S40_FX_Q23_CLAMP_F; }
-        pcm[i * 2u]      = (int32_t)(l * S40_FX_PCM24_MAX_F);
-        pcm[i * 2u + 1u] = (int32_t)(r * S40_FX_PCM24_MAX_F);
+        if (l > PHON_FX_Q23_CLAMP_F) { l = PHON_FX_Q23_CLAMP_F; }
+        else if (l < -PHON_FX_Q23_CLAMP_F) { l = -PHON_FX_Q23_CLAMP_F; }
+        if (r > PHON_FX_Q23_CLAMP_F) { r = PHON_FX_Q23_CLAMP_F; }
+        else if (r < -PHON_FX_Q23_CLAMP_F) { r = -PHON_FX_Q23_CLAMP_F; }
+        pcm[i * 2u]      = (int32_t)(l * PHON_FX_PCM24_MAX_F);
+        pcm[i * 2u + 1u] = (int32_t)(r * PHON_FX_PCM24_MAX_F);
     }
 }
 
-void s40_br50_fx_process_24bit(int32_t *pcm, unsigned frames, uint32_t sample_rate_hz)
+void phon_br50_fx_process_24bit(int32_t *pcm, unsigned frames, uint32_t sample_rate_hz)
 {
     if (!g_audio.initialized || pcm == NULL || frames == 0u) {
         return;
@@ -1049,7 +1049,7 @@ void s40_br50_fx_process_24bit(int32_t *pcm, unsigned frames, uint32_t sample_ra
     bool stream_restarted = false;
     const uint32_t start_gen = g_stream_start_gen;
     if (start_gen != g_audio.applied_start_gen) {
-        s40_fx_smp_mb();
+        phon_fx_smp_mb();
         g_audio.applied_start_gen = start_gen;
         audio_reset_psycho_delays();
         memset(g_audio.mix_cur, 0, sizeof(g_audio.mix_cur));
@@ -1059,11 +1059,11 @@ void s40_br50_fx_process_24bit(int32_t *pcm, unsigned frames, uint32_t sample_ra
     /* 2. Lock-free pickup of precomputed float32 psychoacoustics coefficients */
     const uint32_t cgen = g_coeff_gen;
     if (cgen != g_audio.applied_coeff_gen) {
-        s40_fx_smp_mb();
+        phon_fx_smp_mb();
         const uint8_t idx = (uint8_t)(g_coeff_slot_idx & 1u);
-        const s40_fx_coeff_slot_t *slot = &g_coeff_slots[idx];
+        const phon_fx_coeff_slot_t *slot = &g_coeff_slots[idx];
         audio_copy_coeffs_preserve_state(slot, false);
-        s40_fx_smp_mb();
+        phon_fx_smp_mb();
         g_audio.applied_coeff_gen = cgen;
     }
 
@@ -1078,23 +1078,23 @@ void s40_br50_fx_process_24bit(int32_t *pcm, unsigned frames, uint32_t sample_ra
     }
 
     /* 3. Lock-free Convolver borrow & precomputed float32 target sync */
-    s40_convolver_t *conv = NULL;
+    phon_convolver_t *conv = NULL;
     if (conv_on || g_audio.conv_ramping_down) {
         g_conv_in_audio = 1u;
-        s40_fx_smp_mb();
+        phon_fx_smp_mb();
         conv = g_conv_ptr;
         if (conv != NULL) {
             if (stream_restarted) {
-                s40_convolver_reset(conv);
+                phon_convolver_reset(conv);
                 conv->active_cur     = 0.0f;
                 conv->primed_samples = 0u;
             }
             const uint32_t pgen = g_conv_param_gen;
             if (pgen != g_audio.applied_conv_gen) {
-                s40_fx_smp_mb();
+                phon_fx_smp_mb();
                 const uint8_t pidx = (uint8_t)(g_conv_param_idx & 1u);
-                const s40_fx_conv_param_slot_t p = g_conv_param_slots[pidx];
-                s40_fx_smp_mb();
+                const phon_fx_conv_param_slot_t p = g_conv_param_slots[pidx];
+                phon_fx_smp_mb();
                 g_audio.applied_conv_gen  = pgen;
                 conv->cfg.enabled         = p.enabled;
                 conv->active_target       = p.active_target;
@@ -1105,7 +1105,7 @@ void s40_br50_fx_process_24bit(int32_t *pcm, unsigned frames, uint32_t sample_ra
         } else {
             g_audio.conv_ramping_down = false;
             g_conv_in_audio = 0u;
-            s40_fx_smp_mb();
+            phon_fx_smp_mb();
         }
     }
 
@@ -1113,7 +1113,7 @@ void s40_br50_fx_process_24bit(int32_t *pcm, unsigned frames, uint32_t sample_ra
     unsigned at = 0u;
     while (at < frames) {
         unsigned n = frames - at;
-        if (n > S40_FX_CHUNK_FRAMES) { n = S40_FX_CHUNK_FRAMES; }
+        if (n > PHON_FX_CHUNK_FRAMES) { n = PHON_FX_CHUNK_FRAMES; }
         fx_process_chunk(&pcm[at * 2u], n, sample_rate_hz, active_flags, conv);
         at += n;
     }
@@ -1123,18 +1123,18 @@ void s40_br50_fx_process_24bit(int32_t *pcm, unsigned frames, uint32_t sample_ra
             conv->active_cur          = 0.0f;
             g_audio.conv_ramping_down = false;
         }
-        s40_fx_smp_mb();
+        phon_fx_smp_mb();
         g_conv_in_audio = 0u;
-        s40_fx_smp_mb();
+        phon_fx_smp_mb();
     }
 }
 
-bool s40_br50_fx_is_psycho_active(void)
+bool phon_br50_fx_is_psycho_active(void)
 {
     return g_audio.initialized && (g_psycho_active_hint != 0u);
 }
 
-bool s40_br50_fx_is_convolver_active(void)
+bool phon_br50_fx_is_convolver_active(void)
 {
     return g_audio.initialized && (g_conv_user_en != 0u || g_conv_active_hint != 0u);
 }

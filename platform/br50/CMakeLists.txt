@@ -1,7 +1,7 @@
 # platform/br50/CMakeLists.txt — Real JL7083F6 (br50 + P11 q32s) Silicon Backend
 #
-# Compiled ONLY in Mode B (S40_TARGET_BR50=ON). References the JieLi JL708N SDK
-# strictly read-only (D-009) and implements 100% of s40_hal on real silicon.
+# Compiled ONLY in Mode B (PHON_TARGET_BR50=ON). References the JieLi JL708N SDK
+# strictly read-only (D-009) and implements 100% of phon_hal on real silicon.
 
 if((NOT DEFINED JIELI_SDK_ROOT OR "${JIELI_SDK_ROOT}" STREQUAL "") AND DEFINED JIELI_BR50_SDK_DIR AND NOT "${JIELI_BR50_SDK_DIR}" STREQUAL "")
     set(JIELI_SDK_ROOT "${JIELI_BR50_SDK_DIR}")
@@ -14,15 +14,15 @@ if(NOT DEFINED JIELI_SDK_ROOT OR "${JIELI_SDK_ROOT}" STREQUAL "")
     elseif(EXISTS "/sdk/cpu/br50/sdk_ld.c")
         set(JIELI_SDK_ROOT "/sdk")
     else()
-        get_filename_component(_S40_WS_UP "${CMAKE_SOURCE_DIR}/../../.." ABSOLUTE)
-        if(EXISTS "${_S40_WS_UP}/git-repos/jieli-gitlab/ai_test/jl708n/SDK/cpu/br50/sdk_ld.c")
-            set(JIELI_SDK_ROOT "${_S40_WS_UP}/git-repos/jieli-gitlab/ai_test/jl708n/SDK")
+        get_filename_component(_PHON_WS_UP "${CMAKE_SOURCE_DIR}/../../.." ABSOLUTE)
+        if(EXISTS "${_PHON_WS_UP}/git-repos/jieli-gitlab/ai_test/jl708n/SDK/cpu/br50/sdk_ld.c")
+            set(JIELI_SDK_ROOT "${_PHON_WS_UP}/git-repos/jieli-gitlab/ai_test/jl708n/SDK")
         endif()
     endif()
 endif()
 
 # Read-only JieLi USB SIE / UAC 1.0 / CDC-ACM / Custom-HID device drivers
-add_library(s40_br50_sdk_usb OBJECT
+add_library(phon_br50_sdk_usb OBJECT
     "${JIELI_SDK_ROOT}/apps/common/device/usb/usb_config.c"
     "${JIELI_SDK_ROOT}/apps/common/device/usb/usb_epbuf_manager.c"
     "${JIELI_SDK_ROOT}/apps/common/device/usb/device/usb_device.c"
@@ -32,7 +32,7 @@ add_library(s40_br50_sdk_usb OBJECT
     "${JIELI_SDK_ROOT}/apps/common/device/usb/device/custom_hid.c"
 )
 
-target_include_directories(s40_br50_sdk_usb PRIVATE
+target_include_directories(phon_br50_sdk_usb PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${JIELI_SDK_ROOT}/interface"
     "${JIELI_SDK_ROOT}/interface/driver"
@@ -73,7 +73,7 @@ target_include_directories(s40_br50_sdk_usb PRIVATE
     "${JIELI_SDK_ROOT}/apps/common/device/usb/device"
 )
 
-target_compile_definitions(s40_br50_sdk_usb PRIVATE
+target_compile_definitions(phon_br50_sdk_usb PRIVATE
     -DCONFIG_RELEASE_ENABLE
     -DCONFIG_CPU_BR50
     -D__GCC_PI32V2__
@@ -88,7 +88,7 @@ target_compile_definitions(s40_br50_sdk_usb PRIVATE
     -Dintr_ep_in_buf=intr_ep_in_buffer
 )
 
-target_compile_options(s40_br50_sdk_usb PRIVATE
+target_compile_options(phon_br50_sdk_usb PRIVATE
     -Wno-unused-parameter
     -Wno-unused-variable
     -Wno-unused-function
@@ -96,7 +96,7 @@ target_compile_options(s40_br50_sdk_usb PRIVATE
     -Wno-missing-field-initializers
 )
 
-add_library(s40_platform_br50 STATIC
+add_library(phon_platform_br50 STATIC
     boot_diag.c
     sdk_cfg/sdk_sys_cfg.c
     sdk_cfg/sdk_log_tags.c
@@ -133,10 +133,14 @@ add_library(s40_platform_br50 STATIC
     lea_unicast.c
     lea_mic.c
     lea_auracast.c
-    $<TARGET_OBJECTS:s40_br50_sdk_usb>
+    $<TARGET_OBJECTS:phon_br50_sdk_usb>
 )
-if(S40_AUDIO_TRACE)
-    target_sources(s40_platform_br50 PRIVATE
+target_link_libraries(phon_platform_br50 PRIVATE
+    phon_board
+)
+
+if(PHON_AUDIO_TRACE)
+    target_sources(phon_platform_br50 PRIVATE
         a2dp_balance.c
         audio_profile.c
         dac_profile.c
@@ -145,19 +149,19 @@ if(S40_AUDIO_TRACE)
         peq_clock_diag.c
         peq_profile.c
     )
-    target_compile_definitions(s40_platform_br50 PRIVATE S40_AUDIO_TRACE=1)
+    target_compile_definitions(phon_platform_br50 PRIVATE PHON_AUDIO_TRACE=1)
 endif()
 
 # BEFORE guarantees platform/br50/include/{sdk_config.h,board_config.h,app_config.h}
 # take precedence over ${JIELI_SDK_ROOT}/apps/earphone/board/br50/.
-target_include_directories(s40_platform_br50 BEFORE PUBLIC
+target_include_directories(phon_platform_br50 BEFORE PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
-target_include_directories(s40_platform_br50 PRIVATE
+target_include_directories(phon_platform_br50 PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../bsp/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../services/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../proto/include"
 )
 
-target_link_libraries(s40_platform_br50 PUBLIC s40_hal PRIVATE s40_dsp s40_common_util)
+target_link_libraries(phon_platform_br50 PUBLIC phon_hal PRIVATE phon_dsp phon_common_util)

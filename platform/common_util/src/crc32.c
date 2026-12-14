@@ -2,9 +2,9 @@
  * Portable IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320).
  */
 
-#include "s40/util/crc32.h"
+#include "phon/util/crc32.h"
 
-uint32_t s40_crc32_update(uint32_t crc_state, const uint8_t *data, size_t len)
+uint32_t phon_crc32_update(uint32_t crc_state, const uint8_t *data, size_t len)
 {
     if (data == NULL || len == 0u) {
         return crc_state;
@@ -20,7 +20,7 @@ uint32_t s40_crc32_update(uint32_t crc_state, const uint8_t *data, size_t len)
     return ~crc;
 }
 
-uint32_t s40_crc32(const uint8_t *data, size_t len)
+uint32_t phon_crc32(const uint8_t *data, size_t len)
 {
-    return s40_crc32_update(0u, data, len);
+    return phon_crc32_update(0u, data, len);
 }

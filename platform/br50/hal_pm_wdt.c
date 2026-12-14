@@ -7,11 +7,12 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "s40/bsp/led_probe.h"
-#include "s40/hal/types.h"
-#include "s40/hal/gpio.h"
-#include "s40/hal/led.h"
-#include "s40/hal/pm.h"
+#include "phon/board/descriptor.h"
+#include "phon/bsp/led_probe.h"
+#include "phon/hal/types.h"
+#include "phon/hal/gpio.h"
+#include "phon/hal/led.h"
+#include "phon/hal/pm.h"
 
 #include "app_config.h"
 #include "anc_backend.h"
@@ -25,24 +26,39 @@
 #include "power/power_wakeup.h"
 #include "asm/charge.h"
 
-#define S40_P11_WDT_CON0_ADDR         0x00F2A800u
-#define S40_P11_WDT_INT_MODE_BIT      (1u << 6)
-#define S40_UPGRADE_USB_MASKROM_KEY   2u
-#define S40_CHARGER_MAX_SAFE_MA       20u
-#define S40_CHARGER_MAX_FULL_V_ENUM   8u /* CHARGE_FULL_V_4199 (<= 4.20 V) */
-#define S40_BR50_PIN_LED_RED_PC03     35u /* Confirmed stock v1.0.3.0 led0 = PC03 (BRIGHT_BY_HIGH) */
-#define S40_BR50_PIN_EXT_WAKEUP_PC04  36u
-#define S40_BR50_PIN_LED_WHITE_PB04   20u /* Confirmed stock v1.0.3.0 led1 = PB04 (BRIGHT_BY_HIGH) */
-#define S40_BR50_PIN_ADC0_PA05        5u
-#define S40_BR50_PIN_ADC0_PA06        6u
+#define PHON_P11_WDT_CON0_ADDR         0x00F2A800u
+#define PHON_P11_WDT_INT_MODE_BIT      (1u << 6)
+#define PHON_UPGRADE_USB_MASKROM_KEY   2u
 
-extern void s40_br50_sys_cfg_anchor(void);
-extern void s40_br50_p11_set_sf_keep(bool keep_p11_alive);
-extern int  s40_br50_p11_stage_wom(uint8_t wom_thr_mg, int detected_int_pin);
-extern bool s40_br50_usb_is_host_online(void);
-extern void s40_br50_usb_shutdown(void);
-extern int s40_br50_audio_shutdown(void);
-extern void s40_log(const char *fmt, ...);
+static JL_PORT_TypeDef *phon_pm_port_reg(uint8_t pin)
+{
+    switch (pin / 16u) {
+    case 0u: return JL_PORTA;
+    case 1u: return JL_PORTB;
+    case 2u: return JL_PORTC;
+    case 3u: return JL_PORTD;
+    default: return NULL;
+    }
+}
+
+static enum gpio_port phon_pm_gpio_port_enum(uint8_t pin)
+{
+    switch (pin / 16u) {
+    case 0u: return PORTA;
+    case 1u: return PORTB;
+    case 2u: return PORTC;
+    case 3u: return PORTD;
+    default: return PORTA;
+    }
+}
+
+extern void phon_br50_sys_cfg_anchor(void);
+extern void phon_br50_p11_set_sf_keep(bool keep_p11_alive);
+extern int  phon_br50_p11_stage_wom(uint8_t wom_thr_mg, int detected_int_pin);
+extern bool phon_br50_usb_is_host_online(void);
+extern void phon_br50_usb_shutdown(void);
+extern int phon_br50_audio_shutdown(void);
+extern void phon_log(const char *fmt, ...);
 extern void gpio_config_soft_poweroff(void);
 
 extern unsigned long jiffies_msec(void);
@@ -51,13 +67,14 @@ extern void mdelay(u32 ms);
 extern void ram_protect_close(void) __attribute__((weak));
 extern void nvram_set_boot_state(u32 state);
 
-/* Earliest board_power_init() GPIO hook: keep both Red (PC03) & White (PB04) LEDs strictly dark */
+/* Earliest board_power_init() GPIO hook: keep both LEDs & mic pins strictly dark/High-Z */
 int gpio_config_init(void)
 {
-    s40_hal_gpio_configure(S40_BR50_PIN_LED_RED_PC03, S40_GPIO_HIGHZ);
-    s40_hal_gpio_configure(S40_BR50_PIN_LED_WHITE_PB04, S40_GPIO_HIGHZ);
-    s40_hal_gpio_configure(S40_BR50_PIN_ADC0_PA05, S40_GPIO_HIGHZ);
-    s40_hal_gpio_configure(S40_BR50_PIN_ADC0_PA06, S40_GPIO_HIGHZ);
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    phon_hal_gpio_configure(bd->pin_led_red, PHON_GPIO_HIGHZ);
+    phon_hal_gpio_configure(bd->pin_led_white, PHON_GPIO_HIGHZ);
+    phon_hal_gpio_configure(bd->pin_adc0_ff_p, PHON_GPIO_HIGHZ);
+    phon_hal_gpio_configure(bd->pin_adc0_ff_n, PHON_GPIO_HIGHZ);
     return 0;
 }
 
@@ -72,17 +89,17 @@ void key_active_set(u8 port)
     (void)port;
 }
 
-uint32_t s40_hal_uptime_ms(void)
+uint32_t phon_hal_uptime_ms(void)
 {
     return (uint32_t)jiffies_msec();
 }
 
-void s40_hal_delay_us(uint32_t us)
+void phon_hal_delay_us(uint32_t us)
 {
     udelay(us);
 }
 
-void s40_hal_delay_ms(uint32_t ms)
+void phon_hal_delay_ms(uint32_t ms)
 {
     if (os_task_get_handle("app_core") != NULL && ms >= 10u) {
         os_time_dly((int)(ms / 10u));
@@ -91,86 +108,101 @@ void s40_hal_delay_ms(uint32_t ms)
     }
 }
 
-void s40_hal_wdt_arm_hw_reset_8s(void)
+void phon_hal_wdt_arm_hw_reset_8s(void)
 {
-    s40_br50_sys_cfg_anchor();
+    phon_br50_sys_cfg_anchor();
     /* wdt_init(WDT_8S) unlocks wdt_key_patch() and clears INT_MODE bit 6 -> HW reset */
     wdt_init(WDT_8S);
     wdt_enable();
     wdt_clear();
 }
 
-void s40_hal_wdt_kick(void)
+void phon_hal_wdt_kick(void)
 {
     wdt_clear();
 }
 
-bool s40_hal_pm_is_vbus_present(void)
+bool phon_hal_pm_is_vbus_present(void)
 {
-    if (s40_br50_usb_is_host_online() || s40_hal_gpio_read(S40_BR50_PIN_EXT_WAKEUP_PC04)) {
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    if (phon_br50_usb_is_host_online() || phon_hal_gpio_read(bd->pin_ext_wakeup)) {
         return true;
     }
     return (LVCMP_DET_GET() != 0) || (LDO5V_DET_GET() != 0);
 }
 
-static void s40_p33_wake_cb(P33_IO_WKUP_EDGE edge)
+static void phon_p33_wake_cb(P33_IO_WKUP_EDGE edge)
 {
     (void)edge;
 }
 
 static bool g_p33_wkup_inited;
 
-void s40_br50_arm_soff_wakeups(void)
+void phon_br50_arm_soff_wakeups(void)
 {
-    /* Restore digital input buffers + pull resistors on PB01 (Power/ADKEY) and PC04 (VBUS/ext wake) */
-    JL_PORTB->DIR  |= BIT(1);
-    JL_PORTB->PD0  &= ~BIT(1);
-    JL_PORTB->PD1  &= ~BIT(1);
-    JL_PORTB->PU1  &= ~BIT(1);
-    JL_PORTB->PU0  |= BIT(1);
-    JL_PORTB->DIE  |= BIT(1);
-    JL_PORTB->DIEH |= BIT(1);
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    const uint8_t adkey_pin = bd->pin_adkey;
+    const uint8_t wake_pin  = bd->pin_ext_wakeup;
+    JL_PORT_TypeDef *adkey_port = phon_pm_port_reg(adkey_pin);
+    JL_PORT_TypeDef *wake_port  = phon_pm_port_reg(wake_pin);
+    const u32 adkey_bit = BIT(adkey_pin % 16u);
+    const u32 wake_bit  = BIT(wake_pin % 16u);
 
-    JL_PORTC->DIR  |= BIT(4);
-    JL_PORTC->PU0  &= ~BIT(4);
-    JL_PORTC->PU1  &= ~BIT(4);
-    JL_PORTC->PD1  &= ~BIT(4);
-    JL_PORTC->PD0  |= BIT(4);
-    JL_PORTC->DIE  |= BIT(4);
-    JL_PORTC->DIEH |= BIT(4);
+    /* Restore digital input buffers + pull resistors on ADKEY and external wake pin */
+    if (adkey_port != NULL) {
+        adkey_port->DIR  |= adkey_bit;
+        adkey_port->PD0  &= ~adkey_bit;
+        adkey_port->PD1  &= ~adkey_bit;
+        adkey_port->PU1  &= ~adkey_bit;
+        adkey_port->PU0  |= adkey_bit;
+        adkey_port->DIE  |= adkey_bit;
+        adkey_port->DIEH |= adkey_bit;
+    }
+    if (wake_port != NULL) {
+        wake_port->DIR  |= wake_bit;
+        wake_port->PU0  &= ~wake_bit;
+        wake_port->PU1  &= ~wake_bit;
+        wake_port->PD1  &= ~wake_bit;
+        wake_port->PD0  |= wake_bit;
+        wake_port->DIE  |= wake_bit;
+        wake_port->DIEH |= wake_bit;
+    }
     udelay(20u);
 
     if (!g_p33_wkup_inited) {
         g_p33_wkup_inited = true;
-        static const struct _p33_io_wakeup_config pb01_wk = {
+        static struct _p33_io_wakeup_config adkey_wk = {
             .pullup_down_mode = PORT_INPUT_PULLUP_10K,
             .filter           = PORT_FLT_4ms, /* BR50 P33 max HW filter (0x040760de); >4ms asserts p33_io_edge.c:206 */
             .edge             = FALLING_EDGE,
-            .gpio             = IO_PORTB_01,
-            .callback         = s40_p33_wake_cb,
+            .callback         = phon_p33_wake_cb,
         };
-        static const struct _p33_io_wakeup_config pc04_wk = {
+        static struct _p33_io_wakeup_config ext_wk = {
             .pullup_down_mode = PORT_INPUT_PULLDOWN_10K,
             .filter           = PORT_FLT_4ms, /* Must match shared pwk_hdl filter (p33_io_edge.c:183) */
             .edge             = RISING_EDGE,
-            .gpio             = IO_PORTC_04,
-            .callback         = s40_p33_wake_cb,
+            .callback         = phon_p33_wake_cb,
         };
-        p33_io_wakeup_port_init(&pb01_wk);
-        p33_io_wakeup_port_init(&pc04_wk);
+        adkey_wk.gpio = (u32)adkey_pin;
+        ext_wk.gpio   = (u32)wake_pin;
+        p33_io_wakeup_port_init(&adkey_wk);
+        p33_io_wakeup_port_init(&ext_wk);
     }
-    const bool pb01_high = (gpio_read(IO_PORTB_01) != 0);
-    const bool pc04_low  = (gpio_read(IO_PORTC_04) == 0);
-    p33_io_wakeup_enable(IO_PORTB_01, pb01_high ? 1 : 0);
-    p33_io_wakeup_enable(IO_PORTC_04, pc04_low ? 1 : 0);
-    gpio_longpress_pin0_reset_config(IO_PORTB_01, 0, 8, 1, PORT_KEEP_STATE, 0);
+    const bool adkey_high = (gpio_read((u32)adkey_pin) != 0);
+    const bool wake_low   = (gpio_read((u32)wake_pin) == 0);
+    p33_io_wakeup_enable((u32)adkey_pin, adkey_high ? 1 : 0);
+    p33_io_wakeup_enable((u32)wake_pin, wake_low ? 1 : 0);
+    gpio_longpress_pin0_reset_config((u32)adkey_pin, 0, 8, 1, PORT_KEEP_STATE, 0);
 }
 
-int s40_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_t full_v_enum)
+int phon_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_t full_v_enum)
 {
-    /* CRITICAL HARDWARE SAFETY INVARIANT: S40 has no DCDC09 buck (must be 6), <= 20 mA / 4.20 V */
-    if (dcdc_mode != 6u || max_ma > S40_CHARGER_MAX_SAFE_MA || full_v_enum > S40_CHARGER_MAX_FULL_V_ENUM) {
-        return S40_ERR_ARG;
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    /* Board safety invariant check (DCDC mode, <= safety charger mA / full_v) */
+    if (dcdc_mode != bd->pmu_dcdc_type ||
+        max_ma > bd->charger_safety_max_ma ||
+        full_v_enum > bd->charger_safety_full_v_enum) {
+        return PHON_ERR_ARG;
     }
 
     /* External charger IC handles LiPo charging; force dual-buck DCDC18+DCDC12 (mode 6) active */
@@ -180,102 +212,110 @@ int s40_hal_pm_init_rails_and_charger(uint8_t dcdc_mode, uint16_t max_ma, uint8_
     (void)power_control(PCONTROL_FLASH_PG_VDDIO, 1u);
 
     /* Arm PB01 button + PC04 charger wakeups once (prevents duplicate p33_io_edge.c:416 assert on power-off) */
-    s40_br50_arm_soff_wakeups();
-    return S40_OK;
+    phon_br50_arm_soff_wakeups();
+    return PHON_OK;
 }
 
-extern void s40_proto_kv_flush_now(void) __attribute__((weak));
+extern void phon_proto_kv_flush_now(void) __attribute__((weak));
 
-void s40_hal_pm_reboot_system(void)
+void phon_hal_pm_reboot_system(void)
 {
-    if (s40_proto_kv_flush_now != NULL && !cpu_in_irq()) {
-        s40_proto_kv_flush_now();
+    if (phon_proto_kv_flush_now != NULL && !cpu_in_irq()) {
+        phon_proto_kv_flush_now();
     }
     cpu_reset();
 }
 
-void s40_hal_pm_reboot_maskrom_dfu(void)
+void phon_hal_pm_reboot_maskrom_dfu(void)
 {
     local_irq_disable();
     if (ram_protect_close != NULL) {
         ram_protect_close();
     }
-    nvram_set_boot_state(S40_UPGRADE_USB_MASKROM_KEY);
+    nvram_set_boot_state(PHON_UPGRADE_USB_MASKROM_KEY);
     cpu_reset();
 }
 
-int s40_hal_p11_stage_wom_watch(uint8_t wom_thr_mg, int detected_int_pin)
+int phon_hal_p11_stage_wom_watch(uint8_t wom_thr_mg, int detected_int_pin)
 {
-    return s40_br50_p11_stage_wom(wom_thr_mg, detected_int_pin);
+    return phon_br50_p11_stage_wom(wom_thr_mg, detected_int_pin);
 }
 
-static void s40_br50_wait_pb01_release(void)
+static void phon_br50_wait_pb01_release(void)
 {
-    /* Wait until active-LOW Power button (PB01) is stably released (>=120 ms HIGH)
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    const uint8_t adkey_pin = bd->pin_adkey;
+    JL_PORT_TypeDef *adkey_port = phon_pm_port_reg(adkey_pin);
+    const u32 adkey_bit = BIT(adkey_pin % 16u);
+    /* Wait until active-LOW Power button (ADKEY) is stably released (>=120 ms HIGH)
      * so release contact bounce cannot immediately wake soft-poweroff. Keep Red LED
      * solid ON while held so the user clearly sees power-off was accepted. */
-    JL_PORTB->DIR  |= BIT(1);
-    JL_PORTB->PD0  &= ~BIT(1);
-    JL_PORTB->PD1  &= ~BIT(1);
-    JL_PORTB->PU1  &= ~BIT(1);
-    JL_PORTB->PU0  |= BIT(1);
-    JL_PORTB->DIE  |= BIT(1);
-    JL_PORTB->DIEH |= BIT(1);
+    if (adkey_port != NULL) {
+        adkey_port->DIR  |= adkey_bit;
+        adkey_port->PD0  &= ~adkey_bit;
+        adkey_port->PD1  &= ~adkey_bit;
+        adkey_port->PU1  &= ~adkey_bit;
+        adkey_port->PU0  |= adkey_bit;
+        adkey_port->DIE  |= adkey_bit;
+        adkey_port->DIEH |= adkey_bit;
+    }
 
     uint32_t high_ms = 0u;
     uint32_t waited_ms = 0u;
     bool led_shown = false;
     while (high_ms < 160u && waited_ms < 6000u) {
         wdt_clear();
-        if (gpio_read(IO_PORTB_01) != 0) {
+        if (gpio_read((u32)adkey_pin) != 0) {
             high_ms += 10u;
         } else {
             high_ms = 0u;
             if (!led_shown) {
-                s40_hal_led_set_raw(true, false);
+                phon_hal_led_set_raw(true, false);
                 led_shown = true;
             }
         }
         mdelay(10u);
         waited_ms += 10u;
     }
-    s40_hal_led_set_raw(false, false);
+    phon_hal_led_set_raw(false, false);
     mdelay(10u);
 }
 
-void s40_hal_pm_enter_smart_soff(void)
+void phon_hal_pm_enter_smart_soff(void)
 {
-    s40_br50_anc_shutdown();
-    s40_br50_usb_shutdown();
-    s40_br50_p11_set_sf_keep(true);
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    phon_br50_anc_shutdown();
+    phon_br50_usb_shutdown();
+    phon_br50_p11_set_sf_keep(true);
     (void)power_control(PCONTROL_SF_VDDIO_KEEP, VDDIO_KEEP_TYPE_PG);
     (void)power_control(PCONTROL_SF_KEEP_LRC, 1u);
     (void)power_control(PCONTROL_SF_KEEP_NVDD, 1u);
     (void)power_control(PCONTROL_SF_KEEP_PVDD, 1u);
     if (g_p33_wkup_inited) {
-        p33_io_wakeup_enable(IO_PORTB_01, 0);
-        p33_io_wakeup_enable(IO_PORTC_04, 0);
+        p33_io_wakeup_enable((u32)bd->pin_adkey, 0);
+        p33_io_wakeup_enable((u32)bd->pin_ext_wakeup, 0);
     }
-    /* power_set_soft_poweroff() calls gpio_config_soft_poweroff() -> s40_br50_arm_soff_wakeups()
+    /* power_set_soft_poweroff() calls gpio_config_soft_poweroff() -> phon_br50_arm_soff_wakeups()
      * once right before core shutdown and IRQ disable (prevents double-arming). */
     power_set_soft_poweroff();
 }
 
-extern bool s40_br50_p11_is_findmy_wake_armed(void);
+extern bool phon_br50_p11_is_findmy_wake_armed(void);
 
-void s40_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
+void phon_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
 {
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
     if (g_p33_wkup_inited) {
-        p33_io_wakeup_enable(IO_PORTB_01, 0);
-        p33_io_wakeup_enable(IO_PORTC_04, 0);
+        p33_io_wakeup_enable((u32)bd->pin_adkey, 0);
+        p33_io_wakeup_enable((u32)bd->pin_ext_wakeup, 0);
     }
-    s40_hal_bt_prepare_poweroff();
-    const int rc = s40_br50_audio_shutdown();
-    s40_log("[S40:DAC_OFF rc=%d]\n", rc);
-    s40_br50_usb_shutdown();
-    const bool keep_findmy = s40_br50_p11_is_findmy_wake_armed();
-    s40_br50_p11_set_sf_keep(false);
-    s40_hal_gpio_configure(imu_pwr_pin, S40_GPIO_OUT_LOW);
+    phon_hal_bt_prepare_poweroff();
+    const int rc = phon_br50_audio_shutdown();
+    phon_log("[PHON:DAC_OFF rc=%d]\n", rc);
+    phon_br50_usb_shutdown();
+    const bool keep_findmy = phon_br50_p11_is_findmy_wake_armed();
+    phon_br50_p11_set_sf_keep(false);
+    phon_hal_gpio_configure(imu_pwr_pin, PHON_GPIO_OUT_LOW);
     if (keep_findmy) {
         (void)power_control(PCONTROL_SF_VDDIO_KEEP, VDDIO_KEEP_TYPE_PG);
         (void)power_control(PCONTROL_SF_KEEP_LRC, 1u);
@@ -285,24 +325,24 @@ void s40_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
         (void)power_control(PCONTROL_SF_KEEP_LRC, 0u);
         (void)power_control(PCONTROL_SF_KEEP_NVDD, 0u);
     }
-    s40_br50_wait_pb01_release();
-    s40_hal_gpio_configure(hold_pin, S40_GPIO_HIGHZ);
-    /* power_set_soft_poweroff() runs gpio_config_soft_poweroff() -> s40_br50_arm_soff_wakeups()
+    phon_br50_wait_pb01_release();
+    phon_hal_gpio_configure(hold_pin, PHON_GPIO_HIGHZ);
+    /* power_set_soft_poweroff() runs gpio_config_soft_poweroff() -> phon_br50_arm_soff_wakeups()
      * once cleanly after release settle and before __power_soff_down(). */
     power_set_soft_poweroff();
 }
 
 /* ---------------- HW-1 Silicon Diagnostic Ops (br50) ---------------- */
 
-extern bool s40_br50_usb_is_active(void);
-extern bool s40_br50_anc_dma_is_active(void);
-extern bool s40_br50_bt_sniff_requested(void);
+extern bool phon_br50_usb_is_active(void);
+extern bool phon_br50_anc_dma_is_active(void);
+extern bool phon_br50_bt_sniff_requested(void);
 
-#define S40_BR50_PMU_DCDC_REG_ADDR    0x00FD0300u
-#define S40_BR50_M2P_PWR_MODE_ADDR    0x00F21F11u
-#define S40_BR50_DCDC18_CON1_ADDR     0x00F2C384u
-#define S40_BR50_DCDC12_CON1_ADDR     0x00F2C3A4u
-#define S40_BR50_LPCTMU_GPCNT_GUARD   200000u
+#define PHON_BR50_PMU_DCDC_REG_ADDR    0x00FD0300u
+#define PHON_BR50_M2P_PWR_MODE_ADDR    0x00F21F11u
+#define PHON_BR50_DCDC18_CON1_ADDR     0x00F2C384u
+#define PHON_BR50_DCDC12_CON1_ADDR     0x00F2C3A4u
+#define PHON_BR50_LPCTMU_GPCNT_GUARD   200000u
 
 static void hw1_append_lock_name(char *dst, size_t *pos, size_t cap, const char *name)
 {
@@ -318,7 +358,7 @@ static void hw1_append_lock_name(char *dst, size_t *pos, size_t cap, const char 
     dst[*pos] = '\0';
 }
 
-static bool s40_br50_hw1_read_power_snap(s40_hw1_power_snap_t *out)
+static bool phon_br50_hw1_read_power_snap(phon_hw1_power_snap_t *out)
 {
     if (out == NULL) {
         return false;
@@ -328,20 +368,21 @@ static bool s40_br50_hw1_read_power_snap(s40_hw1_power_snap_t *out)
     out->lsb_hz    = (uint32_t)clk_get("lsb");
     out->hsb_sel   = (uint32_t)JL_HSBCLK->HSB_SEL;
     out->hsb_div   = (uint32_t)JL_HSBCLK->HSB_DIV;
-    const uint32_t raw_dcdc = *(const volatile uint32_t *)(uintptr_t)S40_BR50_PMU_DCDC_REG_ADDR;
-    const uint32_t m2p_mode = (uint32_t)(*(const volatile uint8_t *)(uintptr_t)S40_BR50_M2P_PWR_MODE_ADDR);
-    const uint32_t d18_en   = ((*(const volatile uint32_t *)(uintptr_t)S40_BR50_DCDC18_CON1_ADDR) & BIT(1)) ? 1u : 0u;
-    const uint32_t d12_en   = ((*(const volatile uint32_t *)(uintptr_t)S40_BR50_DCDC12_CON1_ADDR) & BIT(1)) ? 1u : 0u;
+    const uint32_t raw_dcdc = *(const volatile uint32_t *)(uintptr_t)PHON_BR50_PMU_DCDC_REG_ADDR;
+    const uint32_t m2p_mode = (uint32_t)(*(const volatile uint8_t *)(uintptr_t)PHON_BR50_M2P_PWR_MODE_ADDR);
+    const uint32_t d18_en   = ((*(const volatile uint32_t *)(uintptr_t)PHON_BR50_DCDC18_CON1_ADDR) & BIT(1)) ? 1u : 0u;
+    const uint32_t d12_en   = ((*(const volatile uint32_t *)(uintptr_t)PHON_BR50_DCDC12_CON1_ADDR) & BIT(1)) ? 1u : 0u;
     out->dcdc_reg  = (raw_dcdc & 0xFFFFu) | ((m2p_mode & 0xFFu) << 16u) | (d18_en << 24u) | (d12_en << 25u);
-    out->dcdc_type = (uint8_t)TCFG_DCDC_TYPE;
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    out->dcdc_type = bd->pmu_dcdc_type;
     out->ana_read  = (uint8_t)P33_CON_GET(P3_ANA_READ);
     out->lp_sel    = (uint8_t)TCFG_LOWPOWER_LOWPOWER_SEL;
 
-    if (s40_hal_pm_is_vbus_present())    { out->flags |= S40_HW1_PWR_FLAG_VBUS; }
-    if (s40_hal_gpio_read(S40_BR50_PIN_EXT_WAKEUP_PC04)) { out->flags |= S40_HW1_PWR_FLAG_PC04; }
-    if (s40_br50_usb_is_active())        { out->flags |= S40_HW1_PWR_FLAG_USB_SIE; }
-    if (s40_br50_anc_dma_is_active())    { out->flags |= S40_HW1_PWR_FLAG_ANC_DMA; }
-    if (s40_br50_bt_sniff_requested())   { out->flags |= S40_HW1_PWR_FLAG_SNIFF_REQ; }
+    if (phon_hal_pm_is_vbus_present())    { out->flags |= PHON_HW1_PWR_FLAG_VBUS; }
+    if (phon_hal_gpio_read(bd->pin_ext_wakeup)) { out->flags |= PHON_HW1_PWR_FLAG_PC04; }
+    if (phon_br50_usb_is_active())        { out->flags |= PHON_HW1_PWR_FLAG_USB_SIE; }
+    if (phon_br50_anc_dma_is_active())    { out->flags |= PHON_HW1_PWR_FLAG_ANC_DMA; }
+    if (phon_br50_bt_sniff_requested())   { out->flags |= PHON_HW1_PWR_FLAG_SNIFF_REQ; }
 
     size_t pos = 0u;
     const struct lp_target *p;
@@ -368,12 +409,13 @@ static bool s40_br50_hw1_read_power_snap(s40_hw1_power_snap_t *out)
  * Strictly restricted to free channels 0 (PB00) and 4 (PB04); never touches
  * PB01 (ADKEY) or PB02/PB03 (I2C0). Restores P11_PORT and disables analog immediately.
  */
-static bool s40_br50_hw1_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
+static bool phon_br50_hw1_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
 {
     if (out_khz == NULL || (ch != 0u && ch != 4u)) {
         return false;
     }
-    const uint8_t pin = (ch == 0u) ? 16u : 20u; /* PB00=16, PB04=20 */
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    const uint8_t pin = (ch == bd->touch_lpctm_ch) ? bd->pin_touch_right : bd->pin_led_white;
     const u32 saved_pb_sel = P11_PORT->PB_SEL;
     const u32 saved_pb_dir = P11_PORT->PB_DIR;
     const u32 saved_pb_die = P11_PORT->PB_DIE;
@@ -389,7 +431,7 @@ static bool s40_br50_hw1_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
     const u32 saved_con1   = P11_LPCTM0->CON1;
     const u32 saved_con6   = P11_LPCTM0->CON6;
 
-    s40_hal_gpio_configure(pin, S40_GPIO_HIGHZ);
+    phon_hal_gpio_configure(pin, PHON_GPIO_HIGHZ);
     SFR(P11_PORT->PB_SEL, ch, 1, 1);
     SFR(P11_PORT->PB_DIR, ch, 1, 1);
     SFR(P11_PORT->PB_DIE, ch, 1, 0);
@@ -419,7 +461,7 @@ static bool s40_br50_hw1_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
     SFR(JL_GPCNT0->CON, 8, 5, 15);      /* Main clock -> std24m */
     JL_GPCNT0->CON |= BIT(30) | BIT(0);
 
-    uint32_t guard = S40_BR50_LPCTMU_GPCNT_GUARD;
+    uint32_t guard = PHON_BR50_LPCTMU_GPCNT_GUARD;
     while (((JL_GPCNT0->CON & BIT(31)) == 0u) && (--guard > 0u)) {
         __asm__ volatile("nop");
     }
@@ -451,37 +493,37 @@ static bool s40_br50_hw1_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
     return true;
 }
 
-static void s40_br50_hw1_log_line(const char *msg)
+static void phon_br50_hw1_log_line(const char *msg)
 {
     if (msg != NULL) {
-        s40_log("%s", msg);
+        phon_log("%s", msg);
     }
 }
 
-static const s40_hw1_platform_ops_t k_br50_hw1_ops = {
-    .read_power_snap = s40_br50_hw1_read_power_snap,
-    .read_lpctmu_khz = s40_br50_hw1_read_lpctmu_khz,
-    .log_line        = s40_br50_hw1_log_line,
+static const phon_hw1_platform_ops_t k_br50_hw1_ops = {
+    .read_power_snap = phon_br50_hw1_read_power_snap,
+    .read_lpctmu_khz = phon_br50_hw1_read_lpctmu_khz,
+    .log_line        = phon_br50_hw1_log_line,
 };
 
-void s40_br50_hw1_register_ops(void)
+void phon_br50_hw1_register_ops(void)
 {
-    s40_hw1_probe_register_ops(&k_br50_hw1_ops);
+    phon_hw1_probe_register_ops(&k_br50_hw1_ops);
 }
 
-bool s40_hal_touch_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
+bool phon_hal_touch_read_lpctmu_khz(uint8_t ch, uint16_t *out_khz)
 {
-    return s40_br50_hw1_read_lpctmu_khz(ch, out_khz);
+    return phon_br50_hw1_read_lpctmu_khz(ch, out_khz);
 }
 
 /* Direct crystal-clocked (STD12M, 2000 Hz, PRD=6000) JL_TIMER0/1 hardware PWM:
  * immune to 24..192 MHz CPU/LSB governor changes, zero gptimer.c.o bloat (~3.6 KB ROM
  * + 240 B BSS saved), glitch-free live PWM duty updates, and strict High-Z OFF. */
-#define S40_LED_PWM_PRD          6000u   /* 12 MHz STD12M / 2000 Hz = 6000 ticks */
-#define S40_LED_TIMER_CON_PCLR   (1u << 14)
-#define S40_LED_TIMER_CON_STD12M (5u << 10)
-#define S40_LED_TIMER_CON_PWM_EN (1u << 8)
-#define S40_LED_TIMER_CON_RUN    (1u << 0)
+#define PHON_LED_PWM_PRD          6000u   /* 12 MHz STD12M / 2000 Hz = 6000 ticks */
+#define PHON_LED_TIMER_CON_PCLR   (1u << 14)
+#define PHON_LED_TIMER_CON_STD12M (5u << 10)
+#define PHON_LED_TIMER_CON_PWM_EN (1u << 8)
+#define PHON_LED_TIMER_CON_RUN    (1u << 0)
 
 typedef struct {
     JL_TIMER_TypeDef *reg;
@@ -491,26 +533,39 @@ typedef struct {
     uint8_t           hal_pin;
     bool              pwm_active;
     uint16_t          duty;
-} s40_br50_led_pwm_ch_t;
+} phon_br50_led_pwm_ch_t;
 
-static s40_br50_led_pwm_ch_t g_led_pwm_red = {
+static phon_br50_led_pwm_ch_t g_led_pwm_red = {
     .reg = JL_TIMER0, .och_sig = OUTPUT_CH_SIGNAL_TIMER0_PWM,
-    .port = PORTC, .pin_mask = BIT(3), .hal_pin = S40_BR50_PIN_LED_RED_PC03,
     .pwm_active = false, .duty = 0u
 };
-static s40_br50_led_pwm_ch_t g_led_pwm_white = {
+static phon_br50_led_pwm_ch_t g_led_pwm_white = {
     .reg = JL_TIMER1, .och_sig = OUTPUT_CH_SIGNAL_TIMER1_PWM,
-    .port = PORTB, .pin_mask = BIT(4), .hal_pin = S40_BR50_PIN_LED_WHITE_PB04,
     .pwm_active = false, .duty = 0u
 };
 
-static void s40_br50_led_stop_pwm(s40_br50_led_pwm_ch_t *ch)
+static void phon_br50_led_sync_pins(void)
+{
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    if (g_led_pwm_red.pin_mask == 0u) {
+        g_led_pwm_red.port     = phon_pm_gpio_port_enum(bd->pin_led_red);
+        g_led_pwm_red.pin_mask = (u16)BIT(bd->pin_led_red % 16u);
+        g_led_pwm_red.hal_pin  = bd->pin_led_red;
+    }
+    if (g_led_pwm_white.pin_mask == 0u) {
+        g_led_pwm_white.port     = phon_pm_gpio_port_enum(bd->pin_led_white);
+        g_led_pwm_white.pin_mask = (u16)BIT(bd->pin_led_white % 16u);
+        g_led_pwm_white.hal_pin  = bd->pin_led_white;
+    }
+}
+
+static void phon_br50_led_stop_pwm(phon_br50_led_pwm_ch_t *ch)
 {
     if (!ch->pwm_active) {
         return;
     }
-    ch->reg->CON &= ~S40_LED_TIMER_CON_PWM_EN;
-    ch->reg->CON  = S40_LED_TIMER_CON_PCLR;
+    ch->reg->CON &= ~PHON_LED_TIMER_CON_PWM_EN;
+    ch->reg->CON  = PHON_LED_TIMER_CON_PCLR;
     ch->reg->CNT  = 0u;
     ch->reg->PRD  = 0u;
     ch->reg->PWM  = 0u;
@@ -518,42 +573,42 @@ static void s40_br50_led_stop_pwm(s40_br50_led_pwm_ch_t *ch)
     ch->pwm_active = false;
 }
 
-static void s40_br50_led_apply_ch(s40_br50_led_pwm_ch_t *ch, uint16_t q10k)
+static void phon_br50_led_apply_ch(phon_br50_led_pwm_ch_t *ch, uint16_t q10k)
 {
-    if (q10k > S40_HAL_LED_PWM_MAX) {
-        q10k = S40_HAL_LED_PWM_MAX;
+    if (q10k > PHON_HAL_LED_PWM_MAX) {
+        q10k = PHON_HAL_LED_PWM_MAX;
     }
     if (q10k == 0u) {
-        s40_br50_led_stop_pwm(ch);
+        phon_br50_led_stop_pwm(ch);
         ch->duty = 0u;
-        s40_hal_gpio_configure(ch->hal_pin, S40_GPIO_HIGHZ);
+        phon_hal_gpio_configure(ch->hal_pin, PHON_GPIO_HIGHZ);
         return;
     }
-    if (q10k >= S40_HAL_LED_PWM_MAX) {
-        s40_br50_led_stop_pwm(ch);
-        ch->duty = S40_HAL_LED_PWM_MAX;
-        s40_hal_gpio_configure(ch->hal_pin, S40_GPIO_OUT_HIGH_2MA4);
+    if (q10k >= PHON_HAL_LED_PWM_MAX) {
+        phon_br50_led_stop_pwm(ch);
+        ch->duty = PHON_HAL_LED_PWM_MAX;
+        phon_hal_gpio_configure(ch->hal_pin, PHON_GPIO_OUT_HIGH_2MA4);
         return;
     }
-    const u32 pwm_ticks = ((u32)S40_LED_PWM_PRD * (u32)q10k + 5000u) / 10000u;
+    const u32 pwm_ticks = ((u32)PHON_LED_PWM_PRD * (u32)q10k + 5000u) / 10000u;
     if (pwm_ticks == 0u) {
-        s40_br50_led_stop_pwm(ch);
+        phon_br50_led_stop_pwm(ch);
         ch->duty = 0u;
-        s40_hal_gpio_configure(ch->hal_pin, S40_GPIO_HIGHZ);
+        phon_hal_gpio_configure(ch->hal_pin, PHON_GPIO_HIGHZ);
         return;
     }
     if (!ch->pwm_active) {
-        ch->reg->CON = S40_LED_TIMER_CON_PCLR;
+        ch->reg->CON = PHON_LED_TIMER_CON_PCLR;
         ch->reg->CNT = 0u;
-        ch->reg->PRD = S40_LED_PWM_PRD;
+        ch->reg->PRD = PHON_LED_PWM_PRD;
         ch->reg->PWM = pwm_ticks;
-        ch->reg->CON = S40_LED_TIMER_CON_STD12M | S40_LED_TIMER_CON_PWM_EN;
+        ch->reg->CON = PHON_LED_TIMER_CON_STD12M | PHON_LED_TIMER_CON_PWM_EN;
         (void)gpio_och_sel_output_signal(ch->hal_pin, ch->och_sig);
         gpio_set_mode(ch->port, ch->pin_mask, PORT_OUTPUT_LOW);
         gpio_set_drive_strength(ch->port, ch->pin_mask, PORT_DRIVE_STRENGT_2p4mA);
         ch->reg->CNT = 0u;
-        ch->reg->CON = S40_LED_TIMER_CON_PCLR | S40_LED_TIMER_CON_STD12M |
-                       S40_LED_TIMER_CON_PWM_EN | S40_LED_TIMER_CON_RUN;
+        ch->reg->CON = PHON_LED_TIMER_CON_PCLR | PHON_LED_TIMER_CON_STD12M |
+                       PHON_LED_TIMER_CON_PWM_EN | PHON_LED_TIMER_CON_RUN;
         ch->pwm_active = true;
         ch->duty       = q10k;
         return;
@@ -564,17 +619,18 @@ static void s40_br50_led_apply_ch(s40_br50_led_pwm_ch_t *ch, uint16_t q10k)
     }
 }
 
-void s40_hal_led_set_pwm(uint16_t red_q10k, uint16_t white_q10k)
+void phon_hal_led_set_pwm(uint16_t red_q10k, uint16_t white_q10k)
 {
+    phon_br50_led_sync_pins();
     /* Turn OFF channels first so Red+White never briefly overlap into pink. */
-    if (red_q10k == 0u)   { s40_br50_led_apply_ch(&g_led_pwm_red, 0u); }
-    if (white_q10k == 0u) { s40_br50_led_apply_ch(&g_led_pwm_white, 0u); }
-    if (red_q10k != 0u)   { s40_br50_led_apply_ch(&g_led_pwm_red, red_q10k); }
-    if (white_q10k != 0u) { s40_br50_led_apply_ch(&g_led_pwm_white, white_q10k); }
+    if (red_q10k == 0u)   { phon_br50_led_apply_ch(&g_led_pwm_red, 0u); }
+    if (white_q10k == 0u) { phon_br50_led_apply_ch(&g_led_pwm_white, 0u); }
+    if (red_q10k != 0u)   { phon_br50_led_apply_ch(&g_led_pwm_red, red_q10k); }
+    if (white_q10k != 0u) { phon_br50_led_apply_ch(&g_led_pwm_white, white_q10k); }
 }
 
-void s40_hal_led_set_raw(bool red_on, bool white_on)
+void phon_hal_led_set_raw(bool red_on, bool white_on)
 {
-    s40_hal_led_set_pwm(red_on ? S40_HAL_LED_PWM_MAX : 0u,
-                        white_on ? S40_HAL_LED_PWM_MAX : 0u);
+    phon_hal_led_set_pwm(red_on ? PHON_HAL_LED_PWM_MAX : 0u,
+                        white_on ? PHON_HAL_LED_PWM_MAX : 0u);
 }

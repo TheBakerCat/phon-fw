@@ -2,7 +2,7 @@
 #
 # Targets:
 #   make test       - Mode A: Native host CMake + Ninja + CTest (ASan + UBSan + Python)
-#   make stream     - Regenerate & verify clean 24-bit assets/stream.bin
+#   make stream     - Regenerate & verify clean 24-bit boards/$(PHON_BOARD)/assets/stream.bin
 #   make toolchain  - Bootstrap JieLi pi32v2 toolchain into ../.agent-tmp/toolchain/
 #   make fw         - Mode B: Target JL7083F6 (br50 / pi32v2 r3 +fprev1 LTO) ELF + .ufw + .phonota
 #   make fw-br28    - Target JL701N (br28 / pi32v2 r3 +fprev1) skeleton ELF
@@ -22,6 +22,12 @@ HOST_BUILD_DIR ?= build-host
 BR50_BUILD_DIR ?= build-br50
 BR28_BUILD_DIR ?= build-br28
 Q32S_WORK_DIR ?= $(WS_DIR)/.agent-tmp/p11_q32s_build
+PHON_BOARD ?= phon_s40
+ifeq ($(origin PHON_BOARD),file)
+BR28_BOARD ?= generic_br28
+else
+BR28_BOARD ?= $(PHON_BOARD)
+endif
 LDAC_BENCH ?= ON
 AUDIO_TRACE ?= OFF
 
@@ -30,12 +36,12 @@ AUDIO_TRACE ?= OFF
 all: test
 
 test check:
-	cmake -S "$(FW_DIR)" -B "$(FW_DIR)/$(HOST_BUILD_DIR)" -GNinja
+	cmake -S "$(FW_DIR)" -B "$(FW_DIR)/$(HOST_BUILD_DIR)" -GNinja -DPHON_BOARD="$(PHON_BOARD)"
 	cmake --build "$(FW_DIR)/$(HOST_BUILD_DIR)"
 	ctest --test-dir "$(FW_DIR)/$(HOST_BUILD_DIR)" --output-on-failure --parallel 4
 
 stream:
-	python3 "$(FW_DIR)/tools/compile_stream_bin.py" --verify
+	python3 "$(FW_DIR)/tools/compile_stream_bin.py" --board "$(PHON_BOARD)" --verify
 
 toolchain:
 	bash "$(FW_DIR)/tools/setup_toolchain.sh"
@@ -69,9 +75,10 @@ fw:
 		PHON_OTA_KEY_FILE="$(PHON_OTA_KEY_FILE)" \
 		JIELI_BR50_SDK_DIR="$(JIELI_BR50_SDK_DIR)" \
 		cmake -S "$(FW_DIR)" -B "$(FW_DIR)/$(BR50_BUILD_DIR)" -GNinja \
-			-DS40_TARGET_BR50=ON \
-			-DS40_LDAC_BENCH="$(LDAC_BENCH)" \
-			-DS40_AUDIO_TRACE="$(AUDIO_TRACE)" \
+			-DPHON_BOARD="$(PHON_BOARD)" \
+			-DPHON_TARGET_BR50=ON \
+			-DPHON_LDAC_BENCH="$(LDAC_BENCH)" \
+			-DPHON_AUDIO_TRACE="$(AUDIO_TRACE)" \
 			-DCMAKE_TOOLCHAIN_FILE="$(FW_DIR)/cmake/pi32v2-toolchain.cmake" \
 			-DJIELI_BR50_SDK_DIR="$(JIELI_BR50_SDK_DIR)" && \
 		cmake --build "$(FW_DIR)/$(BR50_BUILD_DIR)"; \
@@ -104,14 +111,15 @@ fw:
 			-w /ws/phon-fw \
 			"$(DOCKER_IMAGE)" \
 			bash -c "cmake -S . -B $(BR50_BUILD_DIR) -GNinja \
-				-DS40_TARGET_BR50=ON \
-				-DS40_LDAC_BENCH=$(LDAC_BENCH) \
-				-DS40_AUDIO_TRACE=$(AUDIO_TRACE) \
+				-DPHON_BOARD=$(PHON_BOARD) \
+				-DPHON_TARGET_BR50=ON \
+				-DPHON_LDAC_BENCH=$(LDAC_BENCH) \
+				-DPHON_AUDIO_TRACE=$(AUDIO_TRACE) \
 				-DCMAKE_TOOLCHAIN_FILE=cmake/pi32v2-toolchain.cmake \
 				-DJIELI_BR50_SDK_DIR=/sdk && \
 				cmake --build $(BR50_BUILD_DIR)"; \
 	fi
-	@python3 "$(FW_DIR)/tools/verify_phon_ufw.py" "$(FW_DIR)/$(BR50_BUILD_DIR)/phon_s40.ufw"
+	@python3 "$(FW_DIR)/tools/verify_phon_ufw.py" --board "$(PHON_BOARD)" "$(FW_DIR)/$(BR50_BUILD_DIR)/$(PHON_BOARD).ufw"
 
 fw-br28:
 	@bash "$(FW_DIR)/tools/setup_toolchain.sh" --check >/dev/null || bash "$(FW_DIR)/tools/setup_toolchain.sh"
@@ -124,7 +132,8 @@ fw-br28:
 		PHON_TOOLCHAIN_DIR="$$TC_DIR" \
 		JIELI_BR28_SDK_DIR="$(JIELI_BR28_SDK_DIR)" \
 		cmake -S "$(FW_DIR)" -B "$(FW_DIR)/$(BR28_BUILD_DIR)" -GNinja \
-			-DS40_TARGET_BR28=ON \
+			-DPHON_BOARD="$(BR28_BOARD)" \
+			-DPHON_TARGET_BR28=ON \
 			-DCMAKE_TOOLCHAIN_FILE="$(FW_DIR)/cmake/pi32v2-toolchain.cmake" \
 			-DJIELI_BR28_SDK_DIR="$(JIELI_BR28_SDK_DIR)" && \
 		cmake --build "$(FW_DIR)/$(BR28_BUILD_DIR)"; \
@@ -145,14 +154,15 @@ fw-br28:
 			-w /ws/phon-fw \
 			"$(DOCKER_IMAGE)" \
 			bash -c "cmake -S . -B $(BR28_BUILD_DIR) -GNinja \
-				-DS40_TARGET_BR28=ON \
+				-DPHON_BOARD=$(BR28_BOARD) \
+				-DPHON_TARGET_BR28=ON \
 				-DCMAKE_TOOLCHAIN_FILE=cmake/pi32v2-toolchain.cmake \
 				-DJIELI_BR28_SDK_DIR=/sdk-br28 && \
 				cmake --build $(BR28_BUILD_DIR)"; \
 	fi
 
 pack:
-	python3 "$(FW_DIR)/tools/pack_phon_fw.py" --output-dir "$(FW_DIR)/$(BR50_BUILD_DIR)"
+	python3 "$(FW_DIR)/tools/pack_phon_fw.py" --board "$(PHON_BOARD)" --output-dir "$(FW_DIR)/$(BR50_BUILD_DIR)"
 
 clean:
 	rm -rf "$(FW_DIR)/$(HOST_BUILD_DIR)" "$(FW_DIR)/$(BR50_BUILD_DIR)" "$(FW_DIR)/$(BR28_BUILD_DIR)" "$(FW_DIR)/build-fw"

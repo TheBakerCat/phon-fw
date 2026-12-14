@@ -2,7 +2,7 @@
  * dsp/src/phon_audio_graph.c — Lock-free SPSC + Phon Audio Processing Graph
  */
 
-#include "s40/dsp/phon_audio_graph.h"
+#include "phon/dsp/phon_audio_graph.h"
 #include "dsp_math.h"
 
 #include <string.h>
@@ -21,7 +21,7 @@ static inline int32_t graph_f32_to_q23(float x)
     return (v >= 0.0f) ? (int32_t)(v + 0.5f) : (int32_t)(v - 0.5f);
 }
 
-int phon_audio_spsc_init(s40_spsc_pcm_t *q)
+int phon_audio_spsc_init(phon_spsc_pcm_t *q)
 {
     if (q == NULL) { return -1; }
     memset(q, 0, sizeof(*q));
@@ -29,7 +29,7 @@ int phon_audio_spsc_init(s40_spsc_pcm_t *q)
     return 0;
 }
 
-void phon_audio_spsc_reset(s40_spsc_pcm_t *q)
+void phon_audio_spsc_reset(phon_spsc_pcm_t *q)
 {
     if (q == NULL) { return; }
     q->rd = 0u;
@@ -37,7 +37,7 @@ void phon_audio_spsc_reset(s40_spsc_pcm_t *q)
     PHON_AUDIO_BARRIER();
 }
 
-size_t phon_audio_spsc_available(const s40_spsc_pcm_t *q)
+size_t phon_audio_spsc_available(const phon_spsc_pcm_t *q)
 {
     if (q == NULL || q->capacity_frames == 0u) { return 0u; }
     const uint32_t w = q->wr;
@@ -45,14 +45,14 @@ size_t phon_audio_spsc_available(const s40_spsc_pcm_t *q)
     return (size_t)(w - r);
 }
 
-size_t phon_audio_spsc_free_space(const s40_spsc_pcm_t *q)
+size_t phon_audio_spsc_free_space(const phon_spsc_pcm_t *q)
 {
     if (q == NULL || q->capacity_frames == 0u) { return 0u; }
     const size_t avail = phon_audio_spsc_available(q);
     return (avail < q->capacity_frames) ? ((size_t)q->capacity_frames - avail) : 0u;
 }
 
-size_t phon_audio_spsc_push(s40_spsc_pcm_t *q, const float *stereo_lr, size_t frames)
+size_t phon_audio_spsc_push(phon_spsc_pcm_t *q, const float *stereo_lr, size_t frames)
 {
     if (q == NULL || stereo_lr == NULL || frames == 0u || q->capacity_frames == 0u) {
         return 0u;
@@ -75,7 +75,7 @@ size_t phon_audio_spsc_push(s40_spsc_pcm_t *q, const float *stereo_lr, size_t fr
     return to_write;
 }
 
-size_t phon_audio_spsc_pop(s40_spsc_pcm_t *q, float *out_stereo_lr, size_t max_frames)
+size_t phon_audio_spsc_pop(phon_spsc_pcm_t *q, float *out_stereo_lr, size_t max_frames)
 {
     if (q == NULL || out_stereo_lr == NULL || max_frames == 0u || q->capacity_frames == 0u) {
         return 0u;
@@ -98,7 +98,7 @@ size_t phon_audio_spsc_pop(s40_spsc_pcm_t *q, float *out_stereo_lr, size_t max_f
     return to_read;
 }
 
-const float *phon_audio_spsc_peek_read(const s40_spsc_pcm_t *q, size_t *out_contig_frames)
+const float *phon_audio_spsc_peek_read(const phon_spsc_pcm_t *q, size_t *out_contig_frames)
 {
     if (out_contig_frames != NULL) { *out_contig_frames = 0u; }
     if (q == NULL || q->capacity_frames == 0u) { return NULL; }
@@ -115,7 +115,7 @@ const float *phon_audio_spsc_peek_read(const s40_spsc_pcm_t *q, size_t *out_cont
     return &q->samples[idx * 2u];
 }
 
-void phon_audio_spsc_consume(s40_spsc_pcm_t *q, size_t frames)
+void phon_audio_spsc_consume(phon_spsc_pcm_t *q, size_t frames)
 {
     if (q == NULL || frames == 0u) { return; }
     const size_t avail = phon_audio_spsc_available(q);
@@ -136,13 +136,13 @@ int phon_audio_graph_init(phon_audio_graph_t *g, uint32_t in_rate_hz, uint32_t o
     if (g == NULL) { return -1; }
     memset(g, 0, sizeof(*g));
     if (phon_audio_spsc_init(&g->in_ring) != 0) { return -1; }
-    if (s40_src_init(&g->src, in_rate_hz, out_rate_hz, 2u) != 0) { return -1; }
-    s40_limiter_cfg_t lcfg;
-    s40_limiter_default_cfg(&lcfg);
+    if (phon_src_init(&g->src, in_rate_hz, out_rate_hz, 2u) != 0) { return -1; }
+    phon_limiter_cfg_t lcfg;
+    phon_limiter_default_cfg(&lcfg);
     lcfg.enabled = true;
     lcfg.ceiling_db = -0.1f;
     lcfg.lookahead_samples = 16u;
-    (void)s40_limiter_init(&g->limiter, out_rate_hz, &lcfg);
+    (void)phon_limiter_init(&g->limiter, out_rate_hz, &lcfg);
     g->in_rate_hz          = in_rate_hz;
     g->out_rate_hz         = out_rate_hz;
     g->master_gain         = 1.0f;
@@ -158,8 +158,8 @@ void phon_audio_graph_reset(phon_audio_graph_t *g)
 {
     if (g == NULL) { return; }
     phon_audio_spsc_reset(&g->in_ring);
-    s40_src_reset(&g->src);
-    s40_limiter_reset(&g->limiter);
+    phon_src_reset(&g->src);
+    phon_limiter_reset(&g->limiter);
     g->cur_gain        = g->muted ? 0.0f : g->master_gain;
     g->recovery_gain   = 1.0f;
     g->servo_int_ppm   = 0.0f;
@@ -174,15 +174,15 @@ int phon_audio_graph_set_rates(phon_audio_graph_t *g, uint32_t in_rate_hz, uint3
                             float drift_ppm)
 {
     if (g == NULL || !g->initialized) { return -1; }
-    if (s40_src_set_rates(&g->src, in_rate_hz, out_rate_hz) != 0) { return -1; }
-    s40_src_set_drift_ppm(&g->src, drift_ppm);
+    if (phon_src_set_rates(&g->src, in_rate_hz, out_rate_hz) != 0) { return -1; }
+    phon_src_set_drift_ppm(&g->src, drift_ppm);
     if (g->out_rate_hz != out_rate_hz) {
-        s40_limiter_cfg_t lcfg;
-        s40_limiter_default_cfg(&lcfg);
+        phon_limiter_cfg_t lcfg;
+        phon_limiter_default_cfg(&lcfg);
         lcfg.enabled = true;
         lcfg.ceiling_db = -0.1f;
         lcfg.lookahead_samples = 16u;
-        (void)s40_limiter_init(&g->limiter, out_rate_hz, &lcfg);
+        (void)phon_limiter_init(&g->limiter, out_rate_hz, &lcfg);
         g->gain_slew_step = graph_slew_step_for_rate(out_rate_hz);
     }
     g->in_rate_hz  = in_rate_hz;
@@ -232,7 +232,7 @@ void phon_audio_graph_set_bypass(phon_audio_graph_t *g, uint32_t bypass_mask)
 void phon_audio_graph_set_gain(phon_audio_graph_t *g, float linear_gain, bool muted)
 {
     if (g == NULL) { return; }
-    g->master_gain = s40_dsp_clampf(linear_gain, 0.0f, 4.0f);
+    g->master_gain = phon_dsp_clampf(linear_gain, 0.0f, 4.0f);
     g->muted       = muted;
     /* Before first rendered frame (fresh init/reset), snap immediately so
      * starting muted produces exact silence; mid-stream changes slew smoothly. */
@@ -265,9 +265,9 @@ int phon_audio_graph_tick(phon_audio_graph_t *g, float *opt_out_stereo, size_t m
     /* Optional PI clock-drift servo: track ring fill vs target and nudge SRC ppm smoothly. */
     if (g->servo_enabled && (g->bypass_mask & PHON_AUDIO_NODE_BYPASS_SRC) == 0u) {
         const float err = (float)avail - (float)g->servo_target_frames;
-        g->servo_int_ppm = s40_dsp_clampf(g->servo_int_ppm + (err * 0.04f), -1200.0f, 1200.0f);
-        g->servo_drift_ppm = s40_dsp_clampf((err * 2.5f) + g->servo_int_ppm, -1500.0f, 1500.0f);
-        s40_src_set_drift_ppm(&g->src, g->servo_drift_ppm);
+        g->servo_int_ppm = phon_dsp_clampf(g->servo_int_ppm + (err * 0.04f), -1200.0f, 1200.0f);
+        g->servo_drift_ppm = phon_dsp_clampf((err * 2.5f) + g->servo_int_ppm, -1500.0f, 1500.0f);
+        phon_src_set_drift_ppm(&g->src, g->servo_drift_ppm);
     }
 
     size_t out_limit = PHON_AUDIO_GRAPH_BLOCK_FRAMES;
@@ -305,7 +305,7 @@ int phon_audio_graph_tick(phon_audio_graph_t *g, float *opt_out_stereo, size_t m
         memcpy(g->work_out, in_ptr, n * 2u * sizeof(float));
         out_n = (int)n;
     } else {
-        out_n = s40_src_process_f32(&g->src, in_ptr, got_in, g->work_out, out_limit);
+        out_n = phon_src_process_f32(&g->src, in_ptr, got_in, g->work_out, out_limit);
     }
     if (in_ptr != g->work_in) {
         phon_audio_spsc_consume(&g->in_ring, got_in);
@@ -319,8 +319,8 @@ int phon_audio_graph_tick(phon_audio_graph_t *g, float *opt_out_stereo, size_t m
         g->cur_gain = 0.0f;
     }
     const bool need_gain = g->muted ||
-                           s40_dsp_fabsf(g->cur_gain - 1.0f) > 1.0e-5f ||
-                           s40_dsp_fabsf(target_gain - 1.0f) > 1.0e-5f ||
+                           phon_dsp_fabsf(g->cur_gain - 1.0f) > 1.0e-5f ||
+                           phon_dsp_fabsf(target_gain - 1.0f) > 1.0e-5f ||
                            g->recovery_gain < 0.9999f;
     if (need_gain) {
         for (size_t i = 0u; i < n_out; ++i) {
@@ -353,7 +353,7 @@ int phon_audio_graph_tick(phon_audio_graph_t *g, float *opt_out_stereo, size_t m
         for (size_t i = 0u; i < n_out * 2u; ++i) {
             g->q23_tmp[i] = graph_f32_to_q23(g->work_out[i]);
         }
-        (void)s40_limiter_process_q23(&g->limiter, g->q23_tmp, g->q23_tmp, (uint32_t)n_out, 2u, 23u);
+        (void)phon_limiter_process_q23(&g->limiter, g->q23_tmp, g->q23_tmp, (uint32_t)n_out, 2u, 23u);
         const float inv_q23 = 1.0f / 8388608.0f;
         for (size_t i = 0u; i < n_out * 2u; ++i) {
             g->work_out[i] = (float)g->q23_tmp[i] * inv_q23;
@@ -378,7 +378,7 @@ uint32_t phon_audio_graph_latency_us(const phon_audio_graph_t *g)
     const size_t ring_frames = phon_audio_spsc_available(&g->in_ring);
     const float ring_us = ((float)ring_frames * 1000000.0f) / (float)g->in_rate_hz;
     const float src_us = ((g->bypass_mask & PHON_AUDIO_NODE_BYPASS_SRC) == 0u)
-                       ? ((0.5f * (float)S40_SRC_TAPS * 1000000.0f) / (float)g->in_rate_hz)
+                       ? ((0.5f * (float)PHON_SRC_TAPS * 1000000.0f) / (float)g->in_rate_hz)
                        : 0.0f;
     const float lim_us = ((g->bypass_mask & PHON_AUDIO_NODE_BYPASS_LIMITER) == 0u &&
                           g->limiter.cfg.lookahead_samples > 0u)

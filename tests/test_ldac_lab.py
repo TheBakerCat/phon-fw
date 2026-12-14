@@ -459,7 +459,7 @@ class LdacDecoderTests(unittest.TestCase):
         import ctypes
         import os
         root = Path(__file__).resolve().parent.parent
-        so_path = tmp_dir / "libs40_ldac_dec.so"
+        so_path = tmp_dir / "libphon_ldac_dec.so"
         cc = os.environ.get("CC", "cc")
         subprocess.run(
             [cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
@@ -478,20 +478,20 @@ class LdacDecoderTests(unittest.TestCase):
                 ("status", ctypes.c_uint8),
             ]
 
-        lib.s40_ldac_dec_state_size.argtypes = []
-        lib.s40_ldac_dec_state_size.restype = ctypes.c_size_t
-        state_sz = lib.s40_ldac_dec_state_size()
+        lib.phon_ldac_dec_state_size.argtypes = []
+        lib.phon_ldac_dec_state_size.restype = ctypes.c_size_t
+        state_sz = lib.phon_ldac_dec_state_size()
 
         class LdacDec(ctypes.Structure):
             _fields_ = [("raw", ctypes.c_uint8 * state_sz)]
 
-        lib.s40_ldac_dec_init.argtypes = [ctypes.POINTER(LdacDec)]
-        lib.s40_ldac_dec_reset.argtypes = [ctypes.POINTER(LdacDec)]
-        lib.s40_ldac_dec_frame.argtypes = [
+        lib.phon_ldac_dec_init.argtypes = [ctypes.POINTER(LdacDec)]
+        lib.phon_ldac_dec_reset.argtypes = [ctypes.POINTER(LdacDec)]
+        lib.phon_ldac_dec_frame.argtypes = [
             ctypes.POINTER(LdacDec), ctypes.c_char_p, ctypes.c_size_t,
             ctypes.POINTER(ctypes.c_int32), ctypes.c_size_t, ctypes.POINTER(LdacHdr),
         ]
-        lib.s40_ldac_dec_frame.restype = ctypes.c_int
+        lib.phon_ldac_dec_frame.restype = ctypes.c_int
         return ctypes, lib, LdacDec, LdacHdr
 
     def test_roundtrip_tdac_and_c11_parity_48k_96k_modes(self):
@@ -530,7 +530,7 @@ class LdacDecoderTests(unittest.TestCase):
                 self.assertEqual((hdr.sample_rate_hz, hdr.channel_mode), (rate_hz, mode))
 
                 dec = LdacDec()
-                lib.s40_ldac_dec_init(ctypes.byref(dec))
+                lib.phon_ldac_dec_init(ctypes.byref(dec))
                 out_buf = (ctypes.c_int32 * (n * chans))()
                 c_hdr = LdacHdr()
                 c_pcm_bytes = bytearray()
@@ -538,7 +538,7 @@ class LdacDecoderTests(unittest.TestCase):
                 for frame_hdr in lab.parse_frames(bytes(encoded)):
                     chunk = bytes(encoded[offset:offset + frame_hdr.frame_bytes])
                     offset += frame_hdr.frame_bytes
-                    got_n = lib.s40_ldac_dec_frame(ctypes.byref(dec), chunk, len(chunk),
+                    got_n = lib.phon_ldac_dec_frame(ctypes.byref(dec), chunk, len(chunk),
                                                    out_buf, n, ctypes.byref(c_hdr))
                     self.assertEqual(got_n, n)
                     for i in range(n * chans):
@@ -617,10 +617,10 @@ class LdacDecoderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ctypes, lib, LdacDec, LdacHdr = self._compile_c_decoder(Path(tmp))
             dec = LdacDec()
-            lib.s40_ldac_dec_init(ctypes.byref(dec))
+            lib.phon_ldac_dec_init(ctypes.byref(dec))
             out_buf = (ctypes.c_int32 * 128)()
             c_hdr = LdacHdr()
-            self.assertEqual(lib.s40_ldac_dec_frame(ctypes.byref(dec), frm, len(frm),
+            self.assertEqual(lib.phon_ldac_dec_frame(ctypes.byref(dec), frm, len(frm),
                                                     out_buf, 128, ctypes.byref(c_hdr)), 128)
             c_pcm = b"".join(int(out_buf[i]).to_bytes(3, "little", signed=True) for i in range(128))
             self.assertEqual(lab.compare_pcm(py_pcm, c_pcm, 24, 1, tolerance=3)["matches"], True)
@@ -629,11 +629,11 @@ class LdacDecoderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ctypes, lib, LdacDec, LdacHdr = self._compile_c_decoder(Path(tmp))
             dec = LdacDec()
-            lib.s40_ldac_dec_init(ctypes.byref(dec))
+            lib.phon_ldac_dec_init(ctypes.byref(dec))
             out_buf = (ctypes.c_int32 * 512)()
             c_hdr = LdacHdr()
             bad = b"\xab\x70\x00" + bytes(10)
-            self.assertEqual(lib.s40_ldac_dec_frame(ctypes.byref(dec), bad, len(bad),
+            self.assertEqual(lib.phon_ldac_dec_frame(ctypes.byref(dec), bad, len(bad),
                                                     out_buf, 256, ctypes.byref(c_hdr)), -1)
 
 

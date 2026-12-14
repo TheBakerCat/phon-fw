@@ -42,12 +42,23 @@ def _resolve_signing_key(cli_key: str, ota_path: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Verify Phon S40 JLUFW (.ufw) & optional .phonota")
+    ap = argparse.ArgumentParser(description="Verify Phon JLUFW (.ufw) & optional .phonota")
+    ap.add_argument(
+        "--board",
+        default="phon_s40",
+        help="Board artifact prefix (default: phon_s40)",
+    )
+    ap.add_argument(
+        "--chip-key",
+        type=lambda x: int(x, 0),
+        default=None,
+        help="Optional expected chip_key (e.g. 0x3496)",
+    )
     ap.add_argument(
         "ufw",
         nargs="?",
-        default=str(TOOLS_DIR.parent / "build-br50/phon_s40.ufw"),
-        help="Path to .ufw image to verify (default: build-br50/phon_s40.ufw)",
+        default="",
+        help="Path to .ufw image to verify (default: build-br50/<board>.ufw)",
     )
     ap.add_argument(
         "--ota",
@@ -61,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = ap.parse_args(argv)
 
-    ufw_path = Path(args.ufw)
+    ufw_path = Path(args.ufw) if args.ufw else (TOOLS_DIR.parent / f"build-br50/{args.board}.ufw")
     if not ufw_path.is_file():
         print(f"ERROR: UFW image not found: {ufw_path.name}", file=sys.stderr)
         return 1
@@ -69,6 +80,12 @@ def main(argv: list[str] | None = None) -> int:
     ufw_bytes = ufw_path.read_bytes()
     sha256_hex = hashlib.sha256(ufw_bytes).hexdigest()
     stats = pack.verify_ufw_container(ufw_bytes)
+    if args.chip_key is not None and stats["chip_key"] != args.chip_key:
+        print(
+            f"ERROR: chip_key mismatch (expected 0x{args.chip_key:04x}, got 0x{stats['chip_key']:04x})",
+            file=sys.stderr,
+        )
+        return 1
     print(
         f"UFW OK: file={ufw_path.name} bytes={stats['ufw_bytes']} "
         f"bank_el=0x{stats['bank_el']:06x} p11_bytes={stats['p11_bytes']} "

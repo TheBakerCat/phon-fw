@@ -9,21 +9,21 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "s40/services/led_mgr.h"
-#include "s40/hal/bt_radio.h"
-#include "s40/hal/gpio.h"
-#include "s40/hal/types.h"
+#include "phon/services/led_mgr.h"
+#include "phon/hal/bt_radio.h"
+#include "phon/hal/gpio.h"
+#include "phon/hal/types.h"
 
 #include <string.h>
 
-#define S40_LED_FULL_DONE_SHOW_MS   3000u
-#define S40_LED_FIND_ME_DEFAULT_MS  15000u
-#define S40_LED_PREVIEW_TOTAL_MS    320u
-#define S40_LED_CONN_POLL_MS        1000u
+#define PHON_LED_FULL_DONE_SHOW_MS   3000u
+#define PHON_LED_FIND_ME_DEFAULT_MS  15000u
+#define PHON_LED_PREVIEW_TOTAL_MS    320u
+#define PHON_LED_CONN_POLL_MS        1000u
 
 typedef struct {
     bool              initialized;
-    s40_led_cfg_t     cfg;
+    phon_led_cfg_t     cfg;
     bool              connected;
     bool              conn_override;
     bool              conn_polled;
@@ -40,10 +40,10 @@ typedef struct {
     bool              preview_pending;
     bool              preview_active;
     uint32_t          preview_start_ms;
-    s40_led_fx_t      fx_pending;
-    s40_led_fx_t      fx_active;
+    phon_led_fx_t      fx_pending;
+    phon_led_fx_t      fx_active;
     uint32_t          fx_start_ms;
-    s40_led_pattern_t active_pat;
+    phon_led_pattern_t active_pat;
     uint32_t          pat_start_ms;
     bool              raw_red;
     bool              raw_white;
@@ -51,9 +51,9 @@ typedef struct {
     uint16_t          pwm_white;
     bool              hw_synced;
     bool              manual_override;
-} s40_led_ctx_t;
+} phon_led_ctx_t;
 
-static s40_led_ctx_t g_led;
+static phon_led_ctx_t g_led;
 
 /* 33-point CIE/gamma-2.2 perceptual brightness LUT: round(10000 * (i/32)^2.2). */
 static const uint16_t k_led_gamma22[33] = {
@@ -67,27 +67,27 @@ static const uint16_t k_led_gamma22[33] = {
 static uint16_t led_gamma22_q10k(uint16_t lin_q10k)
 {
     if (lin_q10k == 0u) { return 0u; }
-    if (lin_q10k >= S40_HAL_LED_PWM_MAX) { return S40_HAL_LED_PWM_MAX; }
+    if (lin_q10k >= PHON_HAL_LED_PWM_MAX) { return PHON_HAL_LED_PWM_MAX; }
     const uint32_t scaled = (uint32_t)lin_q10k * 32u;
-    const uint32_t idx    = scaled / S40_HAL_LED_PWM_MAX;
-    const uint32_t frac   = scaled % S40_HAL_LED_PWM_MAX;
-    if (idx >= 32u) { return S40_HAL_LED_PWM_MAX; }
+    const uint32_t idx    = scaled / PHON_HAL_LED_PWM_MAX;
+    const uint32_t frac   = scaled % PHON_HAL_LED_PWM_MAX;
+    if (idx >= 32u) { return PHON_HAL_LED_PWM_MAX; }
     const uint32_t a = k_led_gamma22[idx];
     const uint32_t b = k_led_gamma22[idx + 1u];
-    uint32_t out = a + (((b - a) * frac + (S40_HAL_LED_PWM_MAX / 2u)) / S40_HAL_LED_PWM_MAX);
+    uint32_t out = a + (((b - a) * frac + (PHON_HAL_LED_PWM_MAX / 2u)) / PHON_HAL_LED_PWM_MAX);
     /* No artificial floor clamp: allow smooth hardware fade all the way down to 1/6000 tick -> 0. */
-    return (out > S40_HAL_LED_PWM_MAX) ? S40_HAL_LED_PWM_MAX : (uint16_t)out;
+    return (out > PHON_HAL_LED_PWM_MAX) ? PHON_HAL_LED_PWM_MAX : (uint16_t)out;
 }
 
 static uint16_t led_smoothstep_q10k(uint32_t num, uint32_t den)
 {
-    if (den == 0u || num >= den) { return S40_HAL_LED_PWM_MAX; }
+    if (den == 0u || num >= den) { return PHON_HAL_LED_PWM_MAX; }
     if (num == 0u) { return 0u; }
     /* Smoothstep 3u^2 - 2u^3 in 10-bit fixed point (0..1024) -> 0..10000. */
     const uint32_t u  = (num * 1024u) / den;
     const uint32_t u2 = (u * u) >> 10u;
     const uint32_t s  = (u2 * (3072u - (2u * u))) >> 10u;
-    return (uint16_t)((s * S40_HAL_LED_PWM_MAX + 512u) >> 10u);
+    return (uint16_t)((s * PHON_HAL_LED_PWM_MAX + 512u) >> 10u);
 }
 
 static uint16_t led_soft_pulse_env(uint32_t ph, uint32_t dur_ms,
@@ -98,12 +98,12 @@ static uint16_t led_soft_pulse_env(uint32_t ph, uint32_t dur_ms,
         /* Subtle 4% spark at ph==0 so short pulses respond on the first tick,
          * while falling edge fades seamlessly all the way to 0 (no bottom stall). */
         const uint32_t ramp = led_smoothstep_q10k(ph, rise_ms);
-        return (uint16_t)(400u + ((ramp * 9600u) / S40_HAL_LED_PWM_MAX));
+        return (uint16_t)(400u + ((ramp * 9600u) / PHON_HAL_LED_PWM_MAX));
     }
     if (fall_ms > 0u && ph > (dur_ms - fall_ms)) {
         return led_smoothstep_q10k(dur_ms - ph, fall_ms);
     }
-    return S40_HAL_LED_PWM_MAX;
+    return PHON_HAL_LED_PWM_MAX;
 }
 
 static uint16_t led_breath_env(uint32_t ph, uint32_t active_ms)
@@ -116,13 +116,13 @@ static uint16_t led_breath_env(uint32_t ph, uint32_t active_ms)
     return led_smoothstep_q10k(active_ms - ph, active_ms - half);
 }
 
-static uint32_t led_fx_duration_ms(s40_led_fx_t fx)
+static uint32_t led_fx_duration_ms(phon_led_fx_t fx)
 {
     switch (fx) {
-    case S40_LED_FX_POWER_ON:     return 860u;
-    case S40_LED_FX_POWER_OFF:    return 600u;
-    case S40_LED_FX_CONNECTED:    return 560u;
-    case S40_LED_FX_DISCONNECTED: return 440u;
+    case PHON_LED_FX_POWER_ON:     return 860u;
+    case PHON_LED_FX_POWER_OFF:    return 600u;
+    case PHON_LED_FX_CONNECTED:    return 560u;
+    case PHON_LED_FX_DISCONNECTED: return 440u;
     default:                      return 0u;
     }
 }
@@ -130,34 +130,34 @@ static uint32_t led_fx_duration_ms(s40_led_fx_t fx)
 static void ensure_init(void)
 {
     if (!g_led.initialized) {
-        s40_led_mgr_init();
+        phon_led_mgr_init();
     }
 }
 
 static void pick_prefer_white(bool *red, bool *white)
 {
-    if ((g_led.cfg.color_mask & S40_LED_COLOR_WHITE) != 0u) {
+    if ((g_led.cfg.color_mask & PHON_LED_COLOR_WHITE) != 0u) {
         *white = true;
-    } else if ((g_led.cfg.color_mask & S40_LED_COLOR_RED) != 0u) {
+    } else if ((g_led.cfg.color_mask & PHON_LED_COLOR_RED) != 0u) {
         *red = true;
     }
 }
 
 static void pick_prefer_red(bool *red, bool *white)
 {
-    if ((g_led.cfg.color_mask & S40_LED_COLOR_RED) != 0u) {
+    if ((g_led.cfg.color_mask & PHON_LED_COLOR_RED) != 0u) {
         *red = true;
-    } else if ((g_led.cfg.color_mask & S40_LED_COLOR_WHITE) != 0u) {
+    } else if ((g_led.cfg.color_mask & PHON_LED_COLOR_WHITE) != 0u) {
         *white = true;
     }
 }
 
 static void apply_hw_pwm(uint16_t red_lin, uint16_t white_lin)
 {
-    if ((g_led.cfg.color_mask & S40_LED_COLOR_RED) == 0u) {
+    if ((g_led.cfg.color_mask & PHON_LED_COLOR_RED) == 0u) {
         red_lin = 0u;
     }
-    if ((g_led.cfg.color_mask & S40_LED_COLOR_WHITE) == 0u) {
+    if ((g_led.cfg.color_mask & PHON_LED_COLOR_WHITE) == 0u) {
         white_lin = 0u;
     }
     if (g_led.cfg.brightness_pct == 0u) {
@@ -179,7 +179,7 @@ static void apply_hw_pwm(uint16_t red_lin, uint16_t white_lin)
         g_led.raw_red   = (red_pwm > 0u);
         g_led.raw_white = (white_pwm > 0u);
         g_led.hw_synced = true;
-        s40_hal_led_set_pwm(red_pwm, white_pwm);
+        phon_hal_led_set_pwm(red_pwm, white_pwm);
     }
 }
 
@@ -204,132 +204,132 @@ static void poll_bt_connection_if_needed(uint32_t now_ms)
     if (g_led.conn_override) {
         return;
     }
-    if (g_led.conn_polled && (now_ms - g_led.last_conn_poll_ms) < S40_LED_CONN_POLL_MS) {
+    if (g_led.conn_polled && (now_ms - g_led.last_conn_poll_ms) < PHON_LED_CONN_POLL_MS) {
         return;
     }
     g_led.conn_polled       = true;
     g_led.last_conn_poll_ms = now_ms;
 
     bool any_conn = false;
-    s40_bt_host_info_t hosts[S40_BT_MAX_HOSTS];
-    uint8_t cnt = s40_hal_bt_multipoint_get_hosts(hosts, S40_BT_MAX_HOSTS, NULL);
-    for (uint8_t i = 0u; i < cnt && i < S40_BT_MAX_HOSTS; i++) {
-        if ((hosts[i].flags & S40_BT_HOST_FLAG_CONNECTED) != 0u) {
+    phon_bt_host_info_t hosts[PHON_BT_MAX_HOSTS];
+    uint8_t cnt = phon_hal_bt_multipoint_get_hosts(hosts, PHON_BT_MAX_HOSTS, NULL);
+    for (uint8_t i = 0u; i < cnt && i < PHON_BT_MAX_HOSTS; i++) {
+        if ((hosts[i].flags & PHON_BT_HOST_FLAG_CONNECTED) != 0u) {
             any_conn = true;
             break;
         }
     }
     if (!any_conn) {
-        s40_ble_diag_t ble;
+        phon_ble_diag_t ble;
         memset(&ble, 0, sizeof(ble));
-        if (s40_hal_ble_diag(&ble) && ble.connected) {
+        if (phon_hal_ble_diag(&ble) && ble.connected) {
             any_conn = true;
         }
     }
     g_led.connected = any_conn;
 }
 
-static s40_led_pattern_t resolve_pattern(uint32_t now_ms)
+static phon_led_pattern_t resolve_pattern(uint32_t now_ms)
 {
-    if (g_led.cfg.mode == (uint8_t)S40_LED_MODE_OFF_SILENT || g_led.cfg.brightness_pct == 0u) {
-        return S40_LED_PAT_IDLE;
+    if (g_led.cfg.mode == (uint8_t)PHON_LED_MODE_OFF_SILENT || g_led.cfg.brightness_pct == 0u) {
+        return PHON_LED_PAT_IDLE;
     }
 
     if (g_led.find_me_active) {
         if ((now_ms - g_led.find_me_start_ms) >= g_led.find_me_dur_ms) {
             g_led.find_me_active = false;
-        } else if (g_led.cfg.mode != (uint8_t)S40_LED_MODE_CHARGING_ONLY) {
-            return S40_LED_PAT_FIND_ME;
+        } else if (g_led.cfg.mode != (uint8_t)PHON_LED_MODE_CHARGING_ONLY) {
+            return PHON_LED_PAT_FIND_ME;
         }
     }
 
-    if (g_led.cfg.mode != (uint8_t)S40_LED_MODE_CHARGING_ONLY) {
+    if (g_led.cfg.mode != (uint8_t)PHON_LED_MODE_CHARGING_ONLY) {
         if (g_led.pairing) {
-            return S40_LED_PAT_PAIRING;
+            return PHON_LED_PAT_PAIRING;
         }
         if (g_led.low_bat_level >= 2u && !g_led.vbus_present) {
-            return S40_LED_PAT_CRIT_BAT;
+            return PHON_LED_PAT_CRIT_BAT;
         }
         if (g_led.low_bat_level == 1u && !g_led.vbus_present) {
-            return S40_LED_PAT_LOW_BATTERY;
+            return PHON_LED_PAT_LOW_BATTERY;
         }
     }
 
-    if (g_led.cfg.mode == (uint8_t)S40_LED_MODE_STANDARD ||
-        g_led.cfg.mode == (uint8_t)S40_LED_MODE_CHARGING_ONLY) {
+    if (g_led.cfg.mode == (uint8_t)PHON_LED_MODE_STANDARD ||
+        g_led.cfg.mode == (uint8_t)PHON_LED_MODE_CHARGING_ONLY) {
         if (g_led.vbus_present) {
             if (g_led.full_latched) {
-                if (!g_led.full_shown && (now_ms - g_led.full_start_ms) < S40_LED_FULL_DONE_SHOW_MS) {
-                    return S40_LED_PAT_CHARGE_FULL;
+                if (!g_led.full_shown && (now_ms - g_led.full_start_ms) < PHON_LED_FULL_DONE_SHOW_MS) {
+                    return PHON_LED_PAT_CHARGE_FULL;
                 }
                 g_led.full_shown = true;
-                return S40_LED_PAT_IDLE;
+                return PHON_LED_PAT_IDLE;
             }
-            return S40_LED_PAT_CHARGING;
+            return PHON_LED_PAT_CHARGING;
         }
     }
 
-    if (g_led.cfg.mode == (uint8_t)S40_LED_MODE_STANDARD && !g_led.vbus_present) {
+    if (g_led.cfg.mode == (uint8_t)PHON_LED_MODE_STANDARD && !g_led.vbus_present) {
         poll_bt_connection_if_needed(now_ms);
         if (g_led.connected) {
-            return S40_LED_PAT_CONNECTED;
+            return PHON_LED_PAT_CONNECTED;
         }
     }
 
-    return S40_LED_PAT_IDLE;
+    return PHON_LED_PAT_IDLE;
 }
 
-static int apply_cfg_common(const s40_led_cfg_t *cfg, bool trigger_preview)
+static int apply_cfg_common(const phon_led_cfg_t *cfg, bool trigger_preview)
 {
     ensure_init();
-    if (cfg == NULL || cfg->mode > (uint8_t)S40_LED_MODE_CHARGING_ONLY ||
+    if (cfg == NULL || cfg->mode > (uint8_t)PHON_LED_MODE_CHARGING_ONLY ||
         cfg->brightness_pct > 100u) {
-        return S40_ERR_ARG;
+        return PHON_ERR_ARG;
     }
-    uint8_t mask = (uint8_t)(cfg->color_mask & S40_LED_COLOR_BOTH);
-    if (cfg->mode != (uint8_t)S40_LED_MODE_OFF_SILENT && mask == 0u) {
-        mask = S40_LED_COLOR_BOTH;
+    uint8_t mask = (uint8_t)(cfg->color_mask & PHON_LED_COLOR_BOTH);
+    if (cfg->mode != (uint8_t)PHON_LED_MODE_OFF_SILENT && mask == 0u) {
+        mask = PHON_LED_COLOR_BOTH;
     }
     g_led.cfg.mode           = cfg->mode;
     g_led.cfg.brightness_pct = cfg->brightness_pct;
     g_led.cfg.color_mask     = mask;
 
-    if (g_led.cfg.mode == (uint8_t)S40_LED_MODE_OFF_SILENT || g_led.cfg.brightness_pct == 0u) {
+    if (g_led.cfg.mode == (uint8_t)PHON_LED_MODE_OFF_SILENT || g_led.cfg.brightness_pct == 0u) {
         g_led.preview_pending = false;
         g_led.preview_active  = false;
-        g_led.active_pat      = S40_LED_PAT_IDLE;
+        g_led.active_pat      = PHON_LED_PAT_IDLE;
         apply_hw_pwm(0u, 0u);
     } else if (trigger_preview) {
-        s40_led_mgr_preview();
+        phon_led_mgr_preview();
     }
-    return S40_OK;
+    return PHON_OK;
 }
 
-void s40_led_mgr_init(void)
+void phon_led_mgr_init(void)
 {
     memset(&g_led, 0, sizeof(g_led));
-    g_led.cfg.mode           = (uint8_t)S40_LED_MODE_STANDARD;
+    g_led.cfg.mode           = (uint8_t)PHON_LED_MODE_STANDARD;
     g_led.cfg.brightness_pct = 100u;
-    g_led.cfg.color_mask     = S40_LED_COLOR_BOTH;
-    g_led.active_pat         = S40_LED_PAT_IDLE;
+    g_led.cfg.color_mask     = PHON_LED_COLOR_BOTH;
+    g_led.active_pat         = PHON_LED_PAT_IDLE;
     g_led.initialized        = true;
     apply_hw_pwm(0u, 0u);
 }
 
-int s40_led_mgr_set_cfg(const s40_led_cfg_t *cfg) { return apply_cfg_common(cfg, true); }
-int s40_led_mgr_restore_cfg(const s40_led_cfg_t *cfg) { return apply_cfg_common(cfg, false); }
+int phon_led_mgr_set_cfg(const phon_led_cfg_t *cfg) { return apply_cfg_common(cfg, true); }
+int phon_led_mgr_restore_cfg(const phon_led_cfg_t *cfg) { return apply_cfg_common(cfg, false); }
 
-void s40_led_mgr_preview(void)
+void phon_led_mgr_preview(void)
 {
     ensure_init();
-    if (g_led.cfg.mode == (uint8_t)S40_LED_MODE_OFF_SILENT || g_led.cfg.brightness_pct == 0u) {
+    if (g_led.cfg.mode == (uint8_t)PHON_LED_MODE_OFF_SILENT || g_led.cfg.brightness_pct == 0u) {
         return;
     }
     g_led.preview_pending = true;
     g_led.preview_active  = false;
 }
 
-void s40_led_mgr_get_cfg(s40_led_cfg_t *out_cfg)
+void phon_led_mgr_get_cfg(phon_led_cfg_t *out_cfg)
 {
     ensure_init();
     if (out_cfg != NULL) {
@@ -337,20 +337,20 @@ void s40_led_mgr_get_cfg(s40_led_cfg_t *out_cfg)
     }
 }
 
-void s40_led_mgr_set_connected(bool connected)
+void phon_led_mgr_set_connected(bool connected)
 {
     ensure_init();
     g_led.conn_override = true;
     g_led.connected     = connected;
 }
 
-void s40_led_mgr_set_pairing(bool active)
+void phon_led_mgr_set_pairing(bool active)
 {
     ensure_init();
     g_led.pairing = active;
 }
 
-void s40_led_mgr_set_charging(bool vbus_present, bool full_latched, uint32_t now_ms)
+void phon_led_mgr_set_charging(bool vbus_present, bool full_latched, uint32_t now_ms)
 {
     ensure_init();
     if (!vbus_present) {
@@ -367,100 +367,100 @@ void s40_led_mgr_set_charging(bool vbus_present, bool full_latched, uint32_t now
     g_led.full_latched = full_latched;
 }
 
-void s40_led_mgr_set_low_battery(uint8_t level)
+void phon_led_mgr_set_low_battery(uint8_t level)
 {
     ensure_init();
     g_led.low_bat_level = (level > 2u) ? 2u : level;
 }
 
-void s40_led_mgr_trigger_find_me(uint32_t now_ms, uint32_t duration_ms)
+void phon_led_mgr_trigger_find_me(uint32_t now_ms, uint32_t duration_ms)
 {
     ensure_init();
     g_led.find_me_active   = true;
     g_led.find_me_start_ms = now_ms;
-    g_led.find_me_dur_ms   = (duration_ms == 0u) ? S40_LED_FIND_ME_DEFAULT_MS : duration_ms;
+    g_led.find_me_dur_ms   = (duration_ms == 0u) ? PHON_LED_FIND_ME_DEFAULT_MS : duration_ms;
 }
 
-void s40_led_mgr_stop_find_me(void)
+void phon_led_mgr_stop_find_me(void)
 {
     ensure_init();
     g_led.find_me_active = false;
 }
 
-void s40_led_mgr_set_manual(bool active, bool red_on, bool white_on)
+void phon_led_mgr_set_manual(bool active, bool red_on, bool white_on)
 {
     ensure_init();
     g_led.manual_override = active;
     if (active) {
         g_led.preview_pending = false;
         g_led.preview_active  = false;
-        g_led.active_pat      = S40_LED_PAT_IDLE;
+        g_led.active_pat      = PHON_LED_PAT_IDLE;
         g_led.raw_red         = red_on;
         g_led.raw_white       = white_on;
-        g_led.pwm_red         = red_on ? S40_HAL_LED_PWM_MAX : 0u;
-        g_led.pwm_white       = white_on ? S40_HAL_LED_PWM_MAX : 0u;
+        g_led.pwm_red         = red_on ? PHON_HAL_LED_PWM_MAX : 0u;
+        g_led.pwm_white       = white_on ? PHON_HAL_LED_PWM_MAX : 0u;
         g_led.hw_synced       = true;
-        s40_hal_led_set_raw(red_on, white_on);
+        phon_hal_led_set_raw(red_on, white_on);
     } else {
         g_led.hw_synced = false;
     }
 }
 
-bool s40_led_mgr_is_manual(void) { return g_led.manual_override; }
+bool phon_led_mgr_is_manual(void) { return g_led.manual_override; }
 
-void s40_led_mgr_force_off(void)
+void phon_led_mgr_force_off(void)
 {
     ensure_init();
     g_led.manual_override = false;
     g_led.preview_pending = false;
     g_led.preview_active  = false;
-    g_led.fx_pending      = S40_LED_FX_NONE;
-    g_led.fx_active       = S40_LED_FX_NONE;
-    g_led.active_pat      = S40_LED_PAT_IDLE;
+    g_led.fx_pending      = PHON_LED_FX_NONE;
+    g_led.fx_active       = PHON_LED_FX_NONE;
+    g_led.active_pat      = PHON_LED_PAT_IDLE;
     g_led.hw_synced       = false;
     apply_hw_pwm(0u, 0u);
 }
 
-void s40_led_mgr_trigger_fx(s40_led_fx_t fx)
+void phon_led_mgr_trigger_fx(phon_led_fx_t fx)
 {
     ensure_init();
-    if (fx == S40_LED_FX_NONE || led_fx_duration_ms(fx) == 0u) {
+    if (fx == PHON_LED_FX_NONE || led_fx_duration_ms(fx) == 0u) {
         return;
     }
-    if (g_led.cfg.mode == (uint8_t)S40_LED_MODE_OFF_SILENT ||
-        g_led.cfg.mode == (uint8_t)S40_LED_MODE_CHARGING_ONLY ||
+    if (g_led.cfg.mode == (uint8_t)PHON_LED_MODE_OFF_SILENT ||
+        g_led.cfg.mode == (uint8_t)PHON_LED_MODE_CHARGING_ONLY ||
         g_led.cfg.brightness_pct == 0u) {
         return;
     }
     /* Never let transient link events interrupt charging breath, pairing, or power-on. */
-    if (fx != S40_LED_FX_POWER_ON && fx != S40_LED_FX_POWER_OFF) {
+    if (fx != PHON_LED_FX_POWER_ON && fx != PHON_LED_FX_POWER_OFF) {
         if (g_led.vbus_present || g_led.pairing || g_led.find_me_active ||
-            g_led.fx_active == S40_LED_FX_POWER_ON || g_led.fx_pending == S40_LED_FX_POWER_ON ||
-            g_led.fx_active == S40_LED_FX_POWER_OFF) {
+            g_led.fx_active == PHON_LED_FX_POWER_ON || g_led.fx_pending == PHON_LED_FX_POWER_ON ||
+            g_led.fx_active == PHON_LED_FX_POWER_OFF) {
             return;
         }
     }
     g_led.fx_pending = fx;
 }
 
-static void eval_led_fx(s40_led_fx_t fx, uint32_t el, uint16_t *red_l, uint16_t *white_l)
+static void eval_led_fx(phon_led_fx_t fx, uint32_t el, uint16_t *red_l, uint16_t *white_l)
 {
     *red_l = 0u;
     *white_l = 0u;
     switch (fx) {
-    case S40_LED_FX_POWER_ON:
+    case PHON_LED_FX_POWER_ON:
         /* One serene pure-white breath (0 -> 100% -> 0 over 860 ms). */
         pick_level_prefer_white(led_breath_env(el, 860u), red_l, white_l);
         break;
-    case S40_LED_FX_POWER_OFF:
+    case PHON_LED_FX_POWER_OFF:
         /* One calm red exhale to dark (600 ms). */
         pick_level_prefer_red(led_soft_pulse_env(el, 600u, 80u, 460u), red_l, white_l);
         break;
-    case S40_LED_FX_CONNECTED:
+    case PHON_LED_FX_CONNECTED:
         /* Single calm pearl-white confirmation swell (560 ms). */
         pick_level_prefer_white(led_breath_env(el, 560u), red_l, white_l);
         break;
-    case S40_LED_FX_DISCONNECTED:
+    case PHON_LED_FX_DISCONNECTED:
         /* Gentle quiet white fade-out (440 ms). */
         pick_level_prefer_white((uint16_t)(((uint32_t)led_breath_env(el, 440u) * 70u) / 100u),
                                 red_l, white_l);
@@ -470,7 +470,7 @@ static void eval_led_fx(s40_led_fx_t fx, uint32_t el, uint16_t *red_l, uint16_t 
     }
 }
 
-void s40_led_mgr_tick(uint32_t now_ms)
+void phon_led_mgr_tick(uint32_t now_ms)
 {
     ensure_init();
     if (g_led.manual_override) {
@@ -484,8 +484,8 @@ void s40_led_mgr_tick(uint32_t now_ms)
     }
     if (g_led.preview_active) {
         uint32_t pel = now_ms - g_led.preview_start_ms;
-        if (pel < S40_LED_PREVIEW_TOTAL_MS &&
-            g_led.cfg.mode != (uint8_t)S40_LED_MODE_OFF_SILENT &&
+        if (pel < PHON_LED_PREVIEW_TOTAL_MS &&
+            g_led.cfg.mode != (uint8_t)PHON_LED_MODE_OFF_SILENT &&
             g_led.cfg.brightness_pct > 0u) {
             uint16_t red_l = 0u, white_l = 0u;
             uint16_t env = 0u;
@@ -497,39 +497,39 @@ void s40_led_mgr_tick(uint32_t now_ms)
             if (env > 0u) {
                 pick_level_prefer_white(env, &red_l, &white_l);
             }
-            g_led.active_pat = S40_LED_PAT_PREVIEW;
+            g_led.active_pat = PHON_LED_PAT_PREVIEW;
             apply_hw_pwm(red_l, white_l);
             return;
         }
         g_led.preview_active = false;
-        g_led.active_pat     = S40_LED_PAT_IDLE;
+        g_led.active_pat     = PHON_LED_PAT_IDLE;
         g_led.pat_start_ms   = now_ms;
     }
 
-    if (g_led.fx_pending != S40_LED_FX_NONE) {
+    if (g_led.fx_pending != PHON_LED_FX_NONE) {
         g_led.fx_active   = g_led.fx_pending;
-        g_led.fx_pending  = S40_LED_FX_NONE;
+        g_led.fx_pending  = PHON_LED_FX_NONE;
         g_led.fx_start_ms = now_ms;
     }
-    if (g_led.fx_active != S40_LED_FX_NONE) {
+    if (g_led.fx_active != PHON_LED_FX_NONE) {
         const uint32_t dur = led_fx_duration_ms(g_led.fx_active);
         const uint32_t fel = now_ms - g_led.fx_start_ms;
         if (!g_led.find_me_active && fel < dur &&
-            g_led.cfg.mode != (uint8_t)S40_LED_MODE_OFF_SILENT &&
-            g_led.cfg.mode != (uint8_t)S40_LED_MODE_CHARGING_ONLY &&
+            g_led.cfg.mode != (uint8_t)PHON_LED_MODE_OFF_SILENT &&
+            g_led.cfg.mode != (uint8_t)PHON_LED_MODE_CHARGING_ONLY &&
             g_led.cfg.brightness_pct > 0u) {
             uint16_t red_l = 0u, white_l = 0u;
             eval_led_fx(g_led.fx_active, fel, &red_l, &white_l);
-            g_led.active_pat = S40_LED_PAT_FX;
+            g_led.active_pat = PHON_LED_PAT_FX;
             apply_hw_pwm(red_l, white_l);
             return;
         }
-        g_led.fx_active  = S40_LED_FX_NONE;
-        g_led.active_pat = S40_LED_PAT_IDLE;
+        g_led.fx_active  = PHON_LED_FX_NONE;
+        g_led.active_pat = PHON_LED_PAT_IDLE;
         g_led.pat_start_ms = now_ms;
     }
 
-    s40_led_pattern_t next = resolve_pattern(now_ms);
+    phon_led_pattern_t next = resolve_pattern(now_ms);
     if (next != g_led.active_pat) {
         g_led.active_pat   = next;
         g_led.pat_start_ms = now_ms;
@@ -540,9 +540,9 @@ void s40_led_mgr_tick(uint32_t now_ms)
     uint16_t white_l = 0u;
 
     switch (g_led.active_pat) {
-    case S40_LED_PAT_IDLE:
+    case PHON_LED_PAT_IDLE:
         break;
-    case S40_LED_PAT_FIND_ME: {
+    case PHON_LED_PAT_FIND_ME: {
         uint32_t ph = elapsed % 500u;
         if (ph < 140u) {
             pick_level_prefer_white(led_soft_pulse_env(ph, 140u, 30u, 50u), &red_l, &white_l);
@@ -551,7 +551,7 @@ void s40_led_mgr_tick(uint32_t now_ms)
         }
         break;
     }
-    case S40_LED_PAT_PAIRING: {
+    case PHON_LED_PAT_PAIRING: {
         /* Calm continuous white breathing (1.8 s cycle: 1.5 s smooth breath + 0.3 s rest). */
         uint32_t ph = elapsed % 1800u;
         uint16_t env = led_breath_env(ph, 1500u);
@@ -560,7 +560,7 @@ void s40_led_mgr_tick(uint32_t now_ms)
         }
         break;
     }
-    case S40_LED_PAT_CRIT_BAT: {
+    case PHON_LED_PAT_CRIT_BAT: {
         uint32_t ph = elapsed % 1400u;
         uint16_t env = led_soft_pulse_env(ph, 280u, 50u, 160u);
         if (env > 0u) {
@@ -568,7 +568,7 @@ void s40_led_mgr_tick(uint32_t now_ms)
         }
         break;
     }
-    case S40_LED_PAT_LOW_BATTERY: {
+    case PHON_LED_PAT_LOW_BATTERY: {
         uint32_t ph = elapsed % 4000u;
         uint16_t env = led_soft_pulse_env(ph, 420u, 120u, 260u);
         if (env > 0u) {
@@ -576,7 +576,7 @@ void s40_led_mgr_tick(uint32_t now_ms)
         }
         break;
     }
-    case S40_LED_PAT_CHARGING: {
+    case PHON_LED_PAT_CHARGING: {
         /* Serene 3.4 s organic breathing cycle (2.8 s seamless 0->88%->0 + 0.6 s dark rest). */
         uint32_t ph = elapsed % 3400u;
         uint16_t env = led_breath_env(ph, 2800u);
@@ -585,15 +585,15 @@ void s40_led_mgr_tick(uint32_t now_ms)
         }
         break;
     }
-    case S40_LED_PAT_CHARGE_FULL: {
+    case PHON_LED_PAT_CHARGE_FULL: {
         /* 3.0 s completion indicator: gentle 220 ms fade-in, steady white, 480 ms fade-out. */
-        uint16_t env = led_soft_pulse_env(elapsed, S40_LED_FULL_DONE_SHOW_MS, 220u, 480u);
+        uint16_t env = led_soft_pulse_env(elapsed, PHON_LED_FULL_DONE_SHOW_MS, 220u, 480u);
         if (env > 0u) {
             pick_level_prefer_white(env, &red_l, &white_l);
         }
         break;
     }
-    case S40_LED_PAT_CONNECTED: {
+    case PHON_LED_PAT_CONNECTED: {
         /* Calm subtle 80 ms white breath pulse every 5.0 s in STANDARD mode. */
         uint32_t ph = elapsed % 5000u;
         uint16_t env = led_soft_pulse_env(ph, 80u, 25u, 45u);
@@ -609,19 +609,19 @@ void s40_led_mgr_tick(uint32_t now_ms)
     apply_hw_pwm(red_l, white_l);
 }
 
-s40_led_pattern_t s40_led_mgr_get_active_pattern(void)
+phon_led_pattern_t phon_led_mgr_get_active_pattern(void)
 {
     if (g_led.preview_active || g_led.preview_pending) {
-        return S40_LED_PAT_PREVIEW;
+        return PHON_LED_PAT_PREVIEW;
     }
     return g_led.active_pat;
 }
 
-bool s40_led_mgr_is_animating(void)
+bool phon_led_mgr_is_animating(void)
 {
     if (!g_led.initialized) { return false; }
     if (g_led.manual_override) { return g_led.pwm_red > 0u || g_led.pwm_white > 0u; }
-    if (g_led.cfg.mode == S40_LED_MODE_OFF_SILENT || g_led.cfg.brightness_pct == 0u) {
+    if (g_led.cfg.mode == PHON_LED_MODE_OFF_SILENT || g_led.cfg.brightness_pct == 0u) {
         return false;
     }
     if (g_led.fx_active || g_led.preview_active || g_led.preview_pending ||
@@ -629,25 +629,25 @@ bool s40_led_mgr_is_animating(void)
         return true;
     }
     switch (g_led.active_pat) {
-    case S40_LED_PAT_CHARGING:
-    case S40_LED_PAT_CHARGE_FULL:
-    case S40_LED_PAT_PAIRING:
-    case S40_LED_PAT_FIND_ME:
-    case S40_LED_PAT_LOW_BATTERY:
-    case S40_LED_PAT_CRIT_BAT:
+    case PHON_LED_PAT_CHARGING:
+    case PHON_LED_PAT_CHARGE_FULL:
+    case PHON_LED_PAT_PAIRING:
+    case PHON_LED_PAT_FIND_ME:
+    case PHON_LED_PAT_LOW_BATTERY:
+    case PHON_LED_PAT_CRIT_BAT:
         return true;
     default:
         return false;
     }
 }
 
-void s40_led_mgr_get_raw_state(bool *out_red, bool *out_white)
+void phon_led_mgr_get_raw_state(bool *out_red, bool *out_white)
 {
     if (out_red != NULL)   { *out_red   = g_led.raw_red; }
     if (out_white != NULL) { *out_white = g_led.raw_white; }
 }
 
-void s40_led_mgr_get_pwm_state(uint16_t *out_red_q10k, uint16_t *out_white_q10k)
+void phon_led_mgr_get_pwm_state(uint16_t *out_red_q10k, uint16_t *out_white_q10k)
 {
     if (out_red_q10k != NULL)   { *out_red_q10k   = g_led.pwm_red; }
     if (out_white_q10k != NULL) { *out_white_q10k = g_led.pwm_white; }

@@ -10,9 +10,9 @@
 #include "jlstream.h"
 #include "media/audio_base.h"
 
-#define S40_DAC_RATE_SEL_MASK 0x1fu
+#define PHON_DAC_RATE_SEL_MASK 0x1fu
 
-extern void s40_log(const char *fmt, ...);
+extern void phon_log(const char *fmt, ...);
 extern struct audio_dac_hdl dac_hdl;
 
 static unsigned a2dp_port_bits(const struct stream_oport *port)
@@ -22,15 +22,15 @@ static unsigned a2dp_port_bits(const struct stream_oport *port)
     return port->fmt.bit_wide == DATA_BIT_WIDE_24BIT ? 24u : 0u;
 }
 
-static s40_a2dp_pcm_format_t a2dp_pcm_format(const struct stream_oport *port)
+static phon_a2dp_pcm_format_t a2dp_pcm_format(const struct stream_oport *port)
 {
-    return (s40_a2dp_pcm_format_t){
+    return (phon_a2dp_pcm_format_t){
         .rate_hz = port == NULL ? 0u : port->fmt.sample_rate,
         .bits = a2dp_port_bits(port),
     };
 }
 
-static void a2dp_read_formats(const struct stream_oport *source, s40_a2dp_snapshot_t *out)
+static void a2dp_read_formats(const struct stream_oport *source, phon_a2dp_snapshot_t *out)
 {
     out->source_rate_hz = source == NULL ? 0u : source->fmt.sample_rate;
     for (const struct stream_oport *port = source; port != NULL && port->next != NULL; ) {
@@ -65,13 +65,13 @@ static void a2dp_read_formats(const struct stream_oport *source, s40_a2dp_snapsh
     }
 }
 
-void s40_br50_a2dp_read_snapshot(const struct jlstream *stream, uint8_t peer[6], s40_a2dp_snapshot_t *out)
+void phon_br50_a2dp_read_snapshot(const struct jlstream *stream, uint8_t peer[6], phon_a2dp_snapshot_t *out)
 {
     void *device = btstack_get_conn_device(peer);
     const struct stream_node *source_node = stream->snode == NULL ? NULL : &stream->snode->node;
     const struct stream_oport *source = source_node == NULL ? NULL : source_node->oport;
     struct stream_iport *decoder = source == NULL ? NULL : source->next;
-    *out = (s40_a2dp_snapshot_t){
+    *out = (phon_a2dp_snapshot_t){
         .stack_state = device == NULL ? -1 : btstack_get_device_a2dp_state(device),
         .graph_state = stream->state,
         .thread_state = (unsigned)stream->thread_state,
@@ -85,30 +85,30 @@ void s40_br50_a2dp_read_snapshot(const struct jlstream *stream, uint8_t peer[6],
         .dac_frames = audio_dac_buffered_frames(&dac_hdl),
         .dac_read_ptr = JL_AUDDAC->DAC_HRP,
         .dac_write_ptr = JL_AUDDAC->DAC_SWP,
-        .dac_rate_sel = JL_AUDDAC->DAC_CON0 & S40_DAC_RATE_SEL_MASK,
+        .dac_rate_sel = JL_AUDDAC->DAC_CON0 & PHON_DAC_RATE_SEL_MASK,
         .sys_clock_hz = clk_get("sys"),
     };
     a2dp_read_formats(source, out);
-    s40_br50_a2dp_read_flow(&out->flow);
+    phon_br50_a2dp_read_flow(&out->flow);
 }
 
-void s40_br50_a2dp_report_format(const struct jlstream *stream)
+void phon_br50_a2dp_report_format(const struct jlstream *stream)
 {
     if (stream->snode == NULL) { return; }
     const struct stream_oport *source = stream->snode->node.oport;
     if (source == NULL) { return; }
-    s40_bt_a2dp_codec_t codec = S40_BT_A2DP_CODEC_UNKNOWN;
+    phon_bt_a2dp_codec_t codec = PHON_BT_A2DP_CODEC_UNKNOWN;
     const char *name = "unknown";
     switch (source->fmt.coding_type) {
-    case AUDIO_CODING_SBC:  codec = S40_BT_A2DP_CODEC_SBC;  name = "SBC"; break;
-    case AUDIO_CODING_AAC:  codec = S40_BT_A2DP_CODEC_AAC;  name = "AAC"; break;
-    case AUDIO_CODING_LDAC: codec = S40_BT_A2DP_CODEC_LDAC; name = "LDAC"; break;
+    case AUDIO_CODING_SBC:  codec = PHON_BT_A2DP_CODEC_SBC;  name = "SBC"; break;
+    case AUDIO_CODING_AAC:  codec = PHON_BT_A2DP_CODEC_AAC;  name = "AAC"; break;
+    case AUDIO_CODING_LDAC: codec = PHON_BT_A2DP_CODEC_LDAC; name = "LDAC"; break;
     }
-    s40_a2dp_snapshot_t formats = { .source_rate_hz = 0u };
+    phon_a2dp_snapshot_t formats = { .source_rate_hz = 0u };
     a2dp_read_formats(source, &formats);
-    s40_log("[S40:A2DP codec=%s rate=%u channel=0x%02x dec_bits=%u convert=%u/%u dac_bits=%u dac_rate=%u]\n",
+    phon_log("[PHON:A2DP codec=%s rate=%u channel=0x%02x dec_bits=%u convert=%u/%u dac_bits=%u dac_rate=%u]\n",
             name, (unsigned)source->fmt.sample_rate, (unsigned)source->fmt.channel_mode,
             formats.decoder_out.bits, formats.convert_in.bits, formats.convert_out.bits,
             formats.dac_in.bits, formats.dac_in.rate_hz);
-    s40_br50_bt_emit_event(S40_BT_EVT_A2DP_FORMAT, ((uint32_t)codec << 24u) | source->fmt.sample_rate);
+    phon_br50_bt_emit_event(PHON_BT_EVT_A2DP_FORMAT, ((uint32_t)codec << 24u) | source->fmt.sample_rate);
 }

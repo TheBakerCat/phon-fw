@@ -2,7 +2,7 @@
  * platform/br50/open_ldac_bridge.c
  *
  * R3 Independent Open C11 LDAC Decoder Bridge (replaces closed lib_ldac_dec.a
- * and patched s40_ldac_tst_lean.o without any 600-second demo restriction).
+ * and patched phon_ldac_tst_lean.o without any 600-second demo restriction).
  *
  * Implements the exact JieLi audio_decoder_ops ABI expected by media.a(ldac_dec.c.o)
  * via get_ldac_ops():
@@ -11,7 +11,7 @@
  *   - Supports 24-bit Q23 (int32_t) and 16-bit (int16_t) output bitwidths & L/R/mix channel modes
  */
 
-#include "s40/dsp/ldac_dec.h"
+#include "phon/dsp/ldac_dec.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,9 +24,9 @@
 extern unsigned long audio_jiffies_usec(void);
 extern u32 clk_get(const char *name);
 
-#define S40_LDAC_RX_BUF_BYTES    2560u /* >= MAX_TAIL_CARRY + max A2DP RTP payload (~1024 B) */
-#define S40_LDAC_MAX_TAIL_CARRY  1024u
-#define S40_LDAC_ERR_NEED_DATA   0x48u
+#define PHON_LDAC_RX_BUF_BYTES    2560u /* >= MAX_TAIL_CARRY + max A2DP RTP payload (~1024 B) */
+#define PHON_LDAC_MAX_TAIL_CARRY  1024u
+#define PHON_LDAC_ERR_NEED_DATA   0x48u
 
 static struct {
     uint32_t ok_frames;
@@ -50,10 +50,10 @@ typedef struct {
     u16 ch_cfg;     /* raw chconfig_id: 0/4=mono, 1=dual, 2=stereo */
     u16 lock_sr_ch;
     u32 frlen;
-} s40_ldac_cfg84_t;
+} phon_ldac_cfg84_t;
 
 typedef struct {
-    s40_ldac_dec_t  dec;
+    phon_ldac_dec_t  dec;
     IF_DECODER_IO   io;
     deccfg_inf      dci;
     dec_inf_t       inf;
@@ -71,9 +71,9 @@ typedef struct {
     uint16_t        out_pos;
     uint16_t        out_len;
     uint8_t         ver_info[4]; /* ver=200 (0x00c8), rsv=0, limit=0 -> skip A2DP hdr cleanly */
-    uint8_t         rx_buf[S40_LDAC_RX_BUF_BYTES];
-    int32_t         pcm_buf[S40_LDAC_MAX_SAMPLES * 2u];
-} s40_sdk_ldac_ctx_t;
+    uint8_t         rx_buf[PHON_LDAC_RX_BUF_BYTES];
+    int32_t         pcm_buf[PHON_LDAC_MAX_SAMPLES * 2u];
+} phon_sdk_ldac_ctx_t;
 
 static inline int16_t q23_to_i16(int32_t v)
 {
@@ -86,7 +86,7 @@ static inline int16_t q23_to_i16(int32_t v)
 static u32 open_ldac_need_dcbuf_size(void *dci)
 {
     (void)dci;
-    return (u32)sizeof(s40_sdk_ldac_ctx_t);
+    return (u32)sizeof(phon_sdk_ldac_ctx_t);
 }
 
 static u32 open_ldac_need_skbuf_size(void *dci)
@@ -104,10 +104,10 @@ static u32 open_ldac_open(void *work_buf, void *stk_buf,
     if (work_buf == NULL || decoder_io == NULL || dci == NULL) {
         return 4u;
     }
-    s40_sdk_ldac_ctx_t *ctx = (s40_sdk_ldac_ctx_t *)work_buf;
+    phon_sdk_ldac_ctx_t *ctx = (phon_sdk_ldac_ctx_t *)work_buf;
     memset(ctx, 0, sizeof(*ctx));
     memset(&g_ldac_diag, 0, sizeof(g_ldac_diag));
-    s40_ldac_dec_init(&ctx->dec);
+    phon_ldac_dec_init(&ctx->dec);
 
     ctx->io  = *decoder_io;
     ctx->dci = *(const deccfg_inf *)dci;
@@ -126,7 +126,7 @@ static u32 open_ldac_open(void *work_buf, void *stk_buf,
     return 0u;
 }
 
-static u32 open_ldac_flush_output(s40_sdk_ldac_ctx_t *ctx)
+static u32 open_ldac_flush_output(phon_sdk_ldac_ctx_t *ctx)
 {
     if (ctx->out_pos >= ctx->out_len) {
         return 0u;
@@ -141,21 +141,21 @@ static u32 open_ldac_flush_output(s40_sdk_ldac_ctx_t *ctx)
     return (ctx->out_pos < ctx->out_len) ? 0u : 1u;
 }
 
-static bool open_ldac_check_partial(const s40_sdk_ldac_ctx_t *ctx, const uint8_t *p, size_t avail)
+static bool open_ldac_check_partial(const phon_sdk_ldac_ctx_t *ctx, const uint8_t *p, size_t avail)
 {
-    if (avail == 0u || avail >= S40_LDAC_MAX_TAIL_CARRY) {
+    if (avail == 0u || avail >= PHON_LDAC_MAX_TAIL_CARRY) {
         return false;
     }
     if (avail < 3u) {
         return true;
     }
-    if (p[0] != S40_LDAC_SYNCWORD) {
+    if (p[0] != PHON_LDAC_SYNCWORD) {
         return false;
     }
     const uint32_t r = (p[1] >> 5) & 7u;
     const uint32_t ch = (p[1] >> 3) & 3u;
     const uint16_t plen = (uint16_t)(((((uint16_t)(p[1] & 7u)) << 6) | (p[2] >> 2)) + 1u);
-    const uint16_t min_plen = (ch == (uint32_t)S40_LDAC_CH_MONO) ? 11u : 22u;
+    const uint16_t min_plen = (ch == (uint32_t)PHON_LDAC_CH_MONO) ? 11u : 22u;
     if (r >= 4u || ch >= 3u || plen < min_plen) {
         return false;
     }
@@ -173,9 +173,9 @@ static u32 open_ldac_run(void *work_buf, u32 type, void *stk_buf)
     (void)type;
     (void)stk_buf;
     if (work_buf == NULL) {
-        return S40_LDAC_ERR_NEED_DATA;
+        return PHON_LDAC_ERR_NEED_DATA;
     }
-    s40_sdk_ldac_ctx_t *ctx = (s40_sdk_ldac_ctx_t *)work_buf;
+    phon_sdk_ldac_ctx_t *ctx = (phon_sdk_ldac_ctx_t *)work_buf;
 
     /* 1. Drain any pending PCM output left from a partial downstream write */
     if (ctx->out_pos < ctx->out_len) {
@@ -183,7 +183,7 @@ static u32 open_ldac_run(void *work_buf, u32 type, void *stk_buf)
         return 0u;
     }
 
-    s40_ldac_header_t hdr;
+    phon_ldac_header_t hdr;
     int n_samples = 0;
     size_t frame_bytes = 0u;
 
@@ -196,7 +196,7 @@ static u32 open_ldac_run(void *work_buf, u32 type, void *stk_buf)
                 need_refill = open_ldac_check_partial(ctx, ctx->rx_buf + ctx->rx_pos, avail);
                 break;
             }
-            if (ctx->rx_buf[ctx->rx_pos] != S40_LDAC_SYNCWORD) {
+            if (ctx->rx_buf[ctx->rx_pos] != PHON_LDAC_SYNCWORD) {
                 g_ldac_diag.resync_bytes++;
                 ctx->rx_pos++;
                 continue;
@@ -205,7 +205,7 @@ static u32 open_ldac_run(void *work_buf, u32 type, void *stk_buf)
                 need_refill = true;
                 break;
             }
-            if (s40_ldac_parse_header(ctx->rx_buf + ctx->rx_pos, avail, &hdr) != 0) {
+            if (phon_ldac_parse_header(ctx->rx_buf + ctx->rx_pos, avail, &hdr) != 0) {
                 g_ldac_diag.resync_bytes++;
                 ctx->rx_pos++;
                 continue;
@@ -219,11 +219,11 @@ static u32 open_ldac_run(void *work_buf, u32 type, void *stk_buf)
             }
             frame_bytes = (size_t)hdr.payload_bytes + 3u;
             const unsigned long t0 = audio_jiffies_usec();
-            n_samples = s40_ldac_dec_frame(&ctx->dec,
+            n_samples = phon_ldac_dec_frame(&ctx->dec,
                                            ctx->rx_buf + ctx->rx_pos,
                                            frame_bytes,
                                            ctx->pcm_buf,
-                                           S40_LDAC_MAX_SAMPLES,
+                                           PHON_LDAC_MAX_SAMPLES,
                                            &hdr);
             const uint32_t dt = (uint32_t)(audio_jiffies_usec() - t0);
             if (dt < 1000000u && dt > g_ldac_diag.max_dec_us) {
@@ -246,7 +246,7 @@ static u32 open_ldac_run(void *work_buf, u32 type, void *stk_buf)
             break;
         }
         const size_t rem = (ctx->rx_len > ctx->rx_pos) ? (size_t)(ctx->rx_len - ctx->rx_pos) : 0u;
-        if (rem > 0u && rem < S40_LDAC_MAX_TAIL_CARRY) {
+        if (rem > 0u && rem < PHON_LDAC_MAX_TAIL_CARRY) {
             memmove(ctx->rx_buf, ctx->rx_buf + ctx->rx_pos, rem);
             ctx->rx_pos = 0u;
             ctx->rx_len = (uint16_t)rem;
@@ -255,12 +255,12 @@ static u32 open_ldac_run(void *work_buf, u32 type, void *stk_buf)
             ctx->rx_pos = 0u;
             ctx->rx_len = 0u;
         }
-        const int max_read = (int)(S40_LDAC_RX_BUF_BYTES - ctx->rx_len);
+        const int max_read = (int)(PHON_LDAC_RX_BUF_BYTES - ctx->rx_len);
         const int got = ctx->io.input(ctx->io.priv, ctx->file_pos,
                                       ctx->rx_buf + ctx->rx_len, max_read, 0u);
         if (got <= 0) {
             g_ldac_diag.need_data++;
-            return S40_LDAC_ERR_NEED_DATA;
+            return PHON_LDAC_ERR_NEED_DATA;
         }
         ctx->file_pos += (uint32_t)got;
         g_ldac_diag.last_in_bytes = (uint16_t)got;
@@ -268,14 +268,14 @@ static u32 open_ldac_run(void *work_buf, u32 type, void *stk_buf)
             g_ldac_diag.max_pkt = (uint16_t)got;
         }
         const size_t total = (size_t)ctx->rx_len + (size_t)got;
-        ctx->rx_len = (total > S40_LDAC_RX_BUF_BYTES) ? (uint16_t)S40_LDAC_RX_BUF_BYTES : (uint16_t)total;
+        ctx->rx_len = (total > PHON_LDAC_RX_BUF_BYTES) ? (uint16_t)PHON_LDAC_RX_BUF_BYTES : (uint16_t)total;
     }
     if (n_samples <= 0) {
-        return S40_LDAC_ERR_NEED_DATA;
+        return PHON_LDAC_ERR_NEED_DATA;
     }
 
     const uint32_t frames = (uint32_t)n_samples;
-    const uint32_t src_chs = (hdr.ch_mode == S40_LDAC_CH_MONO) ? 1u : 2u;
+    const uint32_t src_chs = (hdr.ch_mode == PHON_LDAC_CH_MONO) ? 1u : 2u;
     uint32_t out_chs = (ctx->ch_out_mode == 0u) ? 2u : 1u;
 
     /* 4. Apply output channel routing (matching stock ldac_dec channel modes 0..3) */
@@ -339,7 +339,7 @@ static dec_inf_t *open_ldac_get_dec_inf(void *work_buf)
     if (work_buf == NULL) {
         return NULL;
     }
-    return &((s40_sdk_ldac_ctx_t *)work_buf)->inf;
+    return &((phon_sdk_ldac_ctx_t *)work_buf)->inf;
 }
 
 static u32 open_ldac_get_playtime(void *work_buf)
@@ -347,7 +347,7 @@ static u32 open_ldac_get_playtime(void *work_buf)
     if (work_buf == NULL) {
         return 0u;
     }
-    s40_sdk_ldac_ctx_t *ctx = (s40_sdk_ldac_ctx_t *)work_buf;
+    phon_sdk_ldac_ctx_t *ctx = (phon_sdk_ldac_ctx_t *)work_buf;
     const uint32_t sr = (ctx->dec.last_sample_rate_hz > 0u) ? ctx->dec.last_sample_rate_hz : 48000u;
     return ctx->decoded_samples / sr;
 }
@@ -357,7 +357,7 @@ static u32 open_ldac_dec_config(void *work_buf, u32 cmd, void *parm)
     if (work_buf == NULL) {
         return 0u;
     }
-    s40_sdk_ldac_ctx_t *ctx = (s40_sdk_ldac_ctx_t *)work_buf;
+    phon_sdk_ldac_ctx_t *ctx = (phon_sdk_ldac_ctx_t *)work_buf;
 
     switch (cmd) {
     case 0x80u: /* SET_DECODE_MODE */
@@ -381,18 +381,18 @@ static u32 open_ldac_dec_config(void *work_buf, u32 cmd, void *parm)
         return 0u;
     case 0x84u: /* Initial stream info lock (ver>=200 passes raw chconfig_id: 0=mono, 1=dual, 2=stereo) */
         if (parm != NULL) {
-            const s40_ldac_cfg84_t *cfg = (const s40_ldac_cfg84_t *)parm;
+            const phon_ldac_cfg84_t *cfg = (const phon_ldac_cfg84_t *)parm;
             if (cfg->lock_sr_ch != 0u &&
                 (cfg->sr == 44100u || cfg->sr == 48000u || cfg->sr == 88200u || cfg->sr == 96000u)) {
                 ctx->lock_sr = cfg->sr;
                 if (cfg->ch_cfg == 0u || cfg->ch_cfg == 4u) {
-                    ctx->lock_ch_mode = (uint8_t)S40_LDAC_CH_MONO;
+                    ctx->lock_ch_mode = (uint8_t)PHON_LDAC_CH_MONO;
                     ctx->lock_en = 1u;
                 } else if (cfg->ch_cfg == 1u) {
-                    ctx->lock_ch_mode = (uint8_t)S40_LDAC_CH_DUAL;
+                    ctx->lock_ch_mode = (uint8_t)PHON_LDAC_CH_DUAL;
                     ctx->lock_en = 1u;
                 } else if (cfg->ch_cfg == 2u) {
-                    ctx->lock_ch_mode = (uint8_t)S40_LDAC_CH_STEREO;
+                    ctx->lock_ch_mode = (uint8_t)PHON_LDAC_CH_STEREO;
                     ctx->lock_en = 1u;
                 } else {
                     ctx->lock_en = 0u;
@@ -407,7 +407,7 @@ static u32 open_ldac_dec_config(void *work_buf, u32 cmd, void *parm)
     case 0x90u: /* CMD_SET_CONTINUE_BK */
         return 0u;
     case 0x86u: /* Decoder reset / fadeout flush */
-        s40_ldac_dec_reset(&ctx->dec);
+        phon_ldac_dec_reset(&ctx->dec);
         ctx->rx_pos = ctx->rx_len = 0u;
         ctx->out_pos = ctx->out_len = 0u;
         return 0u;
@@ -439,14 +439,14 @@ audio_decoder_ops *get_ldac_ops(void)
     return &g_open_ldac_ops;
 }
 
-bool s40_hal_bt_ldac_diag(char *out, size_t max)
+bool phon_hal_bt_ldac_diag(char *out, size_t max)
 {
     if (out == NULL || max == 0u) {
         return false;
     }
-    s40_a2dp_flow_t flow;
+    phon_a2dp_flow_t flow;
     memset(&flow, 0, sizeof(flow));
-    s40_br50_a2dp_read_flow(&flow);
+    phon_br50_a2dp_read_flow(&flow);
     (void)snprintf(out, max,
                    "LDAC ok=%u dec_fail=%u lock_drop=%u resync=%u tail_carry=%u need=%u out_part=%u max_us=%u clk=%uMHz\n"
                    "LDAC last sr=%u ch=%u plen=%u in=%u max_pkt=%u a2dp_pkt=%u rep=%u emp=%u\n",

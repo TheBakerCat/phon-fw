@@ -4,7 +4,7 @@
  * precision(.*), length(hh h l ll z). Zero heap, zero soft-double, small stack.
  */
 
-#include "s40/util/fmt.h"
+#include "phon/util/fmt.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -12,18 +12,18 @@
 typedef struct {
     char  *pos;
     char  *end;
-} s40_buf_sink_t;
+} phon_buf_sink_t;
 
 static void buf_putc(char ch, void *ctx)
 {
-    s40_buf_sink_t *s = (s40_buf_sink_t *)ctx;
+    phon_buf_sink_t *s = (phon_buf_sink_t *)ctx;
     if (s->end == NULL || s->pos < s->end - 1) {
         *s->pos = ch;
     }
     s->pos++;
 }
 
-static void emit_rep(s40_fmt_putc_fn fn, void *ctx, char ch, int count, int *total)
+static void emit_rep(phon_fmt_putc_fn fn, void *ctx, char ch, int count, int *total)
 {
     for (int i = 0; i < count; i++) {
         fn(ch, ctx);
@@ -40,7 +40,7 @@ static int fmt_str_len(const char *s, int max_len)
     return n;
 }
 
-int s40_vformat_cb(s40_fmt_putc_fn putc_fn, void *ctx, const char *fmt, va_list args)
+int phon_vformat_cb(phon_fmt_putc_fn putc_fn, void *ctx, const char *fmt, va_list args)
 {
     if (putc_fn == NULL || fmt == NULL) {
         return 0;
@@ -250,24 +250,24 @@ int s40_vformat_cb(s40_fmt_putc_fn putc_fn, void *ctx, const char *fmt, va_list 
     return total;
 }
 
-int s40_vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
+int phon_vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 {
     if (buf == NULL && size > 0u) {
         return 0;
     }
-    s40_buf_sink_t sink = { buf, (size > 0u) ? (buf + size) : buf };
+    phon_buf_sink_t sink = { buf, (size > 0u) ? (buf + size) : buf };
     int total = 0;
     if (size == 0u) {
         /* Count length without touching buf */
         char dummy;
-        s40_buf_sink_t cnt_sink = { &dummy, &dummy + 1 };
+        phon_buf_sink_t cnt_sink = { &dummy, &dummy + 1 };
         /* Overwrite end == pos so buf_putc skips writes while incrementing? Easier: pass size=1? Wait: if size==0 we can't write dummy safely unless guarded! Actually cnt_sink has end=&dummy+1 so pos==end-1 writes nothing! */
         cnt_sink.pos = &dummy;
         cnt_sink.end = &dummy; /* pos >= end-1 -> never writes! */
-        total = s40_vformat_cb(buf_putc, &cnt_sink, fmt, args);
+        total = phon_vformat_cb(buf_putc, &cnt_sink, fmt, args);
         return total;
     }
-    total = s40_vformat_cb(buf_putc, &sink, fmt, args);
+    total = phon_vformat_cb(buf_putc, &sink, fmt, args);
     if (sink.pos < sink.end) {
         *sink.pos = '\0';
     } else {
@@ -276,11 +276,11 @@ int s40_vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
     return total;
 }
 
-int s40_snprintf(char *buf, size_t size, const char *fmt, ...)
+int phon_snprintf(char *buf, size_t size, const char *fmt, ...)
 {
     va_list args;
     va_start(args, fmt);
-    int n = s40_vsnprintf(buf, size, fmt, args);
+    int n = phon_vsnprintf(buf, size, fmt, args);
     va_end(args);
     return n;
 }

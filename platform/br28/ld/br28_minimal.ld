@@ -27,25 +27,25 @@ SECTIONS
 
     .data : ALIGN(4)
     {
-        _s40_br28_data_start = .;
+        _phon_br28_data_start = .;
         *(.data*)
         . = ALIGN(4);
-        _s40_br28_data_end = .;
+        _phon_br28_data_end = .;
     } > ram0 AT > code0
 
     .bss (NOLOAD) : ALIGN(4)
     {
-        _s40_br28_bss_start = .;
+        _phon_br28_bss_start = .;
         *(.bss*)
         *(COMMON)
         . = ALIGN(4);
-        _s40_br28_bss_end = .;
+        _phon_br28_bss_end = .;
     } > ram0
 
     .heap (NOLOAD) : ALIGN(16)
     {
-        _s40_br28_heap_start = .;
+        _phon_br28_heap_start = .;
     } > ram0
 
-    _s40_br28_ram_end = ORIGIN(ram0) + LENGTH(ram0);
+    _phon_br28_ram_end = ORIGIN(ram0) + LENGTH(ram0);
 }

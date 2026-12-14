@@ -11,7 +11,7 @@
  *   5. Corrupted/truncated/bad-sync frame rejection.
  */
 
-#include "s40/dsp/ldac_dec.h"
+#include "phon/dsp/ldac_dec.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -82,7 +82,7 @@ static const uint8_t k_test_wl[16] = { 0,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16 };
 /*
  * Encode a clean LDAC frame with controllable target payload length (330/660/990 kbps).
  */
-static size_t encode_ldac_frame(uint8_t *out, uint32_t rate_hz, s40_ldac_ch_mode_t ch_mode,
+static size_t encode_ldac_frame(uint8_t *out, uint32_t rate_hz, phon_ldac_ch_mode_t ch_mode,
                                 uint32_t bands, uint32_t os_val, size_t min_payload_bytes,
                                 const double spec_q23[2][256])
 {
@@ -93,8 +93,8 @@ static size_t encode_ldac_frame(uint8_t *out, uint32_t rate_hz, s40_ldac_ch_mode
     else                        { r_idx = 3u; }
 
     const uint32_t nqus = k_test_nqus[bands];
-    const uint32_t blocks = (ch_mode == S40_LDAC_CH_DUAL) ? 2u : 1u;
-    const uint32_t blk_chs = (ch_mode == S40_LDAC_CH_STEREO) ? 2u : 1u;
+    const uint32_t blocks = (ch_mode == PHON_LDAC_CH_DUAL) ? 2u : 1u;
+    const uint32_t blk_chs = (ch_mode == PHON_LDAC_CH_STEREO) ? 2u : 1u;
 
     bw_t bw;
     memset(&bw, 0, sizeof(bw));
@@ -113,7 +113,7 @@ static size_t encode_ldac_frame(uint8_t *out, uint32_t rate_hz, s40_ldac_ch_mode
         memset(ch0_idsf, 0, sizeof(ch0_idsf));
 
         for (uint32_t c = 0u; c < blk_chs; c++) {
-            const uint32_t ch_src = (ch_mode == S40_LDAC_CH_DUAL) ? blk : c;
+            const uint32_t ch_src = (ch_mode == PHON_LDAC_CH_DUAL) ? blk : c;
             int32_t idsf[34];
             int32_t w1[34];
             int32_t w2[34];
@@ -187,7 +187,7 @@ static size_t encode_ldac_frame(uint8_t *out, uint32_t rate_hz, s40_ldac_ch_mode
         plen = min_payload_bytes;
     }
     const uint16_t idx_len = (uint16_t)(plen - 1u);
-    out[0] = S40_LDAC_SYNCWORD;
+    out[0] = PHON_LDAC_SYNCWORD;
     out[1] = (uint8_t)((r_idx << 5) | ((uint32_t)ch_mode << 3) | ((uint32_t)idx_len >> 6));
     out[2] = (uint8_t)(((idx_len & 63u) << 2) | 0u);
     memcpy(out + 3u, bw.buf, plen);
@@ -198,7 +198,7 @@ static void test_rates_modes_bitrates_and_snr(void)
 {
     typedef struct {
         uint32_t rate_hz;
-        s40_ldac_ch_mode_t mode;
+        phon_ldac_ch_mode_t mode;
         uint32_t bands;
         uint32_t os_val;
         size_t   target_bytes; /* 330/660/990 kbps equivalent frame size */
@@ -206,25 +206,25 @@ static void test_rates_modes_bitrates_and_snr(void)
     } case_t;
 
     const case_t cases[] = {
-        { 44100u, S40_LDAC_CH_MONO,   10u, 18u,  55u, "44.1k mono ~330k" },
-        { 48000u, S40_LDAC_CH_STEREO, 10u, 22u, 110u, "48k stereo ~330k" },
-        { 48000u, S40_LDAC_CH_DUAL,   12u, 18u, 220u, "48k dual ~660k" },
-        { 88200u, S40_LDAC_CH_STEREO, 14u, 19u, 220u, "88.2k stereo ~660k" },
-        { 96000u, S40_LDAC_CH_STEREO, 16u, 16u, 330u, "96k stereo ~990k" },
-        { 96000u, S40_LDAC_CH_DUAL,   16u, 16u, 330u, "96k dual ~990k" },
+        { 44100u, PHON_LDAC_CH_MONO,   10u, 18u,  55u, "44.1k mono ~330k" },
+        { 48000u, PHON_LDAC_CH_STEREO, 10u, 22u, 110u, "48k stereo ~330k" },
+        { 48000u, PHON_LDAC_CH_DUAL,   12u, 18u, 220u, "48k dual ~660k" },
+        { 88200u, PHON_LDAC_CH_STEREO, 14u, 19u, 220u, "88.2k stereo ~660k" },
+        { 96000u, PHON_LDAC_CH_STEREO, 16u, 16u, 330u, "96k stereo ~990k" },
+        { 96000u, PHON_LDAC_CH_DUAL,   16u, 16u, 330u, "96k dual ~990k" },
     };
 
-    s40_ldac_dec_t dec;
-    s40_ldac_dec_init(&dec);
+    phon_ldac_dec_t dec;
+    phon_ldac_dec_init(&dec);
 
     for (size_t ci = 0u; ci < sizeof(cases) / sizeof(cases[0]); ci++) {
         const case_t *tc = &cases[ci];
         const uint16_t n = (tc->rate_hz <= 48000u) ? 128u : 256u;
-        const uint32_t chs = (tc->mode == S40_LDAC_CH_MONO) ? 1u : 2u;
+        const uint32_t chs = (tc->mode == PHON_LDAC_CH_MONO) ? 1u : 2u;
 
         double sig[2][256 * 6];
         for (uint32_t c = 0u; c < chs; c++) {
-            const double f_hz = (tc->mode == S40_LDAC_CH_STEREO) ? 1000.0 : (900.0 + 350.0 * (double)c);
+            const double f_hz = (tc->mode == PHON_LDAC_CH_STEREO) ? 1000.0 : (900.0 + 350.0 * (double)c);
             for (uint32_t i = 0u; i < (uint32_t)n * 6u; i++) {
                 sig[c][i] = 0.45 * sin((2.0 * LDAC_PI * f_hz * (double)i) / (double)tc->rate_hz);
             }
@@ -244,8 +244,8 @@ static void test_rates_modes_bitrates_and_snr(void)
             const size_t flen = encode_ldac_frame(frame, tc->rate_hz, tc->mode,
                                                   tc->bands, tc->os_val, tc->target_bytes, spec);
             int32_t pcm[512];
-            s40_ldac_header_t hdr;
-            const int got = s40_ldac_dec_frame(&dec, frame, flen, pcm, 256u, &hdr);
+            phon_ldac_header_t hdr;
+            const int got = phon_ldac_dec_frame(&dec, frame, flen, pcm, 256u, &hdr);
             CHECK_TRUE(got == (int)n, tc->label);
             CHECK_TRUE(hdr.sample_rate_hz == tc->rate_hz, "header rate match");
             CHECK_TRUE(hdr.ch_mode == tc->mode, "header mode match");
@@ -269,8 +269,8 @@ static void test_rates_modes_bitrates_and_snr(void)
         CHECK_TRUE(max_err < 50000, "LDAC TDAC max Q23 error bounded");
     }
 
-    /* Pause / resume via s40_ldac_dec_reset() */
-    s40_ldac_dec_reset(&dec);
+    /* Pause / resume via phon_ldac_dec_reset() */
+    phon_ldac_dec_reset(&dec);
     CHECK_TRUE(dec.initialized == 0u, "reset clears initialized");
     CHECK_TRUE(dec.cached_n == 256u, "reset preserves cached twiddle tables");
 }
@@ -282,8 +282,8 @@ static void test_long_duration_over_600s_and_error_paths(void)
      * = 602.67 seconds (> 600 s SDK demo timeout!) and confirm output stays non-zero
      * and accurate past the 600-second mark with zero leaks/UB under ASan+UBSan.
      */
-    s40_ldac_dec_t dec;
-    s40_ldac_dec_init(&dec);
+    phon_ldac_dec_t dec;
+    phon_ldac_dec_init(&dec);
 
     /* Pre-encode 2 alternating 96 kHz stereo frames (330 B = 990 kbps) */
     const uint16_t n = 256u;
@@ -297,7 +297,7 @@ static void test_long_duration_over_600s_and_error_paths(void)
     mdct_forward(&sig[0][0], spec[0], n);
     mdct_forward(&sig[1][0], spec[1], n);
     uint8_t frame[520];
-    const size_t flen = encode_ldac_frame(frame, 96000u, S40_LDAC_CH_STEREO,
+    const size_t flen = encode_ldac_frame(frame, 96000u, PHON_LDAC_CH_STEREO,
                                           16u, 16u, 330u, spec);
 
     int32_t pcm[512];
@@ -307,7 +307,7 @@ static void test_long_duration_over_600s_and_error_paths(void)
     const uint32_t total_frames = 226000u; /* 226000 * 256 / 96000 = 602.67 s */
 
     for (uint32_t f = 0u; f < total_frames; f++) {
-        const int got = s40_ldac_dec_frame(&dec, frame, flen, pcm, 256u, NULL);
+        const int got = phon_ldac_dec_frame(&dec, frame, flen, pcm, 256u, NULL);
         if (got != 256) {
             CHECK_TRUE(false, "600s stress decode returned != 256");
             break;
@@ -340,12 +340,12 @@ static void test_long_duration_over_600s_and_error_paths(void)
             }
         }
         uint8_t peak_frame[520];
-        const size_t pflen = encode_ldac_frame(peak_frame, 96000u, S40_LDAC_CH_STEREO,
+        const size_t pflen = encode_ldac_frame(peak_frame, 96000u, PHON_LDAC_CH_STEREO,
                                                16u, 26u, 330u, peak_spec);
-        s40_ldac_dec_reset(&dec);
-        CHECK_TRUE(s40_ldac_dec_frame(&dec, peak_frame, pflen, pcm, 256u, NULL) == 256,
+        phon_ldac_dec_reset(&dec);
+        CHECK_TRUE(phon_ldac_dec_frame(&dec, peak_frame, pflen, pcm, 256u, NULL) == 256,
                    "full-scale 96k coherent peak decodes without int64 overflow");
-        CHECK_TRUE(s40_ldac_dec_frame(&dec, peak_frame, pflen, pcm, 256u, NULL) == 256,
+        CHECK_TRUE(phon_ldac_dec_frame(&dec, peak_frame, pflen, pcm, 256u, NULL) == 256,
                    "full-scale 96k 2nd frame OLA decodes cleanly");
         for (uint32_t i = 0u; i < 512u; i++) {
             CHECK_TRUE(pcm[i] >= -8388608 && pcm[i] <= 8388607, "full-scale Q23 clipped cleanly");
@@ -354,14 +354,14 @@ static void test_long_duration_over_600s_and_error_paths(void)
 
     /* Corrupt frame MUST NOT clobber live overlap or last_sample_rate_hz / last_ch_mode */
     {
-        s40_ldac_dec_t save_dec = dec;
+        phon_ldac_dec_t save_dec = dec;
         uint8_t corrupt[32];
         memset(corrupt, 0xFF, sizeof(corrupt));
         /* Valid 44.1 kHz mono header with plen=29 (32 bytes total), invalid all-1s body */
         corrupt[0] = 0xAAu;
         corrupt[1] = 0x00u;
         corrupt[2] = (uint8_t)((28u) << 2);
-        CHECK_TRUE(s40_ldac_dec_frame(&dec, corrupt, sizeof(corrupt), pcm, 256u, NULL) == -1,
+        CHECK_TRUE(phon_ldac_dec_frame(&dec, corrupt, sizeof(corrupt), pcm, 256u, NULL) == -1,
                    "corrupt body rejected");
         CHECK_TRUE(dec.last_sample_rate_hz == save_dec.last_sample_rate_hz &&
                    dec.last_ch_mode == save_dec.last_ch_mode &&
@@ -373,19 +373,19 @@ static void test_long_duration_over_600s_and_error_paths(void)
     {
         uint8_t tiny_mono[13] = { 0xAAu, 0x20u, (uint8_t)(9u << 2) }; /* plen=10 < 11 */
         uint8_t tiny_st[24]   = { 0xAAu, 0x30u, (uint8_t)(20u << 2) }; /* plen=21 < 22 */
-        s40_ldac_header_t th;
-        CHECK_TRUE(s40_ldac_parse_header(tiny_mono, sizeof(tiny_mono), &th) == -1, "mono plen<11 rejected");
-        CHECK_TRUE(s40_ldac_parse_header(tiny_st, sizeof(tiny_st), &th) == -1, "stereo plen<22 rejected");
+        phon_ldac_header_t th;
+        CHECK_TRUE(phon_ldac_parse_header(tiny_mono, sizeof(tiny_mono), &th) == -1, "mono plen<11 rejected");
+        CHECK_TRUE(phon_ldac_parse_header(tiny_st, sizeof(tiny_st), &th) == -1, "stereo plen<22 rejected");
     }
 
     /* Error & boundary paths */
     uint8_t bad_sync[16] = { 0xAB, 0x70, 0x00 };
-    CHECK_TRUE(s40_ldac_dec_frame(&dec, bad_sync, sizeof(bad_sync), pcm, 256u, NULL) == -1, "bad sync rejected");
-    CHECK_TRUE(s40_ldac_dec_frame(&dec, frame, flen - 1u, pcm, 256u, NULL) == -1, "truncated frame rejected");
-    CHECK_TRUE(s40_ldac_dec_frame(&dec, frame, flen, pcm, 128u, NULL) == -1, "short output buffer rejected");
-    CHECK_TRUE(s40_ldac_dec_frame(NULL, frame, flen, pcm, 256u, NULL) == -1, "NULL dec rejected");
-    CHECK_TRUE(s40_ldac_dec_state_size() == sizeof(s40_ldac_dec_t), "state_size exact");
-    CHECK_TRUE(sizeof(s40_ldac_dec_t) <= 8192u, "ldac state <= 8 KiB");
+    CHECK_TRUE(phon_ldac_dec_frame(&dec, bad_sync, sizeof(bad_sync), pcm, 256u, NULL) == -1, "bad sync rejected");
+    CHECK_TRUE(phon_ldac_dec_frame(&dec, frame, flen - 1u, pcm, 256u, NULL) == -1, "truncated frame rejected");
+    CHECK_TRUE(phon_ldac_dec_frame(&dec, frame, flen, pcm, 128u, NULL) == -1, "short output buffer rejected");
+    CHECK_TRUE(phon_ldac_dec_frame(NULL, frame, flen, pcm, 256u, NULL) == -1, "NULL dec rejected");
+    CHECK_TRUE(phon_ldac_dec_state_size() == sizeof(phon_ldac_dec_t), "state_size exact");
+    CHECK_TRUE(sizeof(phon_ldac_dec_t) <= 8192u, "ldac state <= 8 KiB");
 }
 
 static uint32_t fuzz_xorshift32(uint32_t *s)
@@ -400,8 +400,8 @@ static uint32_t fuzz_xorshift32(uint32_t *s)
 
 static void test_fuzz_50k_mutated_frames(void)
 {
-    s40_ldac_dec_t dec;
-    s40_ldac_dec_init(&dec);
+    phon_ldac_dec_t dec;
+    phon_ldac_dec_init(&dec);
 
     /* Seed valid 96 kHz stereo frame for bit-flip / truncation mutations */
     double spec[2][256];
@@ -411,7 +411,7 @@ static void test_fuzz_50k_mutated_frames(void)
         spec[1][k] = -1500000.0 * cos(0.07 * (double)k);
     }
     uint8_t seed_frame[520];
-    const size_t seed_len = encode_ldac_frame(seed_frame, 96000u, S40_LDAC_CH_STEREO,
+    const size_t seed_len = encode_ldac_frame(seed_frame, 96000u, PHON_LDAC_CH_STEREO,
                                               16u, 25u, 330u, spec);
 
     int32_t pcm[512];
@@ -469,11 +469,11 @@ static void test_fuzz_50k_mutated_frames(void)
             }
             len = plen + 3u;
         }
-        s40_ldac_header_t h;
-        const int rc = s40_ldac_dec_frame(&dec, buf, len, pcm, 256u, &h);
+        phon_ldac_header_t h;
+        const int rc = phon_ldac_dec_frame(&dec, buf, len, pcm, 256u, &h);
         if (rc > 0) {
             accepted++;
-            const uint32_t chs = (h.ch_mode == S40_LDAC_CH_MONO) ? 1u : 2u;
+            const uint32_t chs = (h.ch_mode == PHON_LDAC_CH_MONO) ? 1u : 2u;
             for (uint32_t i = 0u; i < (uint32_t)rc * chs; i++) {
                 if (pcm[i] < -8388608 || pcm[i] > 8388607) {
                     CHECK_TRUE(false, "fuzz output out of Q23 range");
@@ -493,7 +493,7 @@ int main(void)
 
     if (g_failures == 0) {
         printf("[PASS] test_ldac_dec: all R3 open LDAC checks passed (state=%zu B, >602s 96kHz + 50k fuzz OK)\n",
-               sizeof(s40_ldac_dec_t));
+               sizeof(phon_ldac_dec_t));
         return 0;
     }
     fprintf(stderr, "[FAIL] test_ldac_dec: %d failure(s)\n", g_failures);

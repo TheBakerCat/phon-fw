@@ -7,30 +7,30 @@
 #include <stdint.h>
 
 /* Sample rates indexed by sr_idx (0..4): 8k, 16k, 24k, 32k, 48k (44.1k shares idx 4) */
-const uint16_t s40_lc3_n_samples[2][5] = {
+const uint16_t phon_lc3_n_samples[2][5] = {
     /* 7.5 ms */ {  60u, 120u, 180u, 240u, 360u },
     /* 10.0 ms */ { 80u, 160u, 240u, 320u, 480u }
 };
 
-const uint16_t s40_lc3_ne_bins[2][5] = {
+const uint16_t phon_lc3_ne_bins[2][5] = {
     /* 7.5 ms */ {  60u, 120u, 180u, 240u, 300u },
     /* 10.0 ms */ { 80u, 160u, 240u, 320u, 400u }
 };
 
 /* Leading/trailing window zero count Z */
-const uint16_t s40_lc3_z_zeros[2][5] = {
+const uint16_t phon_lc3_z_zeros[2][5] = {
     /* 7.5 ms: 7*N/30 */ { 14u,  28u,  42u,  56u,  84u },
     /* 10.0 ms: 3*N/8 */ { 30u,  60u,  90u, 120u, 180u }
 };
 
 /* Number of spectral bands Nb per bandwidth / sample-rate index */
-const uint8_t s40_lc3_num_bands[2][5] = {
+const uint8_t phon_lc3_num_bands[2][5] = {
     /* 7.5 ms */ { 42u, 52u, 56u, 58u, 60u },
     /* 10.0 ms */ { 48u, 56u, 60u, 62u, 64u }
 };
 
 /* Bark-spaced band edges for 10 ms (max 64 bands -> 65 entries, ends at 80/160/240/320/400) */
-const uint16_t s40_lc3_bands_10ms[65] = {
+const uint16_t phon_lc3_bands_10ms[65] = {
      0u,   1u,   2u,   3u,   4u,   5u,   6u,   7u,   8u,   9u,
     10u,  11u,  12u,  13u,  14u,  15u,  16u,  17u,  18u,  19u,
     20u,  21u,  22u,  23u,  24u,  25u,  26u,  27u,  28u,  29u,
@@ -43,7 +43,7 @@ const uint16_t s40_lc3_bands_10ms[65] = {
 };
 
 /* Bark-spaced band edges for 7.5 ms (max 60 bands -> 61 entries, ends at 60/120/180/240/300) */
-const uint16_t s40_lc3_bands_75ms[61] = {
+const uint16_t phon_lc3_bands_75ms[61] = {
      0u,   1u,   2u,   3u,   4u,   5u,   6u,   7u,   8u,   9u,
     10u,  11u,  12u,  13u,  14u,  15u,  16u,  17u,  18u,  19u,
     20u,  21u,  22u,  23u,  24u,  25u,  26u,  27u,  28u,  29u,
@@ -56,7 +56,7 @@ const uint16_t s40_lc3_bands_75ms[61] = {
 };
 
 /* TNS 17-level sin-quantized reflection coefficients (index -8..+8, step = pi/17) */
-const float s40_lc3_tns_rc_lut[17] = {
+const float phon_lc3_tns_rc_lut[17] = {
     -0.98982144f, -0.94500082f, -0.86096111f, -0.74314483f,
     -0.59811053f, -0.43388374f, -0.25951196f, -0.08531695f,
      0.00000000f,
@@ -65,7 +65,7 @@ const float s40_lc3_tns_rc_lut[17] = {
 };
 
 /* SNS Stage-1 Low-Band Codebook (32 x 8) */
-const float s40_lc3_sns_lfcb[32][8] = {
+const float phon_lc3_sns_lfcb[32][8] = {
     {  0.34f,  0.18f,  0.04f, -0.05f, -0.10f, -0.13f, -0.15f, -0.16f },
     {  0.65f,  0.32f,  0.05f, -0.12f, -0.21f, -0.26f, -0.29f, -0.31f },
     {  0.96f,  0.44f,  0.04f, -0.19f, -0.31f, -0.38f, -0.42f, -0.45f },
@@ -101,7 +101,7 @@ const float s40_lc3_sns_lfcb[32][8] = {
 };
 
 /* SNS Stage-1 High-Band Codebook (32 x 8) */
-const float s40_lc3_sns_hfcb[32][8] = {
+const float phon_lc3_sns_hfcb[32][8] = {
     { -0.18f, -0.22f, -0.26f, -0.30f, -0.34f, -0.38f, -0.42f, -0.46f },
     { -0.32f, -0.40f, -0.48f, -0.56f, -0.64f, -0.72f, -0.80f, -0.88f },
     { -0.46f, -0.58f, -0.70f, -0.82f, -0.94f, -1.06f, -1.18f, -1.30f },
@@ -139,7 +139,7 @@ const float s40_lc3_sns_hfcb[32][8] = {
 /* Spectral arithmetic cumulative frequency tables (17 entries per model, range [0..16384]).
  * Monotonic, non-zero symbol widths >= 1 so decoding & encoding round-trip cleanly across
  * sparse, tonal, noisy, and high-rate regimes. */
-const uint16_t s40_lc3_ac_spec_cumfreq[16][17] = {
+const uint16_t phon_lc3_ac_spec_cumfreq[16][17] = {
     /* 0: ultra sparse */
     { 0, 12800, 14600, 15200, 15550, 15750, 15900, 16010, 16090, 16150, 16200, 16240, 16275, 16305, 16332, 16358, 16384 },
     /* 1 */

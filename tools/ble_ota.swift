@@ -51,7 +51,7 @@ private struct Image {
     let digest: [UInt8]
     let signature: [UInt8]
 
-    init(path: String, publicHeader: String) throws {
+    init(path: String, publicHeader: String, expectedChipKey: UInt16 = 0x3496) throws {
         let bytes = [UInt8](try Data(contentsOf: URL(fileURLWithPath: path)))
         guard bytes.count > 128, Array(bytes[0..<8]) == [0x50, 0x48, 0x4f, 0x4e, 0x4f, 0x54, 0x41, 0x01],
               Array(bytes[8..<16]) == [0x4e, 0x38, 0x30, 0x37, 0x4c, 0x4a, 0, 0] else {
@@ -70,8 +70,8 @@ private struct Image {
             throw ToolError.invalid("Invalid ciphertext CRC")
         }
         let chipKey = read16(bytes, 28)
-        guard chipKey == 0x3496 else {
-            throw ToolError.invalid("Unexpected flash cipher key")
+        guard chipKey == expectedChipKey else {
+            throw ToolError.invalid("Unexpected flash cipher key (expected 0x\(String(expectedChipKey, radix: 16)), got 0x\(String(chipKey, radix: 16)))")
         }
         var plainCRC: UInt16 = 0
         for offset in stride(from: 0, to: ciphertext.count, by: 32) {
@@ -699,6 +699,7 @@ private final class GfpVerifier: NSObject, CBCentralManagerDelegate, CBPeriphera
     private let expectedModel: [UInt8]?
     private let antiSpoofKey: P256.KeyAgreement.PrivateKey?
     private var providerAddrBE: [UInt8]?
+    private let targetName: String
     private var manager: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var timer: Timer?
@@ -720,10 +721,11 @@ private final class GfpVerifier: NSObject, CBCentralManagerDelegate, CBPeriphera
     private var seekerPubXY64: [UInt8] = []
     private let testPasskeyBytes: [UInt8] = [0x07, 0xA1, 0x20] // 500000
 
-    init(expectedModel: [UInt8]?, antiSpoofKey: P256.KeyAgreement.PrivateKey?, providerAddrBE: [UInt8]?) {
+    init(expectedModel: [UInt8]?, antiSpoofKey: P256.KeyAgreement.PrivateKey?, providerAddrBE: [UInt8]?, targetName: String = "Phon-S40") {
         self.expectedModel = expectedModel
         self.antiSpoofKey = antiSpoofKey
         self.providerAddrBE = providerAddrBE
+        self.targetName = targetName
         super.init()
         manager = CBCentralManager(delegate: self, queue: nil)
         armTimeout(25, "waiting for Bluetooth")
@@ -882,7 +884,7 @@ private final class GfpVerifier: NSObject, CBCentralManagerDelegate, CBPeriphera
 
         if providerAddrBE == nil {
             print("[GFP] Resolving headset BR/EDR MAC via IOBluetooth for KBP verification...")
-            providerAddrBE = ClassicInquiryHelper(targetName: p.name ?? "Phon-S40").resolve(timeoutSeconds: 3.0)
+            providerAddrBE = ClassicInquiryHelper(targetName: p.name ?? targetName).resolve(timeoutSeconds: 3.0)
         }
         guard let targetAddr = providerAddrBE else {
             fail("Could not auto-resolve Provider BR/EDR MAC via IOBluetooth (macOS CoreBluetooth redacts BLE RPAs); re-run with --provider-addr AA:BB:CC:DD:EE:FF")
@@ -1034,8 +1036,10 @@ private func run() throws {
     var gfpModelStr: String?
     var gfpKeyStr: String?
     var gfpProviderAddrStr: String?
+    var targetName = "Phon-S40"
+    var expectedChipKey: UInt16 = 0x3496
     var imagePath: String?
-    var keyPath = "build-br50/s40_ota_trusted_key.h"
+    var keyPath = "build-br50/phon_ota_trusted_key.h"
     var args = Array(CommandLine.arguments.dropFirst()).makeIterator()
     while let arg = args.next() {
         switch arg {
@@ -1053,11 +1057,19 @@ private func run() throws {
         case "--provider-addr":
             guard let value = args.next() else { throw ToolError.invalid("Missing --provider-addr <MAC>") }
             gfpProviderAddrStr = value
+        case "--name":
+            guard let value = args.next() else { throw ToolError.invalid("Missing --name <BT_NAME>") }
+            targetName = value
+        case "--chip-key":
+            guard let value = args.next() else { throw ToolError.invalid("Missing --chip-key <HEX>") }
+            let clean = value.hasPrefix("0x") || value.hasPrefix("0X") ? String(value.dropFirst(2)) : value
+            guard let parsed = UInt16(clean, radix: 16) else { throw ToolError.invalid("Invalid --chip-key: \(value)") }
+            expectedChipKey = parsed
         case "--public-key":
             guard let value = args.next() else { throw ToolError.invalid("Missing public key header path") }
             keyPath = value
         case "--help":
-            print("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify [--model HEX] [--fp-key KEY] [--provider-addr MAC]] [--public-key HEADER] [IMAGE.phonota]")
+            print("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify [--model HEX] [--fp-key KEY] [--provider-addr MAC] [--name BT_NAME]] [--chip-key HEX] [--public-key HEADER] [IMAGE.phonota]")
             return
         default:
             guard !arg.hasPrefix("-"), imagePath == nil else { throw ToolError.invalid("Unexpected argument: \(arg)") }
@@ -1077,7 +1089,8 @@ private func run() throws {
         let providerAddr = try gfpProviderAddrStr.map(parseProviderMac)
         let verifier = GfpVerifier(expectedModel: expectedModel,
                                    antiSpoofKey: antiSpoofKey,
-                                   providerAddrBE: providerAddr)
+                                   providerAddrBE: providerAddr,
+                                   targetName: targetName)
         withExtendedLifetime(verifier) { RunLoop.main.run() }
         return
     }
@@ -1090,9 +1103,9 @@ private func run() throws {
         return
     }
     guard !(upload && verifyOnly), let imagePath else {
-        throw ToolError.invalid("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify] [--public-key HEADER] [IMAGE.phonota]")
+        throw ToolError.invalid("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify] [--chip-key HEX] [--public-key HEADER] [IMAGE.phonota]")
     }
-    let image = try Image(path: imagePath, publicHeader: keyPath)
+    let image = try Image(path: imagePath, publicHeader: keyPath, expectedChipKey: expectedChipKey)
     if verifyOnly { return }
     let uploader = Uploader(image: image, upload: upload)
     withExtendedLifetime(uploader) { RunLoop.main.run() }

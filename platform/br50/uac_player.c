@@ -3,7 +3,7 @@
  *
  * Bridges JieLi uac1.c / uac_stream.c / pc_spk_file.c into the existing
  * stream.bin 0xDC8D (NODE_UUID_PC_SPK -> PLAY_SYNC -> Vol_PcspkMusic) -> 0xD96F
- * (S40_PEQ -> LIMITER -> DAC) graph with full 64-band PEQ, Psychoacoustics,
+ * (PHON_PEQ -> LIMITER -> DAC) graph with full 64-band PEQ, Psychoacoustics,
  * Convolver, and HFP/Fit/A2DP arbitration.
  *
  * SPDX-License-Identifier: BSD-3-Clause
@@ -18,10 +18,10 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "s40/hal/pm.h"
-#include "s40/hal/types.h"
-#include "s40/services/audio_router.h"
-#include "s40/services/bt_audio_mgr.h"
+#include "phon/hal/pm.h"
+#include "phon/hal/types.h"
+#include "phon/services/audio_router.h"
+#include "phon/services/bt_audio_mgr.h"
 
 #include "app_config.h"
 #include "app_msg.h"
@@ -33,9 +33,9 @@
 #include "pc_spk_file.h"
 #include "pc_spk_player.h"
 
-#define S40_UAC_PIPELINE_UUID 0xDC8Du
+#define PHON_UAC_PIPELINE_UUID 0xDC8Du
 
-extern void s40_log(const char *fmt, ...);
+extern void phon_log(const char *fmt, ...);
 
 static struct {
     struct jlstream *stream;
@@ -58,7 +58,7 @@ static void uac_apply_host_volume(void)
     uac_speaker_stream_get_volume(&l_vol, &r_vol);
     u32 avg = ((u32)l_vol + (u32)r_vol) / 2u;
     if (avg > 100u) { avg = 100u; }
-    s40_br50_media_sync_node_volume("Vol_PcspkMusic", (int)avg);
+    phon_br50_media_sync_node_volume("Vol_PcspkMusic", (int)avg);
 }
 
 static void uac_stream_callback(void *arg, int event)
@@ -80,11 +80,11 @@ static void uac_close_internal(const char *reason)
         g_uac.active = false;
         g_uac.sample_rate_hz = 0u;
         g_uac.bit_depth = 0u;
-        s40_br50_fx_stream_stop();
+        phon_br50_fx_stream_stop();
         clock_free("pc_spk");
-        s40_bt_audio_set_uac_active(false, 0u);
-        s40_br50_a2dp_hold_for_uac(false);
-        s40_log("[S40:UAC close reason=%s]\n", reason ? reason : "stop");
+        phon_bt_audio_set_uac_active(false, 0u);
+        phon_br50_a2dp_hold_for_uac(false);
+        phon_log("[PHON:UAC close reason=%s]\n", reason ? reason : "stop");
     }
 }
 
@@ -100,30 +100,30 @@ static int uac_open_internal(uint32_t sr, uint8_t bits)
     }
 
     uac_close_internal("reopen");
-    s40_br50_a2dp_hold_for_uac(true);
+    phon_br50_a2dp_hold_for_uac(true);
     (void)jlstream_init();
     clock_alloc("pc_spk", 96000000u);
-    s40_br50_fx_stream_start(sr);
+    phon_br50_fx_stream_start(sr);
 
-    struct jlstream *st = jlstream_pipeline_parse(S40_UAC_PIPELINE_UUID, NODE_UUID_PC_SPK);
+    struct jlstream *st = jlstream_pipeline_parse(PHON_UAC_PIPELINE_UUID, NODE_UUID_PC_SPK);
     if (st == NULL) {
-        s40_br50_fx_stream_stop();
+        phon_br50_fx_stream_stop();
         clock_free("pc_spk");
-        s40_br50_a2dp_hold_for_uac(false);
-        s40_log("[S40:UAC parse_fail uuid=0x%04x]\n", (unsigned)S40_UAC_PIPELINE_UUID);
+        phon_br50_a2dp_hold_for_uac(false);
+        phon_log("[PHON:UAC parse_fail uuid=0x%04x]\n", (unsigned)PHON_UAC_PIPELINE_UUID);
         return -1;
     }
 
     jlstream_set_scene(st, STREAM_SCENE_PC_SPK);
     jlstream_set_callback(st, NULL, uac_stream_callback);
-    s40_peq_worker_bind(st);
+    phon_peq_worker_bind(st);
 
     if (jlstream_start(st) != 0) {
         jlstream_release(st);
-        s40_br50_fx_stream_stop();
+        phon_br50_fx_stream_stop();
         clock_free("pc_spk");
-        s40_br50_a2dp_hold_for_uac(false);
-        s40_log("[S40:UAC start_fail sr=%lu bits=%u]\n", (unsigned long)sr, (unsigned)bits);
+        phon_br50_a2dp_hold_for_uac(false);
+        phon_log("[PHON:UAC start_fail sr=%lu bits=%u]\n", (unsigned long)sr, (unsigned)bits);
         return -1;
     }
 
@@ -131,10 +131,10 @@ static int uac_open_internal(uint32_t sr, uint8_t bits)
     g_uac.active = true;
     g_uac.sample_rate_hz = sr;
     g_uac.bit_depth = bits;
-    (void)s40_audio_router_open_stream(S40_STREAM_USB_UAC, sr, bits);
-    s40_bt_audio_set_uac_active(true, sr);
+    (void)phon_audio_router_open_stream(PHON_STREAM_USB_UAC, sr, bits);
+    phon_bt_audio_set_uac_active(true, sr);
     uac_apply_host_volume();
-    s40_log("[S40:UAC open sr=%lu bits=%u]\n", (unsigned long)sr, (unsigned)bits);
+    phon_log("[PHON:UAC open sr=%lu bits=%u]\n", (unsigned long)sr, (unsigned)bits);
     return 0;
 }
 
@@ -200,7 +200,7 @@ bool pc_spk_player_runing(void) { return g_uac.active; }
 u8 get_pc_le_audio_flag(void)   { return 0u; }
 bool pc_get_status(void)        { return g_uac.active; }
 
-void s40_br50_uac_poll(uint32_t now_ms)
+void phon_br50_uac_poll(uint32_t now_ms)
 {
     (void)now_ms;
     if (g_uac.shutdown) { return; }
@@ -220,7 +220,7 @@ void s40_br50_uac_poll(uint32_t now_ms)
     }
 }
 
-void s40_br50_uac_hold(bool hold)
+void phon_br50_uac_hold(bool hold)
 {
     if (g_uac.held == hold) { return; }
     g_uac.held = hold;
@@ -232,14 +232,14 @@ void s40_br50_uac_hold(bool hold)
     }
 }
 
-void s40_br50_uac_on_usb_detach(void)
+void phon_br50_uac_on_usb_detach(void)
 {
     g_uac.req_open = false;
     g_uac.req_close = false;
     uac_close_internal("usb_detach");
 }
 
-void s40_br50_uac_shutdown(void)
+void phon_br50_uac_shutdown(void)
 {
     g_uac.shutdown = true;
     g_uac.req_open = false;
@@ -247,7 +247,7 @@ void s40_br50_uac_shutdown(void)
     uac_close_internal("shutdown");
 }
 
-bool s40_br50_uac_is_active(void)
+bool phon_br50_uac_is_active(void)
 {
     return g_uac.active;
 }

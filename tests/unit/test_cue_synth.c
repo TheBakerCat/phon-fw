@@ -2,7 +2,7 @@
  * Unit Test Suite: 16-Event Zero-DC Polyphonic Musical Audio Cue Synthesizer
  */
 
-#include "s40/dsp/cue_synth.h"
+#include "phon/dsp/cue_synth.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -23,33 +23,33 @@ static int g_failures = 0;
 
 static void verify_all_16_cues_at_rate(uint32_t sr_hz)
 {
-    const size_t cap_frames = ((size_t)S40_CUE_MAX_DURATION_MS * (size_t)sr_hz) / 1000u + 64u;
+    const size_t cap_frames = ((size_t)PHON_CUE_MAX_DURATION_MS * (size_t)sr_hz) / 1000u + 64u;
     int16_t *pcm = (int16_t *)calloc(cap_frames * 2u, sizeof(int16_t));
     CHECK_TRUE(pcm != NULL, "alloc test buffer");
     if (pcm == NULL) return;
 
-    int32_t peak60_by_id[S40_CUE_COUNT + 1u];
-    int32_t peak100_by_id[S40_CUE_COUNT + 1u];
+    int32_t peak60_by_id[PHON_CUE_COUNT + 1u];
+    int32_t peak100_by_id[PHON_CUE_COUNT + 1u];
     memset(peak60_by_id, 0, sizeof(peak60_by_id));
     memset(peak100_by_id, 0, sizeof(peak100_by_id));
 
-    for (uint32_t id_u = 1u; id_u <= S40_CUE_COUNT; id_u++) {
-        const s40_cue_id_t id = (s40_cue_id_t)id_u;
-        const char *name = s40_cue_synth_name(id);
-        const uint16_t dur_ms = s40_cue_synth_duration_ms(id);
+    for (uint32_t id_u = 1u; id_u <= PHON_CUE_COUNT; id_u++) {
+        const phon_cue_id_t id = (phon_cue_id_t)id_u;
+        const char *name = phon_cue_synth_name(id);
+        const uint16_t dur_ms = phon_cue_synth_duration_ms(id);
         CHECK_TRUE(name != NULL && strcmp(name, "NONE") != 0, "valid cue name");
-        CHECK_TRUE(dur_ms >= 23u && dur_ms <= S40_CUE_MAX_DURATION_MS, "cue duration bounds");
-        if (id == S40_CUE_GESTURE_TICK) {
+        CHECK_TRUE(dur_ms >= 23u && dur_ms <= PHON_CUE_MAX_DURATION_MS, "cue duration bounds");
+        if (id == PHON_CUE_GESTURE_TICK) {
             CHECK_TRUE(dur_ms < 40u, "GESTURE_TICK strictly < 40 ms");
         }
 
         /* 1. Default vol_pct = 60 (polyphony-scaled <= -13 dBFS = 7335 peak) */
         size_t frames = 0u;
         memset(pcm, 0x5A, cap_frames * 2u * sizeof(int16_t));
-        CHECK_TRUE(s40_cue_synth_render(id, sr_hz, PHON_CUE_DEFAULT_VOL_PCT,
+        CHECK_TRUE(phon_cue_synth_render(id, sr_hz, PHON_CUE_DEFAULT_VOL_PCT,
                                         pcm, cap_frames, &frames) == 0,
                    "render vol=60");
-        CHECK_TRUE(frames == s40_cue_synth_frame_count(id, sr_hz) && frames >= 16u,
+        CHECK_TRUE(frames == phon_cue_synth_frame_count(id, sr_hz) && frames >= 16u,
                    "exact frame count");
 
         /* Exact 0 start and 0 end sample on both L and R */
@@ -91,7 +91,7 @@ static void verify_all_16_cues_at_rate(uint32_t sr_hz)
 
         /* 2. Max vol_pct = 100 -> polyphony-scaled hard ceiling <= -7 dBFS (<= 14680) & < 2 LSB DC */
         size_t f100 = 0u;
-        CHECK_TRUE(s40_cue_synth_render(id, sr_hz, 100u, pcm, cap_frames, &f100) == 0,
+        CHECK_TRUE(phon_cue_synth_render(id, sr_hz, 100u, pcm, cap_frames, &f100) == 0,
                    "render vol=100");
         int64_t s100_l = 0, s100_r = 0;
         int32_t p100 = 0, max_step100 = 0;
@@ -118,61 +118,61 @@ static void verify_all_16_cues_at_rate(uint32_t sr_hz)
     }
 
     /* 2b. Polyphonic headroom balance: 4-voice < 3-voice < 1-voice */
-    const int32_t p60_1v  = peak60_by_id[S40_CUE_ANC_OFF];
-    const int32_t p60_3v  = peak60_by_id[S40_CUE_MODE_LDAC];
-    const int32_t p60_4on = peak60_by_id[S40_CUE_POWER_ON];
-    const int32_t p60_4of = peak60_by_id[S40_CUE_POWER_OFF];
+    const int32_t p60_1v  = peak60_by_id[PHON_CUE_ANC_OFF];
+    const int32_t p60_3v  = peak60_by_id[PHON_CUE_MODE_LDAC];
+    const int32_t p60_4on = peak60_by_id[PHON_CUE_POWER_ON];
+    const int32_t p60_4of = peak60_by_id[PHON_CUE_POWER_OFF];
     CHECK_TRUE(p60_1v >= 7280 && p60_1v <= 7380, "1-voice vol=60 hits -13 dBFS (~7335)");
     CHECK_TRUE(p60_4on < p60_3v && p60_3v < p60_1v, "vol=60 polyphony scaling: 4v < 3v < 1v");
     CHECK_TRUE(p60_4of < p60_3v && p60_4of < p60_1v, "vol=60 POWER_OFF 4v < 3v < 1v");
-    CHECK_TRUE(peak60_by_id[S40_CUE_MODE_AURACAST] < p60_1v &&
-               peak60_by_id[S40_CUE_DFU_OR_OTA] < p60_1v, "3-voice chords scaled below 1-voice");
+    CHECK_TRUE(peak60_by_id[PHON_CUE_MODE_AURACAST] < p60_1v &&
+               peak60_by_id[PHON_CUE_DFU_OR_OTA] < p60_1v, "3-voice chords scaled below 1-voice");
 
-    const int32_t p100_1v  = peak100_by_id[S40_CUE_VOLUME_LIMIT];
-    const int32_t p100_4on = peak100_by_id[S40_CUE_POWER_ON];
-    const int32_t p100_4of = peak100_by_id[S40_CUE_POWER_OFF];
+    const int32_t p100_1v  = peak100_by_id[PHON_CUE_VOLUME_LIMIT];
+    const int32_t p100_4on = peak100_by_id[PHON_CUE_POWER_ON];
+    const int32_t p100_4of = peak100_by_id[PHON_CUE_POWER_OFF];
     CHECK_TRUE(p100_1v >= 14550 && p100_1v <= 14680, "1-voice vol=100 hits -7 dBFS (~14636)");
     CHECK_TRUE(p100_4on < p100_1v && p100_4of < p100_1v, "vol=100 4-voice strictly below 1-voice");
 
     /* 3. Mute (vol_pct = 0) & invalid argument guards */
     size_t f0 = 0u;
-    CHECK_TRUE(s40_cue_synth_render(S40_CUE_POWER_ON, sr_hz, 0u, pcm, cap_frames, &f0) == 0, "vol=0");
+    CHECK_TRUE(phon_cue_synth_render(PHON_CUE_POWER_ON, sr_hz, 0u, pcm, cap_frames, &f0) == 0, "vol=0");
     for (size_t i = 0u; i < f0 * 2u; i++) {
         if (pcm[i] != 0) { CHECK_TRUE(false, "vol=0 must be exact silence"); break; }
     }
-    CHECK_TRUE(s40_cue_synth_render(S40_CUE_NONE, sr_hz, 60u, pcm, cap_frames, &f0) < 0, "reject id=0");
-    CHECK_TRUE(s40_cue_synth_render((s40_cue_id_t)17, sr_hz, 60u, pcm, cap_frames, &f0) < 0, "reject id=17");
-    CHECK_TRUE(s40_cue_synth_render(S40_CUE_POWER_ON, sr_hz, 60u, pcm, 10u, &f0) < 0, "reject small buf");
-    CHECK_TRUE(s40_cue_synth_render(S40_CUE_POWER_ON, 0u, 60u, pcm, cap_frames, &f0) < 0, "reject sr=0");
+    CHECK_TRUE(phon_cue_synth_render(PHON_CUE_NONE, sr_hz, 60u, pcm, cap_frames, &f0) < 0, "reject id=0");
+    CHECK_TRUE(phon_cue_synth_render((phon_cue_id_t)17, sr_hz, 60u, pcm, cap_frames, &f0) < 0, "reject id=17");
+    CHECK_TRUE(phon_cue_synth_render(PHON_CUE_POWER_ON, sr_hz, 60u, pcm, 10u, &f0) < 0, "reject small buf");
+    CHECK_TRUE(phon_cue_synth_render(PHON_CUE_POWER_ON, 0u, 60u, pcm, cap_frames, &f0) < 0, "reject sr=0");
 
     free(pcm);
 }
 
 static void verify_streaming_parity(uint32_t sr_hz)
 {
-    const size_t cap_frames = ((size_t)S40_CUE_MAX_DURATION_MS * (size_t)sr_hz) / 1000u + 64u;
+    const size_t cap_frames = ((size_t)PHON_CUE_MAX_DURATION_MS * (size_t)sr_hz) / 1000u + 64u;
     int16_t *whole = (int16_t *)calloc(cap_frames * 2u, sizeof(int16_t));
     int16_t *streamed = (int16_t *)calloc(cap_frames * 2u, sizeof(int16_t));
     CHECK_TRUE(whole != NULL && streamed != NULL, "alloc stream parity buffers");
     if (whole == NULL || streamed == NULL) { free(whole); free(streamed); return; }
 
-    static const size_t chunk_sizes[2] = { S40_CUE_STREAM_CHUNK_FRAMES, 73u };
-    for (uint32_t id_u = 1u; id_u <= S40_CUE_COUNT; id_u++) {
-        const s40_cue_id_t id = (s40_cue_id_t)id_u;
+    static const size_t chunk_sizes[2] = { PHON_CUE_STREAM_CHUNK_FRAMES, 73u };
+    for (uint32_t id_u = 1u; id_u <= PHON_CUE_COUNT; id_u++) {
+        const phon_cue_id_t id = (phon_cue_id_t)id_u;
         size_t whole_frames = 0u;
-        CHECK_TRUE(s40_cue_synth_render(id, sr_hz, PHON_CUE_DEFAULT_VOL_PCT,
+        CHECK_TRUE(phon_cue_synth_render(id, sr_hz, PHON_CUE_DEFAULT_VOL_PCT,
                                         whole, cap_frames, &whole_frames) == 0,
                    "whole render for stream parity");
         for (size_t c = 0u; c < 2u; c++) {
-            s40_cue_stream_t st;
-            CHECK_TRUE(s40_cue_synth_stream_init(&st, id, sr_hz, PHON_CUE_DEFAULT_VOL_PCT) == 0,
+            phon_cue_stream_t st;
+            CHECK_TRUE(phon_cue_synth_stream_init(&st, id, sr_hz, PHON_CUE_DEFAULT_VOL_PCT) == 0,
                        "stream init");
             size_t total = 0u;
             bool done = false;
             memset(streamed, 0xA5, cap_frames * 2u * sizeof(int16_t));
             while (!done) {
                 size_t got = 0u;
-                CHECK_TRUE(s40_cue_synth_stream(&st, &streamed[total * 2u],
+                CHECK_TRUE(phon_cue_synth_stream(&st, &streamed[total * 2u],
                                                 chunk_sizes[c], &got, &done) == 0,
                            "stream step");
                 CHECK_TRUE(got <= chunk_sizes[c] && (done || got == chunk_sizes[c]),
@@ -185,13 +185,13 @@ static void verify_streaming_parity(uint32_t sr_hz)
                        "streamed PCM bit-exact with render across chunk boundaries");
         }
     }
-    s40_cue_stream_t bad;
-    CHECK_TRUE(s40_cue_synth_stream_init(NULL, S40_CUE_POWER_ON, sr_hz, 60u) < 0, "reject NULL stream");
-    CHECK_TRUE(s40_cue_synth_stream_init(&bad, S40_CUE_NONE, sr_hz, 60u) < 0, "reject id=0 stream");
-    CHECK_TRUE(s40_cue_synth_stream_init(&bad, S40_CUE_POWER_ON, sr_hz, 0u) == 0, "muted stream init");
+    phon_cue_stream_t bad;
+    CHECK_TRUE(phon_cue_synth_stream_init(NULL, PHON_CUE_POWER_ON, sr_hz, 60u) < 0, "reject NULL stream");
+    CHECK_TRUE(phon_cue_synth_stream_init(&bad, PHON_CUE_NONE, sr_hz, 60u) < 0, "reject id=0 stream");
+    CHECK_TRUE(phon_cue_synth_stream_init(&bad, PHON_CUE_POWER_ON, sr_hz, 0u) == 0, "muted stream init");
     size_t got0 = 0u;
     bool done0 = false;
-    CHECK_TRUE(s40_cue_synth_stream(&bad, whole, cap_frames, &got0, &done0) == 0 && done0,
+    CHECK_TRUE(phon_cue_synth_stream(&bad, whole, cap_frames, &got0, &done0) == 0 && done0,
                "muted stream finishes");
     for (size_t i = 0u; i < got0 * 2u; i++) {
         if (whole[i] != 0) { CHECK_TRUE(false, "muted stream must be exact silence"); break; }
@@ -203,22 +203,22 @@ static void verify_streaming_parity(uint32_t sr_hz)
 static void verify_warmth_and_distinguishability(void)
 {
     const uint32_t sr_hz = 48000u;
-    const size_t cap = ((size_t)S40_CUE_MAX_DURATION_MS * sr_hz) / 1000u + 64u;
+    const size_t cap = ((size_t)PHON_CUE_MAX_DURATION_MS * sr_hz) / 1000u + 64u;
     int16_t *pcm = (int16_t *)calloc(cap * 2u, sizeof(int16_t));
     CHECK_TRUE(pcm != NULL, "alloc warmth/distinguishability buffer");
     if (pcm == NULL) { return; }
 
     /* Track (duration_ms, first-half ZCR Hz, second-half ZCR Hz) per cue */
-    double f1_hz[S40_CUE_COUNT + 1u];
-    double f2_hz[S40_CUE_COUNT + 1u];
-    uint16_t dur[S40_CUE_COUNT + 1u];
+    double f1_hz[PHON_CUE_COUNT + 1u];
+    double f2_hz[PHON_CUE_COUNT + 1u];
+    uint16_t dur[PHON_CUE_COUNT + 1u];
     memset(f1_hz, 0, sizeof(f1_hz));
     memset(f2_hz, 0, sizeof(f2_hz));
     memset(dur, 0, sizeof(dur));
 
-    for (uint32_t id = 1u; id <= S40_CUE_COUNT; ++id) {
+    for (uint32_t id = 1u; id <= PHON_CUE_COUNT; ++id) {
         size_t frames = 0u;
-        CHECK_TRUE(s40_cue_synth_render((s40_cue_id_t)id, sr_hz, 60u, pcm, cap, &frames) == 0,
+        CHECK_TRUE(phon_cue_synth_render((phon_cue_id_t)id, sr_hz, 60u, pcm, cap, &frames) == 0,
                    "render 48k warmth check");
         const size_t half = frames / 2u;
         uint32_t zc1 = 0u, zc2 = 0u;
@@ -232,7 +232,7 @@ static void verify_warmth_and_distinguishability(void)
         const double h_sec = (double)half / (double)sr_hz;
         f1_hz[id] = ((double)zc1 * 0.5) / h_sec;
         f2_hz[id] = ((double)zc2 * 0.5) / h_sec;
-        dur[id]   = s40_cue_synth_duration_ms((s40_cue_id_t)id);
+        dur[id]   = phon_cue_synth_duration_ms((phon_cue_id_t)id);
 
         /* Non-fatiguing acoustic warmth invariant: effective pitch stays <= 1350 Hz */
         CHECK_TRUE(f1_hz[id] >= 200.0 && f1_hz[id] <= 1350.0, "warm non-piercing 1st-half pitch <= 1350 Hz");
@@ -240,17 +240,17 @@ static void verify_warmth_and_distinguishability(void)
     }
 
     /* Directional contour invariants for opposing pairs */
-    CHECK_TRUE(f2_hz[S40_CUE_POWER_ON] > f1_hz[S40_CUE_POWER_ON], "POWER_ON ascends");
-    CHECK_TRUE(f2_hz[S40_CUE_POWER_OFF] < f1_hz[S40_CUE_POWER_OFF], "POWER_OFF descends");
-    CHECK_TRUE(f2_hz[S40_CUE_BT_CONNECTED] > f1_hz[S40_CUE_BT_CONNECTED], "BT_CONNECTED ascends");
-    CHECK_TRUE(f2_hz[S40_CUE_BT_DISCONNECTED] < f1_hz[S40_CUE_BT_DISCONNECTED], "BT_DISCONNECTED descends");
-    CHECK_TRUE(f2_hz[S40_CUE_ANC_ON] < f1_hz[S40_CUE_ANC_ON], "ANC_ON descends (acoustic seal)");
-    CHECK_TRUE(f2_hz[S40_CUE_ANC_TRANSPARENCY] > f1_hz[S40_CUE_ANC_TRANSPARENCY], "ANC_TRANSPARENCY ascends (open air)");
-    CHECK_TRUE(f2_hz[S40_CUE_LOW_BATTERY] < f1_hz[S40_CUE_LOW_BATTERY], "LOW_BATTERY descends gently");
+    CHECK_TRUE(f2_hz[PHON_CUE_POWER_ON] > f1_hz[PHON_CUE_POWER_ON], "POWER_ON ascends");
+    CHECK_TRUE(f2_hz[PHON_CUE_POWER_OFF] < f1_hz[PHON_CUE_POWER_OFF], "POWER_OFF descends");
+    CHECK_TRUE(f2_hz[PHON_CUE_BT_CONNECTED] > f1_hz[PHON_CUE_BT_CONNECTED], "BT_CONNECTED ascends");
+    CHECK_TRUE(f2_hz[PHON_CUE_BT_DISCONNECTED] < f1_hz[PHON_CUE_BT_DISCONNECTED], "BT_DISCONNECTED descends");
+    CHECK_TRUE(f2_hz[PHON_CUE_ANC_ON] < f1_hz[PHON_CUE_ANC_ON], "ANC_ON descends (acoustic seal)");
+    CHECK_TRUE(f2_hz[PHON_CUE_ANC_TRANSPARENCY] > f1_hz[PHON_CUE_ANC_TRANSPARENCY], "ANC_TRANSPARENCY ascends (open air)");
+    CHECK_TRUE(f2_hz[PHON_CUE_LOW_BATTERY] < f1_hz[PHON_CUE_LOW_BATTERY], "LOW_BATTERY descends gently");
 
     /* Pairwise distinguishability across all 16 cues */
-    for (uint32_t i = 1u; i <= S40_CUE_COUNT; ++i) {
-        for (uint32_t j = i + 1u; j <= S40_CUE_COUNT; ++j) {
+    for (uint32_t i = 1u; i <= PHON_CUE_COUNT; ++i) {
+        for (uint32_t j = i + 1u; j <= PHON_CUE_COUNT; ++j) {
             const double df1 = fabs(f1_hz[i] - f1_hz[j]);
             const double df2 = fabs(f2_hz[i] - f2_hz[j]);
             const double dd  = fabs((double)dur[i] - (double)dur[j]);

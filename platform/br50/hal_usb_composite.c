@@ -11,9 +11,11 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "s40/hal/types.h"
-#include "s40/hal/pm.h"
-#include "s40/hal/usb.h"
+#include "phon/board/active_board.h"
+#include "phon/board/descriptor.h"
+#include "phon/hal/types.h"
+#include "phon/hal/pm.h"
+#include "phon/hal/usb.h"
 
 #include "app_config.h"
 #include "system/includes.h"
@@ -26,7 +28,7 @@
 #include "usb/device/custom_hid.h"
 #include "uac_player.h"
 
-static s40_hal_usb_hid_rx_cb_t g_usb_hid_rx_cb = NULL;
+static phon_hal_usb_hid_rx_cb_t g_usb_hid_rx_cb = NULL;
 static bool     g_usb_sie_started  = false;
 static volatile bool g_cdc_configured;
 static volatile bool g_cdc_dtr;
@@ -35,35 +37,66 @@ static uint16_t g_last_sof_frame   = 0u;
 static uint32_t g_usb_last_bus_ms  = 0u;
 static uint32_t g_usb_attach_ms    = 0u;
 static uint32_t g_usb_last_vbus_ms = 0u;
-#define S40_USB_IDLE_DETACH_MS       4000u
+#define PHON_USB_IDLE_DETACH_MS       4000u
 static u32      g_usb_host_type[USB_MAX_HW_NUM];
 static u8       g_cdc_ep2_dma[16] __attribute__((aligned(8)));
 
-static const u8 k_s40_usb_dev_desc[USB_DT_DEVICE_SIZE] = {
+static const u8 k_phon_usb_dev_desc[USB_DT_DEVICE_SIZE] = {
     USB_DT_DEVICE_SIZE, USB_DT_DEVICE, 0x00, 0x02, 0xEF, 0x02, 0x01, EP0_SETUP_LEN,
-    0x54, 0x36, /* VID 0x3654 */ 0x40, 0x53, /* PID 0x5340 ("S40") */
+    (u8)(PHON_ACTIVE_USB_VID & 0xFFu), (u8)(PHON_ACTIVE_USB_VID >> 8u),
+    (u8)(PHON_ACTIVE_USB_PID & 0xFFu), (u8)(PHON_ACTIVE_USB_PID >> 8u),
     0x00, 0x02, 0x01, 0x02, 0x03, 0x01
 };
-static const u8 k_s40_usb_cfg_desc[USB_DT_CONFIG_SIZE] = {
+static const u8 k_phon_usb_cfg_desc[USB_DT_CONFIG_SIZE] = {
     USB_DT_CONFIG_SIZE, USB_DT_CONFIG, 0, 0, 0, 0x01, 0x00, 0x80, 50 /* 100 mA */
 };
-static const u8 k_s40_lang_str[] = { 0x04, 0x03, 0x09, 0x04 };
-static const u8 k_s40_mfg_str[] = {
-    22, 0x03, 'P',0,'h',0,'o',0,'n',0,' ',0,'A',0,'u',0,'d',0,'i',0,'o',0
-};
-static const u8 k_s40_prod_str[] = {
-    18, 0x03, 'P',0,'h',0,'o',0,'n',0,' ',0,'S',0,'4',0,'0',0
-};
-static const u8 k_s40_serial_str[] = {
-    26, 0x03, 'S',0,'4',0,'0',0,'-',0,'0',0,'0',0,'0',0,'0',0,'0',0,'0',0,'0',0,'1',0
-};
+static const u8 k_phon_lang_str[] = { 0x04, 0x03, 0x09, 0x04 };
 
-void get_device_descriptor(u8 *ptr)  { memcpy(ptr, k_s40_usb_dev_desc, sizeof(k_s40_usb_dev_desc)); }
-void get_language_str(u8 *ptr)       { memcpy(ptr, k_s40_lang_str, sizeof(k_s40_lang_str)); }
-void get_manufacture_str(u8 *ptr)    { memcpy(ptr, k_s40_mfg_str, sizeof(k_s40_mfg_str)); }
-void get_product_str(u8 *ptr)        { memcpy(ptr, k_s40_prod_str, sizeof(k_s40_prod_str)); }
-void get_iserialnumber_str(u8 *ptr)  { memcpy(ptr, k_s40_serial_str, sizeof(k_s40_serial_str)); }
-const u8 *usb_get_config_desc(void)  { return k_s40_usb_cfg_desc; }
+static void phon_usb_encode_str_desc(u8 *ptr, const char *ascii, size_t max_chars)
+{
+    if (ptr == NULL) {
+        return;
+    }
+    size_t n = 0u;
+    if (ascii != NULL) {
+        while (ascii[n] != '\0' && n < max_chars) {
+            ptr[2u + n * 2u]       = (u8)ascii[n];
+            ptr[2u + n * 2u + 1u]  = 0u;
+            ++n;
+        }
+    }
+    ptr[0] = (u8)(2u + n * 2u);
+    ptr[1] = 0x03u;
+}
+
+void get_device_descriptor(u8 *ptr)
+{
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    memcpy(ptr, k_phon_usb_dev_desc, sizeof(k_phon_usb_dev_desc));
+    if (bd != NULL) {
+        ptr[8]  = (u8)(bd->usb_vid & 0xFFu);
+        ptr[9]  = (u8)(bd->usb_vid >> 8u);
+        ptr[10] = (u8)(bd->usb_pid & 0xFFu);
+        ptr[11] = (u8)(bd->usb_pid >> 8u);
+    }
+}
+void get_language_str(u8 *ptr)       { memcpy(ptr, k_phon_lang_str, sizeof(k_phon_lang_str)); }
+void get_manufacture_str(u8 *ptr)
+{
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    phon_usb_encode_str_desc(ptr, (bd != NULL) ? bd->usb_manufacturer : "Phon Audio", 30u);
+}
+void get_product_str(u8 *ptr)
+{
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    phon_usb_encode_str_desc(ptr, (bd != NULL) ? bd->usb_product : PHON_ACTIVE_USB_PRODUCT, 30u);
+}
+void get_iserialnumber_str(u8 *ptr)
+{
+    const phon_board_descriptor_t *bd = phon_board_descriptor();
+    phon_usb_encode_str_desc(ptr, (bd != NULL) ? bd->usb_serial : PHON_ACTIVE_USB_SERIAL, 30u);
+}
+const u8 *usb_get_config_desc(void)  { return k_phon_usb_cfg_desc; }
 const u8 *usb_get_string_desc(u32 id) { (void)id; return NULL; }
 u32 usb_root2_testing(void)          { return 0u; }
 void get_device_info_to_ota(void *p) { if (p != NULL) { memset(p, 0, 32u); } }
@@ -72,11 +105,11 @@ u32  usb_get_host_type(const usb_dev id)       { return (id < USB_MAX_HW_NUM) ? 
 void usb_set_host_type(const usb_dev id, u32 t){ if (id < USB_MAX_HW_NUM) { g_usb_host_type[id] = t; } }
 u32  check_ep_vaild(u32 ep)                    { return (ep <= 4u) ? 1u : 0u; }
 
-static u32 s40_usb_setup_filter(struct usb_device_t *usb_device, struct usb_ctrlrequest *req)
+static u32 phon_usb_setup_filter(struct usb_device_t *usb_device, struct usb_ctrlrequest *req)
 {
     const u32 recip = req->bRequestType & USB_RECIP_MASK;
     u8 *tx_payload  = usb_get_setup_buffer(usb_device);
-    g_usb_last_bus_ms = (s40_hal_uptime_ms() | 1u);
+    g_usb_last_bus_ms = (phon_hal_uptime_ms() | 1u);
 
     if (recip == USB_RECIP_ENDPOINT) {
         const u32 ep = (u32)(LOBYTE(req->wIndex) & 0x0Fu);
@@ -121,7 +154,7 @@ static u32 s40_usb_setup_filter(struct usb_device_t *usb_device, struct usb_ctrl
             usb_set_data_payload(usb_device, req, ack, sizeof(ack));
         } else if (req->wLength == 0u) {
             usb_set_setup_phase(usb_device, USB_EP0_STAGE_SETUP);
-            s40_hal_pm_reboot_maskrom_dfu();
+            phon_hal_pm_reboot_maskrom_dfu();
         }
         return 1u;
     }
@@ -130,10 +163,10 @@ static u32 s40_usb_setup_filter(struct usb_device_t *usb_device, struct usb_ctrl
 
 void user_setup_filter_install(struct usb_device_t *usb_device)
 {
-    usb_set_setup_hook(usb_device, s40_usb_setup_filter);
+    usb_set_setup_hook(usb_device, phon_usb_setup_filter);
 }
 
-static void s40_custom_hid_rx_trampoline(void *priv, u8 *buf, u32 len)
+static void phon_custom_hid_rx_trampoline(void *priv, u8 *buf, u32 len)
 {
     (void)priv;
     if (g_usb_hid_rx_cb != NULL && buf != NULL && len > 0u) {
@@ -142,7 +175,7 @@ static void s40_custom_hid_rx_trampoline(void *priv, u8 *buf, u32 len)
 }
 
 /* Leave EP1 OUT data available for the app task. */
-static void s40_cdc_rx_wakeup(struct usb_device_t *dev, u32 num)
+static void phon_cdc_rx_wakeup(struct usb_device_t *dev, u32 num)
 {
     (void)dev;
     (void)num;
@@ -154,7 +187,7 @@ static void s40_cdc_rx_wakeup(struct usb_device_t *dev, u32 num)
  * cdc_head_desc (offset 22) and set 16 ms Interrupt IN interval so macOS
  * AppleUSBACMControl always enumerates /dev/cu.usbmodem* cleanly.
  */
-static u32 s40_cdc_acm_desc_config(const usb_dev usb_id, u8 *ptr, u32 *cur_itf)
+static u32 phon_cdc_acm_desc_config(const usb_dev usb_id, u8 *ptr, u32 *cur_itf)
 {
     g_cdc_control_itf = (u8)*cur_itf;
     const u32 n = cdc_desc_config(usb_id, ptr, cur_itf);
@@ -170,12 +203,12 @@ static u32 s40_cdc_acm_desc_config(const usb_dev usb_id, u8 *ptr, u32 *cur_itf)
     return n;
 }
 
-bool s40_br50_usb_is_host_online(void)
+bool phon_br50_usb_is_host_online(void)
 {
     if (!g_usb_sie_started) {
         return false;
     }
-    const uint32_t now_ms = (s40_hal_uptime_ms() | 1u);
+    const uint32_t now_ms = (phon_hal_uptime_ms() | 1u);
     const uint16_t sof    = (uint16_t)usb_read_sofframe(0);
     if (sof != g_last_sof_frame) {
         g_last_sof_frame  = sof;
@@ -184,101 +217,105 @@ bool s40_br50_usb_is_host_online(void)
     return (g_usb_last_bus_ms != 0u) && ((now_ms - g_usb_last_bus_ms) < 1500u);
 }
 
-extern bool s40_boot_diag_owns_usb_pins(void);
+extern bool phon_boot_diag_owns_usb_pins(void);
 
-bool s40_br50_usb_is_active(void)
+bool phon_br50_usb_is_active(void)
 {
     return g_usb_sie_started;
 }
 
-void s40_br50_usb_early_attach(void)
+void phon_br50_usb_early_attach(void)
 {
-    if (s40_boot_diag_owns_usb_pins()) {
+    if (phon_boot_diag_owns_usb_pins()) {
         return;
     }
     if (!g_usb_sie_started &&
         usb_device_mode(0, SPEAKER_CLASS | CUSTOM_HID_CLASS | CDC_CLASS) == 0) {
         /* usb_device.c assigns class indices in order: SPEAKER(0), CUSTOM_HID(1), CDC(2). */
-        usb_add_desc_config(0u, 2u, s40_cdc_acm_desc_config);
+        usb_add_desc_config(0u, 2u, phon_cdc_acm_desc_config);
         (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
-        cdc_set_wakeup_handler(0u, s40_cdc_rx_wakeup);
-        custom_hid_set_rx_hook(NULL, s40_custom_hid_rx_trampoline);
+        cdc_set_wakeup_handler(0u, phon_cdc_rx_wakeup);
+        custom_hid_set_rx_hook(NULL, phon_custom_hid_rx_trampoline);
         g_last_sof_frame  = (uint16_t)usb_read_sofframe(0);
-        g_usb_attach_ms   = s40_hal_uptime_ms();
+        g_usb_attach_ms   = phon_hal_uptime_ms();
         g_usb_sie_started = true;
-        s40_hal_wdt_kick();
-        s40_hal_delay_ms(150u);
-        if (s40_br50_usb_is_host_online()) {
-            g_usb_last_vbus_ms = s40_hal_uptime_ms();
+        phon_hal_wdt_kick();
+        phon_hal_delay_ms(150u);
+        if (phon_br50_usb_is_host_online()) {
+            g_usb_last_vbus_ms = phon_hal_uptime_ms();
         }
     }
 }
 
-void s40_br50_usb_shutdown(void)
+void phon_br50_usb_shutdown(void)
 {
     if (g_usb_sie_started) {
-        s40_br50_uac_on_usb_detach();
+        phon_br50_uac_on_usb_detach();
         g_cdc_configured = false;
         g_cdc_dtr = false;
         (void)usb_device_mode(0, 0);
         /* Power down USB PHY and release DP/DM to High-Z so no pull-up/PHY current leaks on battery */
+        const phon_board_descriptor_t *bd = phon_board_descriptor();
+        const u32 usb_mask = (bd != NULL)
+                                 ? (BIT(bd->pin_usb_dp % 16u) | BIT(bd->pin_usb_dm % 16u))
+                                 : (BIT(0) | BIT(1));
         JL_USB->CON0 = 0u;
         usb_iomode(1u);
-        JL_PORTUSB->DIR |= (BIT(0) | BIT(1));
-        JL_PORTUSB->DIE &= ~(BIT(0) | BIT(1));
-        JL_PORTUSB->PU0 &= ~(BIT(0) | BIT(1));
-        JL_PORTUSB->PD0 &= ~(BIT(0) | BIT(1));
+        JL_PORTUSB->DIR |= usb_mask;
+        JL_PORTUSB->DIE &= ~usb_mask;
+        JL_PORTUSB->PU0 &= ~usb_mask;
+        JL_PORTUSB->PD0 &= ~usb_mask;
         g_usb_sie_started = false;
         g_usb_last_bus_ms = 0u;
     }
 }
 
-static u8 s40_usb_lp_idle_query(void)
+static u8 phon_usb_lp_idle_query(void)
 {
-    return (g_usb_sie_started || s40_hal_pm_is_vbus_present()) ? 0u : 1u;
+    return (g_usb_sie_started || phon_hal_pm_is_vbus_present()) ? 0u : 1u;
 }
 
-REGISTER_LP_TARGET(s40_usb_lp_target) = {
-    .name    = "s40_usb",
-    .is_idle = s40_usb_lp_idle_query,
+REGISTER_LP_TARGET(phon_usb_lp_target) = {
+    .name    = "phon_usb",
+    .is_idle = phon_usb_lp_idle_query,
 };
 
-int s40_hal_usb_init(s40_hal_usb_hid_rx_cb_t hid_cb)
+int phon_hal_usb_init(phon_hal_usb_hid_rx_cb_t hid_cb)
 {
     g_usb_hid_rx_cb = hid_cb;
-    s40_br50_usb_early_attach();
-    s40_hal_wdt_kick();
-    s40_hal_delay_ms(150u);
-    return S40_OK;
+    phon_br50_usb_early_attach();
+    phon_hal_wdt_kick();
+    phon_hal_delay_ms(150u);
+    return PHON_OK;
 }
 
-void s40_hal_usb_poll_vbus(bool vbus_present)
+void phon_hal_usb_poll_vbus(bool vbus_present)
 {
-    const uint32_t now_ms = s40_hal_uptime_ms();
-    const bool host_online = s40_br50_usb_is_host_online();
+    const uint32_t now_ms = phon_hal_uptime_ms();
+    const bool host_online = phon_br50_usb_is_host_online();
     if (vbus_present || host_online) {
         g_usb_last_vbus_ms = now_ms;
         if (!g_usb_sie_started) {
-            s40_br50_usb_early_attach();
+            phon_br50_usb_early_attach();
         }
         return;
     }
     /* E1 power saving: detach USB SIE & PHY after boot/unplug grace window when no VBUS/host */
     if (g_usb_sie_started &&
-        (now_ms - g_usb_attach_ms) >= S40_USB_IDLE_DETACH_MS &&
-        (now_ms - g_usb_last_vbus_ms) >= S40_USB_IDLE_DETACH_MS) {
-        s40_br50_usb_shutdown();
+        (now_ms - g_usb_attach_ms) >= PHON_USB_IDLE_DETACH_MS &&
+        (now_ms - g_usb_last_vbus_ms) >= PHON_USB_IDLE_DETACH_MS) {
+        phon_br50_usb_shutdown();
     }
 }
 
-bool s40_hal_usb_cdc_is_open(void)
+bool phon_hal_usb_cdc_is_open(void)
 {
-    return g_cdc_configured && g_cdc_dtr && s40_br50_usb_is_host_online();
+    return g_cdc_configured && g_cdc_dtr && phon_br50_usb_is_host_online();
 }
 
-size_t s40_hal_usb_cdc_read(uint8_t *out, size_t max_len)
+size_t phon_hal_usb_cdc_read(uint8_t *out, size_t max_len)
 {
-    if (!g_cdc_configured || !s40_br50_usb_is_host_online() || out == NULL || max_len == 0u) {
+    if (!g_cdc_configured || !phon_br50_usb_is_host_online() || out == NULL || max_len == 0u) {
         return 0u;
     }
     /* The SDK cdc_read_data gate requires a GET_LINE_CODING request. */
@@ -289,9 +326,9 @@ size_t s40_hal_usb_cdc_read(uint8_t *out, size_t max_len)
     return count;
 }
 
-size_t s40_hal_usb_cdc_write(const uint8_t *data, size_t len)
+size_t phon_hal_usb_cdc_write(const uint8_t *data, size_t len)
 {
-    if (!g_cdc_configured || !s40_br50_usb_is_host_online() || data == NULL || len == 0u) {
+    if (!g_cdc_configured || !phon_br50_usb_is_host_online() || data == NULL || len == 0u) {
         return 0u;
     }
     size_t sent = 0u;
@@ -308,11 +345,11 @@ size_t s40_hal_usb_cdc_write(const uint8_t *data, size_t len)
     return sent;
 }
 
-int s40_hal_usb_hid_send(const uint8_t *data, size_t len)
+int phon_hal_usb_hid_send(const uint8_t *data, size_t len)
 {
     if (!g_usb_sie_started || data == NULL || len == 0u || len > 64u) {
-        return S40_ERR_STATE;
+        return PHON_ERR_STATE;
     }
     const u32 sent = custom_hid_tx_data(0, data, (u32)len);
-    return (sent > 0u) ? S40_OK : S40_ERR_IO;
+    return (sent > 0u) ? PHON_OK : PHON_ERR_IO;
 }

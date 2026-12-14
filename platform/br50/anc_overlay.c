@@ -5,9 +5,9 @@
 
 #include "system/includes.h"
 #include "media/anc.h"
-#include "s40/hal/audio_hw.h"
-#include "s40/hal/pm.h"
-#include "s40/hal/types.h"
+#include "phon/hal/audio_hw.h"
+#include "phon/hal/pm.h"
+#include "phon/hal/types.h"
 
 #define ANC_ORDER_MAX 10u
 
@@ -16,7 +16,7 @@ static anc_fr_t g_factory_ff0[2];
 static uint8_t g_factory_order[2][4];
 static uint8_t g_factory_sr[4];
 
-static s40_anc_overlay_t g_overlay;
+static phon_anc_overlay_t g_overlay;
 static bool g_overlay_set;
 static bool g_ff_dirty;
 static bool g_fb_dirty;
@@ -39,8 +39,8 @@ static unsigned padded_order_for_path(unsigned path, unsigned factory_order)
     return (min_order > ANC_ORDER_MAX) ? ANC_ORDER_MAX : min_order;
 }
 
-int s40_br50_anc_overlay_load_factory(void *param_void, const uint8_t sample_rate[4],
-                                      const s40_anc_coeff_layout_t *layout)
+int phon_br50_anc_overlay_load_factory(void *param_void, const uint8_t sample_rate[4],
+                                      const phon_anc_coeff_layout_t *layout)
 {
     audio_anc_t *param = (audio_anc_t *)param_void;
     double **coeff_addr[2][4] = {
@@ -68,11 +68,11 @@ int s40_br50_anc_overlay_load_factory(void *param_void, const uint8_t sample_rat
             const float gain = layout->gain[ear][path];
             if (order == 0u || order > ANC_ORDER_MAX || layout->filters[ear][path] == NULL ||
                 !(gain >= -31.622f && gain <= 31.622f)) {
-                return S40_ERR_ARG;
+                return PHON_ERR_ARG;
             }
             anc_fr_t filters[ANC_ORDER_MAX];
             memcpy(filters, layout->filters[ear][path], order * sizeof(*filters));
-            s40_hal_wdt_kick();
+            phon_hal_wdt_kick();
             g_factory_order[ear][path] = order;
             g_factory_sr[path] = sample_rate[path];
             if (path == 0u) { memcpy(&g_factory_ff0[ear], filters, sizeof(anc_fr_t)); }
@@ -89,26 +89,26 @@ int s40_br50_anc_overlay_load_factory(void *param_void, const uint8_t sample_rat
             if (gain < 0.0f) { param->gains.gain_sign |= sign[ear][path]; }
         }
     }
-    return S40_OK;
+    return PHON_OK;
 }
 
 static uint8_t map_bq_type(uint8_t type)
 {
     switch (type) {
-    case S40_ANC_BQ_PEAKING:    return ANC_IIR_BAND_PASS;
-    case S40_ANC_BQ_LOW_SHELF:  return ANC_IIR_LOW_SHELF;
-    case S40_ANC_BQ_HIGH_SHELF: return ANC_IIR_HIGH_SHELF;
+    case PHON_ANC_BQ_PEAKING:    return ANC_IIR_BAND_PASS;
+    case PHON_ANC_BQ_LOW_SHELF:  return ANC_IIR_LOW_SHELF;
+    case PHON_ANC_BQ_HIGH_SHELF: return ANC_IIR_HIGH_SHELF;
     default:                    return 0xffu;
     }
 }
 
-static bool spec_valid(const s40_anc_biquad_spec_t *spec)
+static bool spec_valid(const phon_anc_biquad_spec_t *spec)
 {
     return spec->enabled && spec->freq_hz > 0.0f && spec->q > 0.0f &&
            map_bq_type(spec->type) != 0xffu;
 }
 
-static void write_spec_biquad(const s40_anc_biquad_spec_t *spec, double *dst, uint8_t sr)
+static void write_spec_biquad(const phon_anc_biquad_spec_t *spec, double *dst, uint8_t sr)
 {
     if (!spec_valid(spec)) {
         write_unity_biquad(dst);
@@ -135,7 +135,7 @@ static void apply_ff_overlay(void)
 }
 
 static void apply_extra_overlay(unsigned path, unsigned start_floor,
-                                const s40_anc_biquad_spec_t *specs_lr,
+                                const phon_anc_biquad_spec_t *specs_lr,
                                 size_t stride, size_t count,
                                 u8 *order_l, u8 *order_r)
 {
@@ -150,7 +150,7 @@ static void apply_extra_overlay(unsigned path, unsigned start_floor,
         unsigned end_written = start;
         for (unsigned k = 0u; k < count && (start + k) < ANC_ORDER_MAX; ++k) {
             const unsigned idx = start + k;
-            const s40_anc_biquad_spec_t *sp = &specs_lr[ear * stride + k];
+            const phon_anc_biquad_spec_t *sp = &specs_lr[ear * stride + k];
             write_spec_biquad(sp, &coeff[idx * 5u], g_factory_sr[path]);
             end_written = idx + 1u;
         }
@@ -161,10 +161,10 @@ static void apply_extra_overlay(unsigned path, unsigned start_floor,
     }
 }
 
-void s40_br50_anc_overlay_apply_all(void)
+void phon_br50_anc_overlay_apply_all(void)
 {
-    if (!g_overlay_set || !s40_hal_anc_backend_ready()) { return; }
-    audio_anc_t *param = (audio_anc_t *)s40_br50_anc_param_ptr();
+    if (!g_overlay_set || !phon_hal_anc_backend_ready()) { return; }
+    audio_anc_t *param = (audio_anc_t *)phon_br50_anc_param_ptr();
     apply_ff_overlay();
     apply_extra_overlay(1u, 5u, &g_overlay.fb_extra[0][0], 2u, 2u,
                         &param->lfb_yorder, &param->rfb_yorder);
@@ -173,7 +173,7 @@ void s40_br50_anc_overlay_apply_all(void)
     g_ff_dirty = g_fb_dirty = g_trans_dirty = false;
 }
 
-static bool validate_specs(const s40_anc_biquad_spec_t *arr, size_t n)
+static bool validate_specs(const phon_anc_biquad_spec_t *arr, size_t n)
 {
     for (size_t i = 0u; i < n; ++i) {
         if (arr[i].enabled && map_bq_type(arr[i].type) == 0xffu) { return false; }
@@ -181,16 +181,16 @@ static bool validate_specs(const s40_anc_biquad_spec_t *arr, size_t n)
     return true;
 }
 
-int s40_hal_anc_set_overlay(const s40_anc_overlay_t *overlay)
+int phon_hal_anc_set_overlay(const phon_anc_overlay_t *overlay)
 {
     if (overlay == NULL ||
         !validate_specs(&overlay->ff_slot0[0], 2u) ||
         !validate_specs(&overlay->fb_extra[0][0], 4u) ||
         !validate_specs(&overlay->trans_extra[0][0], 6u)) {
-        return S40_ERR_ARG;
+        return PHON_ERR_ARG;
     }
     if (g_overlay_set && memcmp(&g_overlay, overlay, sizeof(g_overlay)) == 0) {
-        return S40_OK;
+        return PHON_OK;
     }
     const bool ff_ch = !g_overlay_set ||
         memcmp(g_overlay.ff_slot0, overlay->ff_slot0, sizeof(overlay->ff_slot0)) != 0;
@@ -200,8 +200,8 @@ int s40_hal_anc_set_overlay(const s40_anc_overlay_t *overlay)
         memcmp(g_overlay.trans_extra, overlay->trans_extra, sizeof(overlay->trans_extra)) != 0;
     g_overlay = *overlay;
     g_overlay_set = true;
-    if (s40_hal_anc_backend_ready()) {
-        audio_anc_t *param = (audio_anc_t *)s40_br50_anc_param_ptr();
+    if (phon_hal_anc_backend_ready()) {
+        audio_anc_t *param = (audio_anc_t *)phon_br50_anc_param_ptr();
         if (ff_ch) { apply_ff_overlay(); g_ff_dirty = true; }
         if (fb_ch) {
             apply_extra_overlay(1u, 5u, &g_overlay.fb_extra[0][0], 2u, 2u,
@@ -214,12 +214,12 @@ int s40_hal_anc_set_overlay(const s40_anc_overlay_t *overlay)
             g_trans_dirty = true;
         }
     }
-    return S40_OK;
+    return PHON_OK;
 }
 
-void s40_br50_anc_overlay_poll(uint8_t applied_mode)
+void phon_br50_anc_overlay_poll(uint8_t applied_mode)
 {
-    audio_anc_t *param = (audio_anc_t *)s40_br50_anc_param_ptr();
+    audio_anc_t *param = (audio_anc_t *)phon_br50_anc_param_ptr();
     if (applied_mode == ANC_ON) {
         if (g_ff_dirty) { anc_coeff_ff_online_update(param); g_ff_dirty = false; }
         if (g_fb_dirty) { anc_coeff_fb_online_update(param); g_fb_dirty = false; }

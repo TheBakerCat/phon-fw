@@ -14,7 +14,7 @@
 #define TCFG_LOWPOWER_VDDIOM_LEVEL              7   /* 2.8 V */
 #define TCFG_LOWPOWER_VDDIOW_LEVEL              6   /* 2.7 V */
 #define TCFG_LOWPOWER_VDDIO_KEEP                1
-#define TCFG_LOWPOWER_LOWPOWER_SEL              1   /* SLEEP_EN / pdown; USB protected by s40_usb_lp_target */
+#define TCFG_LOWPOWER_LOWPOWER_SEL              1   /* SLEEP_EN / pdown; USB protected by phon_usb_lp_target */
 #define TCFG_AUTO_POWERON_ENABLE                1
 
 #define TCFG_CHARGESTORE_ENABLE                 0

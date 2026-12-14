@@ -15,7 +15,7 @@ JIELI_DIR="${TOOLCHAIN_ROOT}/jieli"
 PI32V2_DIR="${PHON_TOOLCHAIN_DIR:-${JIELI_DIR}/pi32v2}"
 ARCHIVE_PATH="${TOOLCHAIN_ROOT}/jieli-linux-toolchains.tar.xz"
 TOOLCHAIN_URL="https://pkgman.jieliapp.com/s/linux-toolchain"
-DOCKER_IMAGE="${PHON_BUILDER_IMAGE:-${S40_BUILDER_IMAGE:-phon-pi32v2-builder:latest}}"
+DOCKER_IMAGE="${PHON_BUILDER_IMAGE:-phon-pi32v2-builder:latest}"
 
 check_only=0
 skip_docker=0

@@ -10,10 +10,10 @@
 #include "media/audio_base.h"
 #include "source_node.h"
 
-#define S40_TALK_ADC          2u
-#define S40_TALK_GAIN         8  /* BR50 hw step 6 (+4 dB analog SNR before +18 dB EscoUlEq) */
-#define S40_MIC_FRAMES        256u
-#define S40_MIC_DMA_BUFFERS   2u
+#define PHON_TALK_ADC          2u
+#define PHON_TALK_GAIN         8  /* BR50 hw step 6 (+4 dB analog SNR before +18 dB EscoUlEq) */
+#define PHON_MIC_FRAMES        256u
+#define PHON_MIC_DMA_BUFFERS   2u
 
 extern struct audio_adc_hdl adc_hdl;
 extern const struct adc_platform_cfg adc_platform_cfg_table[AUDIO_ADC_MAX_NUM];
@@ -37,7 +37,7 @@ static volatile uint32_t g_mic_peak_max;
 static void hfp_mic_output(void *context, s16 *data, int bytes)
 {
     struct hfp_mic *mic = context;
-    if (bytes <= 0 || bytes > (int)(S40_MIC_FRAMES * sizeof(*data))) { return; }
+    if (bytes <= 0 || bytes > (int)(PHON_MIC_FRAMES * sizeof(*data))) { return; }
 
     unsigned peak = 0;
     for (int i = 0; i < bytes / (int)sizeof(*data); ++i) {
@@ -69,7 +69,7 @@ static void hfp_mic_stop(struct hfp_mic *mic)
     }
 }
 
-void s40_br50_talk_mic_ensure_ch_added(void)
+void phon_br50_talk_mic_ensure_ch_added(void)
 {
     /* Reset adc_hdl.adc_sel[] / max_adc_num so Talk Mic (ADC2) always occupies
      * DMA slot 0 (JL_AUDADC->ADC_CON3[3:0]). Otherwise anc_open() leaves the 4
@@ -77,7 +77,7 @@ void s40_br50_talk_mic_ensure_ch_added(void)
      * producing complete silence on both HFP and LE Audio microphone uplink! */
     memset(adc_hdl.adc_sel, 0xff, sizeof(adc_hdl.adc_sel));
     adc_hdl.max_adc_num = 0;
-    audio_adc_add_ch(&adc_hdl, S40_TALK_ADC);
+    audio_adc_add_ch(&adc_hdl, PHON_TALK_ADC);
     g_channel_added = true;
 }
 
@@ -86,9 +86,9 @@ static int hfp_mic_start(struct hfp_mic *mic)
     if (mic->open) { return 0; }
     if (audio_adc_is_active() || adc_hdl.hw_buf != NULL) { return -EBUSY; }
     adc_hdl.bit_width = ADC_BIT_WIDTH_16;
-    s40_br50_talk_mic_ensure_ch_added();
+    phon_br50_talk_mic_ensure_ch_added();
 
-    const struct adc_platform_cfg *board = &adc_platform_cfg_table[S40_TALK_ADC];
+    const struct adc_platform_cfg *board = &adc_platform_cfg_table[PHON_TALK_ADC];
     struct mic_open_param param = {
         .mic_mode = board->mic_mode,
         .mic_ain_sel = board->mic_ain_sel,
@@ -97,22 +97,22 @@ static int hfp_mic_start(struct hfp_mic *mic)
         .mic_dcc = board->mic_dcc,
         .mic_dcc_en = board->mic_dcc_en,
     };
-    const u32 channel = AUDIO_ADC_MIC(S40_TALK_ADC);
+    const u32 channel = AUDIO_ADC_MIC(PHON_TALK_ADC);
     /* The BR50 analog clock rate is configured before opening the channel. */
     (void)audio_adc_mic_set_sample_rate(&mic->mic, (int)mic->rate);
     int rc = audio_adc_mic_open(&mic->mic, channel, &adc_hdl, &param);
     if (rc != 0) { return rc; }
     mic->open = true;
 
-    (void)audio_adc_mic_set_gain(&mic->mic, channel, S40_TALK_GAIN);
+    (void)audio_adc_mic_set_gain(&mic->mic, channel, PHON_TALK_GAIN);
     audio_adc_mic_gain_boost(channel, 1u);
-    s16 *samples = zalloc(S40_MIC_FRAMES * S40_MIC_DMA_BUFFERS * sizeof(*samples));
+    s16 *samples = zalloc(PHON_MIC_FRAMES * PHON_MIC_DMA_BUFFERS * sizeof(*samples));
     if (samples == NULL) {
         hfp_mic_stop(mic);
         return -ENOMEM;
     }
     rc = audio_adc_mic_set_buffs(&mic->mic, samples,
-                                  S40_MIC_FRAMES * sizeof(s16), S40_MIC_DMA_BUFFERS);
+                                  PHON_MIC_FRAMES * sizeof(s16), PHON_MIC_DMA_BUFFERS);
     /* The driver frees its DMA allocation when the last ADC channel closes. */
     if ((void *)adc_hdl.hw_buf != samples) {
         free(samples);
@@ -172,14 +172,14 @@ static void hfp_mic_release(void *context)
     free(context);
 }
 
-REGISTER_SOURCE_NODE_PLUG(s40_hfp_adc_plug) = {
+REGISTER_SOURCE_NODE_PLUG(phon_hfp_adc_plug) = {
     .uuid = NODE_UUID_ADC,
     .init = hfp_mic_init,
     .ioctl = hfp_mic_ioctl,
     .release = hfp_mic_release,
 };
 
-void s40_br50_hfp_mic_stats(unsigned *blocks, unsigned *peak_max)
+void phon_br50_hfp_mic_stats(unsigned *blocks, unsigned *peak_max)
 {
     *blocks = g_mic_blocks;
     *peak_max = g_mic_peak_max;

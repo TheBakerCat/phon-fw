@@ -2,7 +2,7 @@
  * tests/unit/test_src_polyphase.c — R2b Polyphase SRC & drift_ppm Unit Tests
  */
 
-#include "s40/dsp/src_polyphase.h"
+#include "phon/dsp/src_polyphase.h"
 
 #include <assert.h>
 #include <math.h>
@@ -12,9 +12,9 @@
 
 static void measure_sine_snr(uint32_t in_rate, uint32_t out_rate, float tone_hz, float drift_ppm)
 {
-    s40_src_polyphase_t src;
-    assert(s40_src_init(&src, in_rate, out_rate, 2u) == 0);
-    s40_src_set_drift_ppm(&src, drift_ppm);
+    phon_src_polyphase_t src;
+    assert(phon_src_init(&src, in_rate, out_rate, 2u) == 0);
+    phon_src_set_drift_ppm(&src, drift_ppm);
 
     const size_t n_in = (in_rate * 40u) / 1000u; /* 40 ms */
     const size_t max_out = ((out_rate * 45u) / 1000u) + 64u;
@@ -28,7 +28,7 @@ static void measure_sine_snr(uint32_t in_rate, uint32_t out_rate, float tone_hz,
         in_buf[(i * 2u) + 1u] = 0.5f * cosf(2.0f * 3.14159265f * tone_hz * t);
     }
 
-    const int n_out = s40_src_process_f32(&src, in_buf, n_in, out_buf, max_out);
+    const int n_out = phon_src_process_f32(&src, in_buf, n_in, out_buf, max_out);
     assert(n_out > (int)(out_rate * 25u / 1000u));
 
     /* Compute least-squares sine+cosine amplitude fit in steady-state interior */
@@ -75,24 +75,24 @@ int main(void)
     measure_sine_snr(48000u, 48000u, 1000.0f, -250.0f);
 
     /* Unity passthrough & Q23 check */
-    s40_src_polyphase_t src;
-    assert(s40_src_init(&src, 48000u, 48000u, 2u) == 0);
+    phon_src_polyphase_t src;
+    assert(phon_src_init(&src, 48000u, 48000u, 2u) == 0);
     float in_u[128], out_u[128];
     for (size_t i = 0u; i < 128u; ++i) { in_u[i] = (float)(i % 19u) * 0.02f; }
-    assert(s40_src_process_f32(&src, in_u, 64u, out_u, 64u) == 64);
+    assert(phon_src_process_f32(&src, in_u, 64u, out_u, 64u) == 64);
     for (size_t i = 0u; i < 128u; ++i) { assert(fabsf(in_u[i] - out_u[i]) < 1.0e-6f); }
 
-    assert(s40_src_init(&src, 44100u, 48000u, 2u) == 0);
+    assert(phon_src_init(&src, 44100u, 48000u, 2u) == 0);
     int32_t q_in[256], q_out[320];
     for (size_t i = 0u; i < 256u; ++i) { q_in[i] = (int32_t)(0.25f * 8388608.0f * sinf(0.1f * (float)i)); }
-    const int nq = s40_src_process_q23(&src, q_in, 128u, q_out, 160u);
+    const int nq = phon_src_process_q23(&src, q_in, 128u, q_out, 160u);
     assert(nq > 100);
     for (int i = 0; i < nq * 2; ++i) { assert(q_out[i] >= -8388608 && q_out[i] <= 8388607); }
 
     /* Bounds & error rejection */
-    assert(s40_src_init(&src, 1000u, 48000u, 2u) != 0);
-    assert(s40_src_init(&src, 48000u, 48000u, 3u) != 0);
-    assert(s40_src_process_f32(NULL, in_u, 64u, out_u, 64u) < 0);
+    assert(phon_src_init(&src, 1000u, 48000u, 2u) != 0);
+    assert(phon_src_init(&src, 48000u, 48000u, 3u) != 0);
+    assert(phon_src_process_f32(NULL, in_u, 64u, out_u, 64u) < 0);
     printf("  [PASS] All polyphase SRC tests passed\n");
     return 0;
 }

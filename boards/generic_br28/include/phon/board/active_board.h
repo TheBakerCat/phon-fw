@@ -1,0 +1,16 @@
+#ifndef PHON_BOARD_ACTIVE_BOARD_H
+#define PHON_BOARD_ACTIVE_BOARD_H
+
+#include "phon/boards/generic_br28.h"
+
+#define PHON_ACTIVE_BT_NAME_CLASSIC      PHON_BT_NAME_CLASSIC
+#define PHON_ACTIVE_BT_NAME_LE           PHON_BT_NAME_LE
+#define PHON_ACTIVE_MAC_PREFIX_0         'P'
+#define PHON_ACTIVE_MAC_PREFIX_1         'H'
+#define PHON_ACTIVE_MAC_PREFIX_2         'N'
+#define PHON_ACTIVE_USB_VID              PHON_USB_VID
+#define PHON_ACTIVE_USB_PID              PHON_USB_PID
+#define PHON_ACTIVE_USB_PRODUCT          PHON_USB_PRODUCT
+#define PHON_ACTIVE_USB_SERIAL           PHON_USB_SERIAL
+
+#endif /* PHON_BOARD_ACTIVE_BOARD_H */

@@ -2,9 +2,9 @@
  * Board-Driven ADKEY Resistor-Ladder Decoder & Edge/Long-Press Tracker
  */
 
-#include "s40/bsp/adkey.h"
-#include "s40/board/descriptor.h"
-#include "s40/hal/adc.h"
+#include "phon/bsp/adkey.h"
+#include "phon/board/descriptor.h"
+#include "phon/hal/adc.h"
 
 #include <string.h>
 
@@ -17,43 +17,43 @@ typedef struct {
     bool     pwr_long_fired;
     bool     chord_latched;
     bool     volume_long_fired;
-} s40_adkey_tracker_t;
+} phon_adkey_tracker_t;
 
-static s40_adkey_tracker_t g_adkey;
+static phon_adkey_tracker_t g_adkey;
 
-void s40_adkey_reset(void)
+void phon_adkey_reset(void)
 {
     memset(&g_adkey, 0, sizeof(g_adkey));
 }
 
-uint32_t s40_adkey_decode_raw(uint16_t adc_10bit)
+uint32_t phon_adkey_decode_raw(uint16_t adc_10bit)
 {
-    const s40_board_descriptor_t *board = s40_board_descriptor();
+    const phon_board_descriptor_t *board = phon_board_descriptor();
     if (board == NULL || board->adkey_windows == NULL) {
-        return S40_KEY_NONE;
+        return PHON_KEY_NONE;
     }
     for (size_t i = 0u; i < board->adkey_window_count; ++i) {
-        const s40_adkey_window_t *w = &board->adkey_windows[i];
+        const phon_adkey_window_t *w = &board->adkey_windows[i];
         if (adc_10bit >= w->adc_min && adc_10bit <= w->adc_max) {
             return w->key_mask;
         }
     }
-    return S40_KEY_NONE;
+    return PHON_KEY_NONE;
 }
 
-uint32_t s40_adkey_read_mask(void)
+uint32_t phon_adkey_read_mask(void)
 {
-    return s40_adkey_decode_raw(s40_hal_adc_read_adkey_raw(false));
+    return phon_adkey_decode_raw(phon_hal_adc_read_adkey_raw(false));
 }
 
-void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
+void phon_adkey_scan(uint32_t now_ms, phon_adkey_event_t *out_evt)
 {
-    const s40_board_descriptor_t *board = s40_board_descriptor();
+    const phon_board_descriptor_t *board = phon_board_descriptor();
     const uint32_t power_long_ms  = board->adkey_power_long_ms;
     const uint32_t volume_long_ms = board->adkey_volume_long_ms;
     const uint32_t chord_mask     = board->adkey_rescue_chord_mask;
 
-    const uint32_t cur      = s40_adkey_read_mask();
+    const uint32_t cur      = phon_adkey_read_mask();
     const uint32_t pressed  = cur & ~g_adkey.prev_mask;
     const uint32_t released = g_adkey.prev_mask & ~cur;
     uint32_t short_clicks   = released;
@@ -69,7 +69,7 @@ void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
         short_clicks &= ~g_adkey.volume_key;
     }
     if (!g_adkey.chord_latched &&
-        (cur == S40_KEY_VOL_UP || cur == S40_KEY_VOL_DOWN)) {
+        (cur == PHON_KEY_VOL_UP || cur == PHON_KEY_VOL_DOWN)) {
         if (cur != g_adkey.volume_key) {
             g_adkey.volume_key = cur;
             g_adkey.volume_down_ms = now_ms;
@@ -80,12 +80,12 @@ void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
             volume_long_presses = cur;
         }
     } else {
-        g_adkey.volume_key = S40_KEY_NONE;
+        g_adkey.volume_key = PHON_KEY_NONE;
         g_adkey.volume_long_fired = false;
     }
 
-    if ((cur & S40_KEY_POWER_PLAY) != 0u) {
-        if (!g_adkey.pwr_down_active || (pressed & S40_KEY_POWER_PLAY) != 0u) {
+    if ((cur & PHON_KEY_POWER_PLAY) != 0u) {
+        if (!g_adkey.pwr_down_active || (pressed & PHON_KEY_POWER_PLAY) != 0u) {
             g_adkey.pwr_down_active = true;
             g_adkey.pwr_down_ms     = now_ms;
             g_adkey.pwr_long_fired  = false;
@@ -96,7 +96,7 @@ void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
         }
     } else {
         if (g_adkey.pwr_long_fired) {
-            short_clicks &= ~(uint32_t)S40_KEY_POWER_PLAY;
+            short_clicks &= ~(uint32_t)PHON_KEY_POWER_PLAY;
         }
         g_adkey.pwr_down_active = false;
         g_adkey.pwr_long_fired  = false;
@@ -105,7 +105,7 @@ void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
     const bool rescue_chord = g_adkey.chord_latched;
     if (rescue_chord) {
         short_clicks &= ~chord_mask;
-        if (cur == S40_KEY_NONE) {
+        if (cur == PHON_KEY_NONE) {
             g_adkey.chord_latched = false;
         }
     }

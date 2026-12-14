@@ -8,11 +8,11 @@
  *   - endian.c.o    (_swap16, _swap32)
  *
  * Meanwhile hal_flash_sfc.c (OTA P-256 ECDSA verify) and gfps_gatt.c (Fast Pair
- * P-256 ECDH + AES-128) call s40/util/crypto.h directly, eliminating all direct
+ * P-256 ECDH + AES-128) call phon/util/crypto.h directly, eliminating all direct
  * firmware calls into closed crypto_toolbox_Osize.a.
  */
 
-#include "s40/util/crypto.h"
+#include "phon/util/crypto.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -35,8 +35,8 @@ int rijndaelSetupEncrypt(uint32_t *rk, const uint8_t *key, int keybits)
     if (rk == NULL || key == NULL || keybits != 128) {
         return 0;
     }
-    s40_aes128_ctx_t ctx;
-    s40_aes128_init(&ctx, key);
+    phon_aes128_ctx_t ctx;
+    phon_aes128_init(&ctx, key);
     memcpy(rk, ctx.rk, sizeof(ctx.rk));
     return 10;
 }
@@ -53,9 +53,9 @@ void rijndaelEncrypt(const uint32_t *rk, int nrounds,
     if (rk == NULL || plaintext == NULL || ciphertext == NULL) {
         return;
     }
-    s40_aes128_ctx_t ctx;
+    phon_aes128_ctx_t ctx;
     memcpy(ctx.rk, rk, sizeof(ctx.rk));
-    s40_aes128_encrypt_block(&ctx, plaintext, ciphertext);
+    phon_aes128_encrypt_block(&ctx, plaintext, ciphertext);
 }
 
 void rijndaelDecrypt(const uint32_t *rk, int nrounds,
@@ -65,18 +65,18 @@ void rijndaelDecrypt(const uint32_t *rk, int nrounds,
     if (rk == NULL || ciphertext == NULL || plaintext == NULL) {
         return;
     }
-    s40_aes128_ctx_t ctx;
+    phon_aes128_ctx_t ctx;
     memcpy(ctx.rk, rk, sizeof(ctx.rk));
-    s40_aes128_decrypt_block(&ctx, ciphertext, plaintext);
+    phon_aes128_decrypt_block(&ctx, ciphertext, plaintext);
 }
 
 void aes128_calc_cyphertext(const uint8_t key[16],
                             const uint8_t plaintext[16],
                             uint8_t ciphertext[16])
 {
-    s40_aes128_ctx_t ctx;
-    s40_aes128_init(&ctx, key);
-    s40_aes128_encrypt_block(&ctx, plaintext, ciphertext);
+    phon_aes128_ctx_t ctx;
+    phon_aes128_init(&ctx, key);
+    phon_aes128_encrypt_block(&ctx, plaintext, ciphertext);
 }
 
 void aes_cmac(uint8_t mac_out[16],
@@ -84,16 +84,16 @@ void aes_cmac(uint8_t mac_out[16],
               const uint8_t *msg,
               uint32_t msg_len)
 {
-    s40_aes128_cmac(key, msg, (size_t)msg_len, mac_out);
+    phon_aes128_cmac(key, msg, (size_t)msg_len, mac_out);
 }
 
 /*
  * R5b Open C11 ABI drop-in replacements superseding crypto_toolbox_Osize.a
  * members sha256.c.o and hmac.c.o.
  */
-struct s40_sdk_hash_algo;
+struct phon_sdk_hash_algo;
 
-typedef struct s40_sdk_hash_algo {
+typedef struct phon_sdk_hash_algo {
     const char *name;
     const uint8_t *oid;
     int32_t oid_size;
@@ -104,17 +104,17 @@ typedef struct s40_sdk_hash_algo {
     void (*init)(void *ctx);
     void (*update)(void *ctx, const uint8_t *data, uint32_t len);
     void (*final)(void *ctx, uint8_t *digest);
-} s40_sdk_hash_algo_t;
+} phon_sdk_hash_algo_t;
 
 typedef struct {
-    const s40_sdk_hash_algo_t *hash;
+    const phon_sdk_hash_algo_t *hash;
     uint8_t hash_ctx[300];
     uint8_t key[64];
     uint8_t digest[32];
-} s40_sdk_hmac_ctx_t;
+} phon_sdk_hmac_ctx_t;
 
-_Static_assert(sizeof(s40_crypto_sha256_ctx_t) <= 300u,
-               "s40_crypto_sha256_ctx_t exceeds SDK Sha256Context (300 B)");
+_Static_assert(sizeof(phon_crypto_sha256_ctx_t) <= 300u,
+               "phon_crypto_sha256_ctx_t exceeds SDK Sha256Context (300 B)");
 
 static const uint8_t k_sha256_oid[9] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x01u
@@ -123,21 +123,21 @@ static const uint8_t k_sha256_oid[9] = {
 void sha256Init(void *ctx)
 {
     if (ctx != NULL) {
-        s40_crypto_sha256_init((s40_crypto_sha256_ctx_t *)ctx);
+        phon_crypto_sha256_init((phon_crypto_sha256_ctx_t *)ctx);
     }
 }
 
 void sha256Update(void *ctx, const uint8_t *data, uint32_t length)
 {
     if (ctx != NULL) {
-        s40_crypto_sha256_update((s40_crypto_sha256_ctx_t *)ctx, data, (size_t)length);
+        phon_crypto_sha256_update((phon_crypto_sha256_ctx_t *)ctx, data, (size_t)length);
     }
 }
 
 void sha256Final(void *ctx, uint8_t *digest)
 {
     if (ctx != NULL && digest != NULL) {
-        s40_crypto_sha256_final((s40_crypto_sha256_ctx_t *)ctx, digest);
+        phon_crypto_sha256_final((phon_crypto_sha256_ctx_t *)ctx, digest);
     }
 }
 
@@ -146,11 +146,11 @@ int32_t sha256Compute(const uint8_t *data, uint32_t length, uint8_t *digest)
     if (digest == NULL || (data == NULL && length > 0u)) {
         return 0;
     }
-    s40_crypto_sha256_compute(data, (size_t)length, digest);
+    phon_crypto_sha256_compute(data, (size_t)length, digest);
     return 1;
 }
 
-const s40_sdk_hash_algo_t sha256HashAlgo = {
+const phon_sdk_hash_algo_t sha256HashAlgo = {
     .name         = "SHA-256",
     .oid          = k_sha256_oid,
     .oid_size     = 9,
@@ -163,7 +163,7 @@ const s40_sdk_hash_algo_t sha256HashAlgo = {
     .final        = sha256Final,
 };
 
-void hmacInit(s40_sdk_hmac_ctx_t *ctx, const s40_sdk_hash_algo_t *hash,
+void hmacInit(phon_sdk_hmac_ctx_t *ctx, const phon_sdk_hash_algo_t *hash,
               const uint8_t *key, uint32_t key_len)
 {
     if (ctx == NULL || hash == NULL || hash->init == NULL ||
@@ -191,7 +191,7 @@ void hmacInit(s40_sdk_hmac_ctx_t *ctx, const s40_sdk_hash_algo_t *hash,
     hash->update(ctx->hash_ctx, ipad, (uint32_t)hash->block_size);
 }
 
-void hmacUpdate(s40_sdk_hmac_ctx_t *ctx, const uint8_t *data, uint32_t data_len)
+void hmacUpdate(phon_sdk_hmac_ctx_t *ctx, const uint8_t *data, uint32_t data_len)
 {
     if (ctx == NULL || ctx->hash == NULL || ctx->hash->update == NULL) {
         return;
@@ -199,7 +199,7 @@ void hmacUpdate(s40_sdk_hmac_ctx_t *ctx, const uint8_t *data, uint32_t data_len)
     ctx->hash->update(ctx->hash_ctx, data, data_len);
 }
 
-void hmacFinal(s40_sdk_hmac_ctx_t *ctx, uint8_t *digest)
+void hmacFinal(phon_sdk_hmac_ctx_t *ctx, uint8_t *digest)
 {
     if (ctx == NULL || ctx->hash == NULL || digest == NULL ||
         ctx->hash->init == NULL || ctx->hash->update == NULL ||
@@ -207,7 +207,7 @@ void hmacFinal(s40_sdk_hmac_ctx_t *ctx, uint8_t *digest)
         ctx->hash->digest_size > 32) {
         return;
     }
-    const s40_sdk_hash_algo_t *h = ctx->hash;
+    const phon_sdk_hash_algo_t *h = ctx->hash;
     h->final(ctx->hash_ctx, ctx->digest);
 
     uint8_t opad[64];
@@ -221,19 +221,19 @@ void hmacFinal(s40_sdk_hmac_ctx_t *ctx, uint8_t *digest)
 }
 
 __attribute__((noinline))
-static int32_t hmac_generic_slow(const s40_sdk_hash_algo_t *hash,
+static int32_t hmac_generic_slow(const phon_sdk_hash_algo_t *hash,
                                  const uint8_t *key, uint32_t key_len,
                                  const uint8_t *data, uint32_t data_len,
                                  uint8_t *digest)
 {
-    s40_sdk_hmac_ctx_t ctx;
+    phon_sdk_hmac_ctx_t ctx;
     hmacInit(&ctx, hash, key, key_len);
     hmacUpdate(&ctx, data, data_len);
     hmacFinal(&ctx, digest);
     return 1;
 }
 
-int32_t hmacCompute(const s40_sdk_hash_algo_t *hash,
+int32_t hmacCompute(const phon_sdk_hash_algo_t *hash,
                     const uint8_t *key, uint32_t key_len,
                     const uint8_t *data, uint32_t data_len,
                     uint8_t *digest)
@@ -242,7 +242,7 @@ int32_t hmacCompute(const s40_sdk_hash_algo_t *hash,
         return 0;
     }
     if (hash == NULL || hash == &sha256HashAlgo || hash->compute == sha256Compute) {
-        s40_hmac_sha256(key, (size_t)key_len, data, (size_t)data_len, digest);
+        phon_hmac_sha256(key, (size_t)key_len, data, (size_t)data_len, digest);
         return 1;
     }
     return hmac_generic_slow(hash, key, key_len, data, data_len, digest);
@@ -258,7 +258,7 @@ int32_t hmacCompute(const s40_sdk_hash_algo_t *hash,
  *   - Crypto_hash.c.o (cryto_reset_bits_size, g/f1/f2/f3_function)
  */
 
-#include "s40/util/crypto_bt.h"
+#include "phon/util/crypto_bt.h"
 
 typedef int (*uECC_RNG_Function)(uint8_t *dest, unsigned size);
 
@@ -344,7 +344,7 @@ uECC_Curve uECC_secp256r1(void)
 
 int uECC_valid_public_key(const uint8_t *public_key)
 {
-    return s40_p256_valid_pubkey(public_key) ? 1 : 0;
+    return phon_p256_valid_pubkey(public_key) ? 1 : 0;
 }
 
 int uECC_make_key(uint8_t *public_key, uint8_t *private_key)
@@ -356,7 +356,7 @@ int uECC_make_key(uint8_t *public_key, uint8_t *private_key)
         if (!g_rng_function(private_key, 32u)) {
             return 0;
         }
-        if (s40_p256_compute_pubkey(private_key, public_key)) {
+        if (phon_p256_compute_pubkey(private_key, public_key)) {
             return 1;
         }
     }
@@ -366,10 +366,10 @@ int uECC_make_key(uint8_t *public_key, uint8_t *private_key)
 int uECC_compute_public_key(const uint8_t *private_key, uint8_t *public_key, uECC_Curve curve)
 {
     if (curve == NULL || curve->num_bytes == 32) {
-        return s40_p256_compute_pubkey(private_key, public_key) ? 1 : 0;
+        return phon_p256_compute_pubkey(private_key, public_key) ? 1 : 0;
     }
     if (curve->num_bytes == 24) {
-        return s40_p192_compute_pubkey(private_key, public_key) ? 1 : 0;
+        return phon_p192_compute_pubkey(private_key, public_key) ? 1 : 0;
     }
     return 0;
 }
@@ -378,70 +378,70 @@ int uECC_shared_secret(const uint8_t *public_key, const uint8_t *private_key,
                        uint8_t *secret, uECC_Curve curve)
 {
     if (curve == NULL || curve->num_bytes == 32) {
-        return s40_p256_ecdh(public_key, private_key, secret) ? 1 : 0;
+        return phon_p256_ecdh(public_key, private_key, secret) ? 1 : 0;
     }
     if (curve->num_bytes == 24) {
-        return s40_p192_ecdh(public_key, private_key, secret) ? 1 : 0;
+        return phon_p192_ecdh(public_key, private_key, secret) ? 1 : 0;
     }
     return 0;
 }
 
 /* --- bigint.c.o ABI wrappers --- */
 
-void bi_initialize(s40_bi_ctx_t *ctx, void *pool_buf)
+void bi_initialize(phon_bi_ctx_t *ctx, void *pool_buf)
 {
-    s40_bi_initialize(ctx, pool_buf, 0x320u);
+    phon_bi_initialize(ctx, pool_buf, 0x320u);
 }
 
-void trim(s40_bigint_t *bi)
+void trim(phon_bigint_t *bi)
 {
-    s40_bi_trim(bi);
+    phon_bi_trim(bi);
 }
 
-s40_bigint_t *bi_read_from_byte(s40_bi_ctx_t *ctx, const uint8_t *data16)
+phon_bigint_t *bi_read_from_byte(phon_bi_ctx_t *ctx, const uint8_t *data16)
 {
-    return s40_bi_read_from_byte(ctx, data16);
+    return phon_bi_read_from_byte(ctx, data16);
 }
 
-s40_bigint_t *bi_lshift(s40_bigint_t *bi, int bits)
+phon_bigint_t *bi_lshift(phon_bigint_t *bi, int bits)
 {
-    return s40_bi_lshift(bi, bits);
+    return phon_bi_lshift(bi, bits);
 }
 
-s40_bigint_t *bi_rshift(s40_bigint_t *bi, int bits)
+phon_bigint_t *bi_rshift(phon_bigint_t *bi, int bits)
 {
-    return s40_bi_rshift(bi, bits);
+    return phon_bi_rshift(bi, bits);
 }
 
-s40_bigint_t *bi_xor(s40_bigint_t *a, const s40_bigint_t *b)
+phon_bigint_t *bi_xor(phon_bigint_t *a, const phon_bigint_t *b)
 {
-    return s40_bi_xor(a, b);
+    return phon_bi_xor(a, b);
 }
 
-s40_bigint_t *bi_poly_mod2(s40_bi_ctx_t *ctx, s40_bigint_t *a, s40_bigint_t *m)
+phon_bigint_t *bi_poly_mod2(phon_bi_ctx_t *ctx, phon_bigint_t *a, phon_bigint_t *m)
 {
-    return s40_bi_poly_mod2(ctx, a, m);
+    return phon_bi_poly_mod2(ctx, a, m);
 }
 
-s40_bigint_t *bi_poly_mul(s40_bi_ctx_t *ctx, s40_bigint_t *a, s40_bigint_t *b)
+phon_bigint_t *bi_poly_mul(phon_bi_ctx_t *ctx, phon_bigint_t *a, phon_bigint_t *b)
 {
-    return s40_bi_poly_mul(ctx, a, b);
+    return phon_bi_poly_mul(ctx, a, b);
 }
 
 /* Intentional typo matching SDK btctrler_task caller (Entrypt_Key_Length_Change) */
 void bi_wirte_to_byte(int size, const uint32_t *comps, uint8_t *out)
 {
-    s40_bi_write_to_byte(size, comps, out);
+    phon_bi_write_to_byte(size, comps, out);
 }
 
-void bi_free(s40_bi_ctx_t *ctx, s40_bigint_t *bi)
+void bi_free(phon_bi_ctx_t *ctx, phon_bigint_t *bi)
 {
-    s40_bi_free(ctx, bi);
+    phon_bi_free(ctx, bi);
 }
 
-void bi_terminate(s40_bi_ctx_t *ctx)
+void bi_terminate(phon_bi_ctx_t *ctx)
 {
-    s40_bi_terminate(ctx);
+    phon_bi_terminate(ctx);
 }
 
 /* --- Crypto_hash.c.o ABI wrappers --- */
@@ -457,26 +457,26 @@ void cryto_reset_bits_size(uint8_t key_bytes)
 uint32_t g_function(const uint8_t *U_le, const uint8_t *V_le,
                     const uint8_t *X_le, const uint8_t *Y_le)
 {
-    return s40_bt_g_func(g_crypto_key_bytes, U_le, V_le, X_le, Y_le);
+    return phon_bt_g_func(g_crypto_key_bytes, U_le, V_le, X_le, Y_le);
 }
 
 void f1_function(const uint8_t *U_le, const uint8_t *V_le,
                  const uint8_t *X_le, uint8_t Z, uint8_t *out_le)
 {
-    s40_bt_f1_func(g_crypto_key_bytes, U_le, V_le, X_le, Z, out_le);
+    phon_bt_f1_func(g_crypto_key_bytes, U_le, V_le, X_le, Z, out_le);
 }
 
 void f2_function(const uint8_t *W_le, const uint8_t *N1_le, const uint8_t *N2_le,
                  const uint8_t *A1_le, const uint8_t *A2_le, uint8_t *out_le)
 {
-    s40_bt_f2_func(g_crypto_key_bytes, W_le, N1_le, N2_le, A1_le, A2_le, out_le);
+    phon_bt_f2_func(g_crypto_key_bytes, W_le, N1_le, N2_le, A1_le, A2_le, out_le);
 }
 
 void f3_function(const uint8_t *W_le, const uint8_t *N1_le, const uint8_t *N2_le,
                  const uint8_t *R_le, const uint8_t *IOcap_le,
                  const uint8_t *A1_le, const uint8_t *A2_le, uint8_t *out_le)
 {
-    s40_bt_f3_func(g_crypto_key_bytes, W_le, N1_le, N2_le, R_le, IOcap_le, A1_le, A2_le, out_le);
+    phon_bt_f3_func(g_crypto_key_bytes, W_le, N1_le, N2_le, R_le, IOcap_le, A1_le, A2_le, out_le);
 }
 
 /*
@@ -490,7 +490,7 @@ void f3_function(const uint8_t *W_le, const uint8_t *N1_le, const uint8_t *N2_le
  *   1. Cross-core + IRQ serialization (local_irq_disable + atomic testset lock)
  *      across both aes128_start_enc and ccm_memory_v2.
  *   2. Zero-length payloads (ptlen == 0, e.g. LLID=1 empty/zero ACL PDU) bypass
- *      JL_AES->CTCNT == 0 DMA lockup via 3-block pure C11 s40_aes128_ccm_ble().
+ *      JL_AES->CTCNT == 0 DMA lockup via 3-block pure C11 phon_aes128_ccm_ble().
  *   3. Virtual MMU (>= 0x00400000, 128-byte scattered vmalloc pages) and
  *      unaligned DMA pointers are bounced through static 4-byte-aligned physical
  *      RAM0 (.bss) buffers with csync before starting JL_AES DMA.
@@ -515,29 +515,29 @@ typedef struct {
     volatile uint32_t TAGRES1; /* +0x38 */
     volatile uint32_t TAGRES2; /* +0x3C */
     volatile uint32_t TAGRES3; /* +0x40 */
-} s40_jl_aes_regs_t;
+} phon_jl_aes_regs_t;
 
-#define S40_JL_AES_BASE       0x00FE1500u
-#define S40_JL_AES            ((s40_jl_aes_regs_t *)S40_JL_AES_BASE)
-#define S40_MMU_VADDR_BASE    0x00400000u
-#define S40_CCM_BOUNCE_MAX    264u
-#define S40_AES_POLL_LIMIT    20000u
+#define PHON_JL_AES_BASE       0x00FE1500u
+#define PHON_JL_AES            ((phon_jl_aes_regs_t *)PHON_JL_AES_BASE)
+#define PHON_MMU_VADDR_BASE    0x00400000u
+#define PHON_CCM_BOUNCE_MAX    264u
+#define PHON_AES_POLL_LIMIT    20000u
 
 extern void local_irq_disable(void);
 extern void local_irq_enable(void);
 
 volatile uint8_t ccm_status = 0u;
-volatile uint32_t g_s40_ccm_zero_len_cnt = 0u;
-volatile uint32_t g_s40_ccm_bounce_cnt = 0u;
-volatile uint32_t g_s40_ccm_hw_timeout_cnt = 0u;
-volatile uint32_t g_s40_ccm_last_timeout_src = 0u;
-volatile uint32_t g_s40_ccm_last_timeout_len = 0u;
+volatile uint32_t g_phon_ccm_zero_len_cnt = 0u;
+volatile uint32_t g_phon_ccm_bounce_cnt = 0u;
+volatile uint32_t g_phon_ccm_hw_timeout_cnt = 0u;
+volatile uint32_t g_phon_ccm_last_timeout_src = 0u;
+volatile uint32_t g_phon_ccm_last_timeout_len = 0u;
 
 static volatile uint8_t s_jl_aes_lock = 0u;
-static uint8_t s_ccm_src_bounce[S40_CCM_BOUNCE_MAX] __attribute__((aligned(4)));
-static uint8_t s_ccm_dst_bounce[S40_CCM_BOUNCE_MAX] __attribute__((aligned(4)));
+static uint8_t s_ccm_src_bounce[PHON_CCM_BOUNCE_MAX] __attribute__((aligned(4)));
+static uint8_t s_ccm_dst_bounce[PHON_CCM_BOUNCE_MAX] __attribute__((aligned(4)));
 
-static inline void s40_jl_aes_lock(void)
+static inline void phon_jl_aes_lock(void)
 {
     local_irq_disable();
 #if defined(CONFIG_CPU_BR50)
@@ -550,7 +550,7 @@ static inline void s40_jl_aes_lock(void)
 #endif
 }
 
-static inline void s40_jl_aes_unlock(void)
+static inline void phon_jl_aes_unlock(void)
 {
 #if defined(CONFIG_CPU_BR50)
     __asm__ volatile(
@@ -562,14 +562,14 @@ static inline void s40_jl_aes_unlock(void)
     local_irq_enable();
 }
 
-static inline void s40_jl_csync(void)
+static inline void phon_jl_csync(void)
 {
 #if defined(CONFIG_CPU_BR50)
     __asm__ volatile("csync" ::: "memory");
 #endif
 }
 
-static inline uint32_t s40_load_le32(const uint8_t *p)
+static inline uint32_t phon_load_le32(const uint8_t *p)
 {
     return ((uint32_t)p[0]) |
            ((uint32_t)p[1] << 8) |
@@ -577,7 +577,7 @@ static inline uint32_t s40_load_le32(const uint8_t *p)
            ((uint32_t)p[3] << 24);
 }
 
-static inline uint32_t s40_load_be32(const uint8_t *p)
+static inline uint32_t phon_load_be32(const uint8_t *p)
 {
     return ((uint32_t)p[0] << 24) |
            ((uint32_t)p[1] << 16) |
@@ -585,7 +585,7 @@ static inline uint32_t s40_load_be32(const uint8_t *p)
            ((uint32_t)p[3]);
 }
 
-static inline void s40_store_be32(uint8_t *p, uint32_t v)
+static inline void phon_store_be32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)(v >> 24);
     p[1] = (uint8_t)(v >> 16);
@@ -593,7 +593,7 @@ static inline void s40_store_be32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)v;
 }
 
-static inline void s40_store_le32(uint8_t *p, uint32_t v)
+static inline void phon_store_le32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)v;
     p[1] = (uint8_t)(v >> 8);
@@ -616,35 +616,35 @@ void aes128_start_enc(const uint8_t *key, const uint8_t *plaintext, uint8_t *out
         return;
     }
 
-    s40_jl_aes_regs_t *const aes = S40_JL_AES;
+    phon_jl_aes_regs_t *const aes = PHON_JL_AES;
     bool hw_ok = true;
 
-    s40_jl_aes_lock();
+    phon_jl_aes_lock();
 
-    aes->KEY = s40_load_be32(key + 12u);
-    aes->KEY = s40_load_be32(key + 8u);
-    aes->KEY = s40_load_be32(key + 4u);
-    aes->KEY = s40_load_be32(key + 0u);
+    aes->KEY = phon_load_be32(key + 12u);
+    aes->KEY = phon_load_be32(key + 8u);
+    aes->KEY = phon_load_be32(key + 4u);
+    aes->KEY = phon_load_be32(key + 0u);
     aes->CON = 0x10u;
 
     uint32_t spins = 0u;
     while ((aes->CON & 0x20u) != 0u) {
-        if (++spins >= S40_AES_POLL_LIMIT) {
+        if (++spins >= PHON_AES_POLL_LIMIT) {
             hw_ok = false;
             break;
         }
     }
 
     if (hw_ok) {
-        aes->DATIN = s40_load_be32(plaintext + 12u);
-        aes->DATIN = s40_load_be32(plaintext + 8u);
-        aes->DATIN = s40_load_be32(plaintext + 4u);
-        aes->DATIN = s40_load_be32(plaintext + 0u);
+        aes->DATIN = phon_load_be32(plaintext + 12u);
+        aes->DATIN = phon_load_be32(plaintext + 8u);
+        aes->DATIN = phon_load_be32(plaintext + 4u);
+        aes->DATIN = phon_load_be32(plaintext + 0u);
         aes->CON = 0x01u;
 
         spins = 0u;
         while ((aes->CON & 0x04u) != 0u) {
-            if (++spins >= S40_AES_POLL_LIMIT) {
+            if (++spins >= PHON_AES_POLL_LIMIT) {
                 hw_ok = false;
                 break;
             }
@@ -652,22 +652,22 @@ void aes128_start_enc(const uint8_t *key, const uint8_t *plaintext, uint8_t *out
     }
 
     if (hw_ok) {
-        s40_store_le32(out + 0u,  aes->ENCRES0);
-        s40_store_le32(out + 4u,  aes->ENCRES1);
-        s40_store_le32(out + 8u,  aes->ENCRES2);
-        s40_store_le32(out + 12u, aes->ENCRES3);
+        phon_store_le32(out + 0u,  aes->ENCRES0);
+        phon_store_le32(out + 4u,  aes->ENCRES1);
+        phon_store_le32(out + 8u,  aes->ENCRES2);
+        phon_store_le32(out + 12u, aes->ENCRES3);
     } else {
         aes->CON = 0x40000000u;
-        s40_jl_csync();
+        phon_jl_csync();
     }
 
-    s40_jl_aes_unlock();
+    phon_jl_aes_unlock();
 
     if (!hw_ok) {
-        s40_aes128_ctx_t ctx;
+        phon_aes128_ctx_t ctx;
         uint8_t cipher_be[16];
-        s40_aes128_init(&ctx, key);
-        s40_aes128_encrypt_block(&ctx, plaintext, cipher_be);
+        phon_aes128_init(&ctx, key);
+        phon_aes128_encrypt_block(&ctx, plaintext, cipher_be);
         for (size_t i = 0u; i < 16u; i++) {
             out[i] = cipher_be[15u - i];
         }
@@ -694,8 +694,8 @@ void ccm_memory_v2(const uint8_t *key, const uint8_t *nonce,
      * JL_AES->CTCNT is never programmed with 0 and bounce buffers never overflow.
      */
     if (ptlen == 0u) {
-        g_s40_ccm_zero_len_cnt++;
-        (void)s40_aes128_ccm_ble(key, nonce, header, aad_len,
+        g_phon_ccm_zero_len_cnt++;
+        (void)phon_aes128_ccm_ble(key, nonce, header, aad_len,
                                  NULL, NULL, 0u, tag, (size_t)taglen, dir != 0u);
         return;
     }
@@ -705,37 +705,37 @@ void ccm_memory_v2(const uint8_t *key, const uint8_t *nonce,
 
     const uintptr_t src_addr = (uintptr_t)src;
     const uintptr_t dst_addr = (uintptr_t)dst;
-    const bool need_src_bounce = (src_addr >= S40_MMU_VADDR_BASE) || ((src_addr & 3u) != 0u);
-    const bool need_dst_bounce = (dst_addr >= S40_MMU_VADDR_BASE) || ((dst_addr & 3u) != 0u) ||
+    const bool need_src_bounce = (src_addr >= PHON_MMU_VADDR_BASE) || ((src_addr & 3u) != 0u);
+    const bool need_dst_bounce = (dst_addr >= PHON_MMU_VADDR_BASE) || ((dst_addr & 3u) != 0u) ||
                                  (src_addr == dst_addr);
 
-    if (ptlen > S40_CCM_BOUNCE_MAX && (need_src_bounce || need_dst_bounce)) {
-        (void)s40_aes128_ccm_ble(key, nonce, header, aad_len,
+    if (ptlen > PHON_CCM_BOUNCE_MAX && (need_src_bounce || need_dst_bounce)) {
+        (void)phon_aes128_ccm_ble(key, nonce, header, aad_len,
                                  src, dst, (size_t)ptlen, tag, (size_t)taglen, dir != 0u);
         return;
     }
 
-    s40_jl_aes_regs_t *const aes = S40_JL_AES;
+    phon_jl_aes_regs_t *const aes = PHON_JL_AES;
     bool hw_ok = true;
 
-    s40_jl_aes_lock();
+    phon_jl_aes_lock();
 
     const uint8_t *hw_src = src;
     uint8_t *hw_dst = dst;
     if (need_src_bounce) {
         memcpy(s_ccm_src_bounce, src, (size_t)ptlen);
         hw_src = s_ccm_src_bounce;
-        g_s40_ccm_bounce_cnt++;
+        g_phon_ccm_bounce_cnt++;
     }
     if (need_dst_bounce) {
         hw_dst = s_ccm_dst_bounce;
     }
 
     aes->CTCNT = ptlen;
-    aes->KEY = s40_load_le32(key + 0u);
-    aes->KEY = s40_load_le32(key + 4u);
-    aes->KEY = s40_load_le32(key + 8u);
-    aes->KEY = s40_load_le32(key + 12u);
+    aes->KEY = phon_load_le32(key + 0u);
+    aes->KEY = phon_load_le32(key + 4u);
+    aes->KEY = phon_load_le32(key + 8u);
+    aes->KEY = phon_load_le32(key + 12u);
     aes->CON = 0x10u;
     if (headerlen == 1u) {
         aes->CON |= 0x800u;
@@ -745,7 +745,7 @@ void ccm_memory_v2(const uint8_t *key, const uint8_t *nonce,
 
     uint32_t spins = 0u;
     while ((aes->CON & 0x20u) != 0u) {
-        if (++spins >= S40_AES_POLL_LIMIT) {
+        if (++spins >= PHON_AES_POLL_LIMIT) {
             hw_ok = false;
             break;
         }
@@ -753,21 +753,21 @@ void ccm_memory_v2(const uint8_t *key, const uint8_t *nonce,
 
     if (hw_ok) {
         aes->TAGLEN = taglen;
-        aes->NONCE = s40_load_le32(nonce + 0u);
-        aes->NONCE = s40_load_le32(nonce + 4u);
-        aes->NONCE = s40_load_le32(nonce + 8u);
+        aes->NONCE = phon_load_le32(nonce + 0u);
+        aes->NONCE = phon_load_le32(nonce + 4u);
+        aes->NONCE = phon_load_le32(nonce + 8u);
         aes->NONCE = (uint32_t)nonce[12];
         aes->HEADER = (header != NULL) ? header[0] : 0u;
         ccm_status = 0u;
 
         aes->SRCADR = (uint32_t)(uintptr_t)hw_src;
         aes->DSTADR = (uint32_t)(uintptr_t)hw_dst;
-        s40_jl_csync();
+        phon_jl_csync();
         aes->CON |= (dir != 0u) ? 0x40000u : 0x10000u;
 
         spins = 0u;
         while ((int32_t)aes->CON >= 0) {
-            if (++spins >= S40_AES_POLL_LIMIT) {
+            if (++spins >= PHON_AES_POLL_LIMIT) {
                 hw_ok = false;
                 break;
             }
@@ -776,26 +776,26 @@ void ccm_memory_v2(const uint8_t *key, const uint8_t *nonce,
 
     if (hw_ok) {
         aes->CON |= 0x40000000u;
-        s40_jl_csync();
-        s40_store_be32(tag + 0u,  aes->TAGRES0);
-        s40_store_be32(tag + 4u,  aes->TAGRES1);
-        s40_store_be32(tag + 8u,  aes->TAGRES2);
-        s40_store_be32(tag + 12u, aes->TAGRES3);
+        phon_jl_csync();
+        phon_store_be32(tag + 0u,  aes->TAGRES0);
+        phon_store_be32(tag + 4u,  aes->TAGRES1);
+        phon_store_be32(tag + 8u,  aes->TAGRES2);
+        phon_store_be32(tag + 12u, aes->TAGRES3);
         if (need_dst_bounce) {
             memcpy(dst, s_ccm_dst_bounce, (size_t)ptlen);
         }
     } else {
         aes->CON = 0x40000000u;
-        s40_jl_csync();
-        g_s40_ccm_hw_timeout_cnt++;
-        g_s40_ccm_last_timeout_src = (uint32_t)src_addr;
-        g_s40_ccm_last_timeout_len = ptlen;
+        phon_jl_csync();
+        g_phon_ccm_hw_timeout_cnt++;
+        g_phon_ccm_last_timeout_src = (uint32_t)src_addr;
+        g_phon_ccm_last_timeout_len = ptlen;
     }
 
-    s40_jl_aes_unlock();
+    phon_jl_aes_unlock();
 
     if (!hw_ok) {
-        (void)s40_aes128_ccm_ble(key, nonce, header, aad_len,
+        (void)phon_aes128_ccm_ble(key, nonce, header, aad_len,
                                  src, dst, (size_t)ptlen, tag, (size_t)taglen, dir != 0u);
     }
 }

@@ -9,7 +9,7 @@
 
 #define HUM_FFT_N     256u
 #define HUM_DECIM     8u
-#define HUM_FS_DEC_F  ((float)S40_SMART_ANC_FS_HZ / (float)HUM_DECIM)
+#define HUM_FS_DEC_F  ((float)PHON_SMART_ANC_FS_HZ / (float)HUM_DECIM)
 #define HUM_DF_HZ_F   (HUM_FS_DEC_F / (float)HUM_FFT_N)
 
 static void fft_radix2_256(float *re, float *im)
@@ -32,7 +32,7 @@ static void fft_radix2_256(float *re, float *im)
     for (uint32_t len = 2u; len <= HUM_FFT_N; len <<= 1) {
         const uint32_t half = len >> 1;
         float w_step_r = 1.0f, w_step_i = 0.0f;
-        s40_dsp_sin_cosf((-2.0f * S40_DSP_PI_F) / (float)len, &w_step_i, &w_step_r);
+        phon_dsp_sin_cosf((-2.0f * PHON_DSP_PI_F) / (float)len, &w_step_i, &w_step_r);
         for (uint32_t start = 0u; start < HUM_FFT_N; start += len) {
             float wr = 1.0f, wi = 0.0f;
             for (uint32_t k = 0u; k < half; k++) {
@@ -79,7 +79,7 @@ static float local_median_mag(const float *mag, uint32_t peak_k)
     return vals[n / 2u];
 }
 
-static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t *cfg)
+static void run_hum_analysis(phon_smart_anc_hum_t *hum, const phon_smart_anc_cfg_t *cfg)
 {
     float re[HUM_FFT_N];
     float im[HUM_FFT_N];
@@ -93,7 +93,7 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
     mean /= (float)HUM_FFT_N;
 
     float w_c = 1.0f, w_s = 0.0f, d_c = 1.0f, d_s = 0.0f;
-    s40_dsp_sin_cosf((2.0f * S40_DSP_PI_F) / (float)HUM_FFT_N, &d_s, &d_c);
+    phon_dsp_sin_cosf((2.0f * PHON_DSP_PI_F) / (float)HUM_FFT_N, &d_s, &d_c);
     for (uint32_t i = 0u; i < HUM_FFT_N; i++) {
         const float hann = 0.5f * (1.0f - w_c);
         re[i] = (re[i] - mean) * hann;
@@ -106,7 +106,7 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
 
     float mag[34];
     for (uint32_t k = 0u; k < 34u; k++) {
-        mag[k] = s40_dsp_sqrtf((re[k] * re[k]) + (im[k] * im[k]));
+        mag[k] = phon_dsp_sqrtf((re[k] * re[k]) + (im[k] * im[k]));
     }
 
     uint32_t peak_k = 2u;
@@ -116,26 +116,26 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
         }
     }
 
-    const float l_m1 = s40_dsp_log10f(mag[peak_k - 1u] + 1.0e-12f);
-    const float l_0  = s40_dsp_log10f(mag[peak_k]      + 1.0e-12f);
-    const float l_p1 = s40_dsp_log10f(mag[peak_k + 1u] + 1.0e-12f);
+    const float l_m1 = phon_dsp_log10f(mag[peak_k - 1u] + 1.0e-12f);
+    const float l_0  = phon_dsp_log10f(mag[peak_k]      + 1.0e-12f);
+    const float l_p1 = phon_dsp_log10f(mag[peak_k + 1u] + 1.0e-12f);
     const float den      = l_m1 - (2.0f * l_0) + l_p1;
     float delta = (den < -1.0e-6f)
-                ? ((0.5f * (l_p1 - l_m1)) / (s40_dsp_fabsf(den) + 1.0e-12f))
+                ? ((0.5f * (l_p1 - l_m1)) / (phon_dsp_fabsf(den) + 1.0e-12f))
                 : 0.0f;
     if (delta < -0.5f) delta = -0.5f;
     if (delta >  0.5f) delta =  0.5f;
 
     const float freq_hz = ((float)peak_k + delta) * HUM_DF_HZ_F;
     const float med_mag = local_median_mag(mag, peak_k);
-    const float prom_db = 20.0f * s40_dsp_log10f((mag[peak_k] + 1.0e-12f) /
+    const float prom_db = 20.0f * phon_dsp_log10f((mag[peak_k] + 1.0e-12f) /
                                                  (med_mag + 1.0e-12f));
     const bool valid_peak = (mag[peak_k] > 0.02f) && (prom_db >= 10.0f) &&
                             (freq_hz >= 40.0f) && (freq_hz <= 600.0f);
 
     if (valid_peak) {
         if (!hum->active) {
-            if (hum->lock_streak == 0u || s40_dsp_fabsf(freq_hz - hum->cand_freq_hz) <= 25.0f) {
+            if (hum->lock_streak == 0u || phon_dsp_fabsf(freq_hz - hum->cand_freq_hz) <= 25.0f) {
                 hum->cand_freq_hz = freq_hz;
                 hum->lock_streak++;
             } else {
@@ -149,7 +149,7 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
             }
         } else {
             const float diff = freq_hz - hum->lock_freq_hz;
-            if (s40_dsp_fabsf(diff) > 50.0f) {
+            if (phon_dsp_fabsf(diff) > 50.0f) {
                 hum->miss_streak++;
                 if (hum->miss_streak >= 3u) {
                     hum->active      = false;
@@ -160,15 +160,15 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
                 return;
             }
             hum->miss_streak = 0u;
-            const float step = s40_dsp_clampf(diff, -8.0f, 8.0f);
-            hum->lock_freq_hz = s40_dsp_clampf(hum->lock_freq_hz + step, 40.0f, 600.0f);
+            const float step = phon_dsp_clampf(diff, -8.0f, 8.0f);
+            hum->lock_freq_hz = phon_dsp_clampf(hum->lock_freq_hz + step, 40.0f, 600.0f);
         }
         if (hum->active) {
-            const float max_b = s40_dsp_clampf((float)cfg->hum_max_boost_db_x10 * 0.1f, 1.0f, 6.0f);
-            const float target_b = s40_dsp_clampf((prom_db - 8.0f) * 0.30f, 1.0f, max_b);
+            const float max_b = phon_dsp_clampf((float)cfg->hum_max_boost_db_x10 * 0.1f, 1.0f, 6.0f);
+            const float target_b = phon_dsp_clampf((prom_db - 8.0f) * 0.30f, 1.0f, max_b);
             hum->boost_db = (hum->boost_db <= 0.1f) ? target_b
                                                     : ((0.6f * hum->boost_db) + (0.4f * target_b));
-            hum->prom_db_x10 = (uint8_t)s40_dsp_clampf(prom_db * 10.0f, 0.0f, 255.0f);
+            hum->prom_db_x10 = (uint8_t)phon_dsp_clampf(prom_db * 10.0f, 0.0f, 255.0f);
         }
     } else {
         hum->lock_streak = 0u;
@@ -184,25 +184,25 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
     }
 }
 
-void s40_smart_anc_hum_reset(s40_smart_anc_hum_t *hum)
+void phon_smart_anc_hum_reset(phon_smart_anc_hum_t *hum)
 {
     if (hum != NULL) {
         memset(hum, 0, sizeof(*hum));
     }
 }
 
-void s40_smart_anc_hum_push(s40_smart_anc_hum_t *hum, float ff_mid,
-                            const s40_smart_anc_cfg_t *cfg, s40_smart_anc_out_t *out)
+void phon_smart_anc_hum_push(phon_smart_anc_hum_t *hum, float ff_mid,
+                            const phon_smart_anc_cfg_t *cfg, phon_smart_anc_out_t *out)
 {
     if (cfg->hum_en == 0u) {
         if (hum->active || hum->lock_streak != 0u) {
-            s40_smart_anc_hum_reset(hum);
+            phon_smart_anc_hum_reset(hum);
         }
         out->hum_active            = false;
         out->hum_freq_hz           = 0u;
         out->hum_prominence_db_x10 = 0u;
         out->hum_boost_db          = 0.0f;
-        out->hum_q                 = s40_dsp_clampf((float)cfg->hum_q_x10 * 0.1f, 2.0f, 10.0f);
+        out->hum_q                 = phon_dsp_clampf((float)cfg->hum_q_x10 * 0.1f, 2.0f, 10.0f);
         return;
     }
 
@@ -232,5 +232,5 @@ void s40_smart_anc_hum_push(s40_smart_anc_hum_t *hum, float ff_mid,
     out->hum_freq_hz           = hum->active ? (uint16_t)(hum->lock_freq_hz + 0.5f) : 0u;
     out->hum_prominence_db_x10 = hum->active ? hum->prom_db_x10 : 0u;
     out->hum_boost_db          = hum->active ? hum->boost_db : 0.0f;
-    out->hum_q                 = s40_dsp_clampf((float)cfg->hum_q_x10 * 0.1f, 2.0f, 10.0f);
+    out->hum_q                 = phon_dsp_clampf((float)cfg->hum_q_x10 * 0.1f, 2.0f, 10.0f);
 }

@@ -1,0 +1,6 @@
+set(PHON_BOARD_SOC "br28")
+set(PHON_BOARD_SLUG "generic-br28")
+set(PHON_BOARD_CHIP_KEY "0xFFFF")
+set(PHON_BOARD_STREAM_BIN "")
+set(PHON_BOARD_ARTIFACT_PREFIX "phon_generic_br28")
+set(PHON_BOARD_BASE_UFW_NAME "")

@@ -3,7 +3,7 @@
  * Dual-Bank h1000 UBoot selector, factory ANCIF/ANCIF1 seed) & C11 P-256 ECDSA.
  */
 
-#include "s40/sim/sim_harness.h"
+#include "phon/sim/sim_harness.h"
 
 #include <string.h>
 
@@ -70,7 +70,7 @@ static void sim_seed_factory_ancif(void)
     a1[5] = (uint8_t)(c1 >> 8);
 }
 
-void s40_sim_flash_reset_with_bank1(uint16_t initial_seq)
+void phon_sim_flash_reset_with_bank1(uint16_t initial_seq)
 {
     g_flash_ready = true;
     memset(g_nor, 0xFF, sizeof(g_nor));
@@ -102,7 +102,7 @@ void s40_sim_flash_reset_with_bank1(uint16_t initial_seq)
 static void sim_ensure_flash(void)
 {
     if (!g_flash_ready) {
-        s40_sim_flash_reset_with_bank1(1u);
+        phon_sim_flash_reset_with_bank1(1u);
     }
 }
 
@@ -127,7 +127,7 @@ static bool sim_bank_valid(uint32_t base, uint16_t *out_seq)
     return true;
 }
 
-void s40_sim_flash_select_bank_like_uboot(void)
+void phon_sim_flash_select_bank_like_uboot(void)
 {
     sim_ensure_flash();
     uint16_t s1 = 0u, s2 = 0u;
@@ -140,81 +140,81 @@ void s40_sim_flash_select_bank_like_uboot(void)
     }
 }
 
-uint8_t *s40_sim_flash_raw_ptr(void) { sim_ensure_flash(); return g_nor; }
-void s40_sim_flash_ignore_next_write(uint32_t addr)
+uint8_t *phon_sim_flash_raw_ptr(void) { sim_ensure_flash(); return g_nor; }
+void phon_sim_flash_ignore_next_write(uint32_t addr)
 {
     sim_ensure_flash();
     g_ignore_write_addr = addr;
     g_ignore_write_armed = true;
 }
-void s40_sim_flash_set_active_bank(uint32_t b)
+void phon_sim_flash_set_active_bank(uint32_t b)
 {
     sim_ensure_flash();
     g_active_bank = (b >= SIM_BANK2_BASE) ? SIM_BANK2_BASE : SIM_BANK1_BASE;
 }
-uint32_t s40_sim_flash_get_erase_count(uint32_t addr)
+uint32_t phon_sim_flash_get_erase_count(uint32_t addr)
 {
     sim_ensure_flash();
     return (addr < SIM_FLASH_BYTES) ? g_erase_cnt[addr / SIM_SECTOR_BYTES] : 0u;
 }
 
-uint32_t s40_hal_flash_active_bank_base(void) { sim_ensure_flash(); return g_active_bank; }
+uint32_t phon_hal_flash_active_bank_base(void) { sim_ensure_flash(); return g_active_bank; }
 
 /* The simulator runs command dispatch and the app tick on one thread. */
-void s40_hal_ota_job_init(void) {}
-bool s40_hal_ota_job_lock(void) { return true; }
-void s40_hal_ota_job_unlock(void) {}
-void s40_hal_proto_lock(void) {}
-void s40_hal_proto_unlock(void) {}
+void phon_hal_ota_job_init(void) {}
+bool phon_hal_ota_job_lock(void) { return true; }
+void phon_hal_ota_job_unlock(void) {}
+void phon_hal_proto_lock(void) {}
+void phon_hal_proto_unlock(void) {}
 
-int s40_hal_flash_read(uint32_t addr, uint8_t *out, size_t len)
+int phon_hal_flash_read(uint32_t addr, uint8_t *out, size_t len)
 {
     sim_ensure_flash();
     if (out == NULL || addr > SIM_FLASH_BYTES || len > (SIM_FLASH_BYTES - addr)) {
-        return S40_ERR_IO;
+        return PHON_ERR_IO;
     }
     memcpy(out, &g_nor[addr], len);
-    return S40_OK;
+    return PHON_OK;
 }
 
-int s40_hal_flash_erase_4k(uint32_t sector_addr)
+int phon_hal_flash_erase_4k(uint32_t sector_addr)
 {
     sim_ensure_flash();
     if ((sector_addr & (SIM_SECTOR_BYTES - 1u)) != 0u || sector_addr >= SIM_PROTECTED_ADDR) {
-        return S40_ERR_IO;
+        return PHON_ERR_IO;
     }
     if (sector_addr >= g_active_bank &&
         sector_addr < (g_active_bank + SIM_BANK_HDR_BYTES + SIM_BANK_MAX_PAYLOAD)) {
-        return S40_ERR_IO;
+        return PHON_ERR_IO;
     }
     memset(&g_nor[sector_addr], 0xFF, SIM_SECTOR_BYTES);
     g_erase_cnt[sector_addr / SIM_SECTOR_BYTES]++;
-    return S40_OK;
+    return PHON_OK;
 }
 
-int s40_hal_flash_write(uint32_t addr, const uint8_t *data, size_t len)
+int phon_hal_flash_write(uint32_t addr, const uint8_t *data, size_t len)
 {
     sim_ensure_flash();
     if (data == NULL || addr >= SIM_PROTECTED_ADDR || len > (SIM_PROTECTED_ADDR - addr)) {
-        return S40_ERR_IO;
+        return PHON_ERR_IO;
     }
     if (g_ignore_write_armed && addr == g_ignore_write_addr) {
         g_ignore_write_armed = false;
-        return S40_OK;
+        return PHON_OK;
     }
     for (size_t i = 0u; i < len; i++) {
         g_nor[addr + i] &= data[i];
     }
-    return S40_OK;
+    return PHON_OK;
 }
 
-int s40_hal_flash_zero_xip_safe_32b(uint32_t addr)
+int phon_hal_flash_zero_xip_safe_32b(uint32_t addr)
 {
     uint8_t zeros[32] = {0};
-    return s40_hal_flash_write(addr, zeros, sizeof(zeros));
+    return phon_hal_flash_write(addr, zeros, sizeof(zeros));
 }
 
-const uint8_t *s40_hal_maskrom_ptr(size_t *out_size)
+const uint8_t *phon_hal_maskrom_ptr(size_t *out_size)
 {
     sim_ensure_flash();
     if (out_size != NULL) {
@@ -382,23 +382,23 @@ static void jac_mul(jac_t *o, const u256_t *k, const u256_t *bx, const u256_t *b
     *o = acc;
 }
 
-int s40_hal_ecdsa_p256_verify(const uint8_t pubkey64[64], const uint8_t hash32[32], const uint8_t sig64[64])
+int phon_hal_ecdsa_p256_verify(const uint8_t pubkey64[64], const uint8_t hash32[32], const uint8_t sig64[64])
 {
-    if (pubkey64 == NULL || hash32 == NULL || sig64 == NULL) { return S40_ERR_ARG; }
+    if (pubkey64 == NULL || hash32 == NULL || sig64 == NULL) { return PHON_ERR_ARG; }
     u256_t r, s, e, qx, qy, lhs, rhs, t1, three = {{3u,0,0,0,0,0,0,0}}, w, u1, u2, z2, zi, v;
     u256_be(&r, &sig64[0]); u256_be(&s, &sig64[32]); u256_be(&e, hash32);
     u256_be(&qx, &pubkey64[0]); u256_be(&qy, &pubkey64[32]);
     if (u256_z(&r) || u256_cmp(&r, &k_n) >= 0 || u256_z(&s) || u256_cmp(&s, &k_n) >= 0 ||
-        u256_cmp(&qx, &k_p) >= 0 || u256_cmp(&qy, &k_p) >= 0) { return S40_ERR_SIG; }
+        u256_cmp(&qx, &k_p) >= 0 || u256_cmp(&qy, &k_p) >= 0) { return PHON_ERR_SIG; }
     m_mul(&lhs, &qy, &qy, &k_p); m_mul(&t1, &qx, &qx, &k_p); m_mul(&rhs, &t1, &qx, &k_p);
     m_mul(&t1, &qx, &three, &k_p); m_sub(&rhs, &rhs, &t1, &k_p); m_add(&rhs, &rhs, &k_b, &k_p);
-    if (u256_cmp(&lhs, &rhs) != 0) { return S40_ERR_SIG; }
+    if (u256_cmp(&lhs, &rhs) != 0) { return PHON_ERR_SIG; }
     if (u256_cmp(&e, &k_n) >= 0) { (void)u256_sub(&e, &e, &k_n); }
     m_inv(&w, &s, &k_n); m_mul(&u1, &e, &w, &k_n); m_mul(&u2, &r, &w, &k_n);
     jac_t p1, p2, pt;
     jac_mul(&p1, &u1, &k_gx, &k_gy); jac_mul(&p2, &u2, &qx, &qy); jac_add(&pt, &p1, &p2);
-    if (u256_z(&pt.Z)) { return S40_ERR_SIG; }
+    if (u256_z(&pt.Z)) { return PHON_ERR_SIG; }
     m_mul(&z2, &pt.Z, &pt.Z, &k_p); m_inv(&zi, &z2, &k_p); m_mul(&v, &pt.X, &zi, &k_p);
     if (u256_cmp(&v, &k_n) >= 0) { (void)u256_sub(&v, &v, &k_n); }
-    return (u256_cmp(&v, &r) == 0) ? S40_OK : S40_ERR_SIG;
+    return (u256_cmp(&v, &r) == 0) ? PHON_OK : PHON_ERR_SIG;
 }

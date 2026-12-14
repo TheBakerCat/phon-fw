@@ -7,7 +7,7 @@
  * floating-point soft-double bloat or closed log buffers.
  */
 
-#include "s40/util/fmt.h"
+#include "phon/util/fmt.h"
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -43,7 +43,7 @@ int print(char **out, char *end, const char *format, va_list args)
             return 0;
         }
         bridge_out_t sink = { *out, end };
-        int n = s40_vformat_cb(bridge_emit_char, &sink, format, args);
+        int n = phon_vformat_cb(bridge_emit_char, &sink, format, args);
         if (sink.end != NULL && sink.cur >= sink.end) {
             *(sink.end - 1) = '\0';
             *out = sink.end - 1;
@@ -54,19 +54,19 @@ int print(char **out, char *end, const char *format, va_list args)
         return n;
     }
     bridge_out_t sink = { NULL, NULL };
-    return s40_vformat_cb(bridge_emit_char, &sink, format, args);
+    return phon_vformat_cb(bridge_emit_char, &sink, format, args);
 }
 
 int vsnprintf(char *buf, unsigned long size, const char *fmt, va_list va)
 {
-    return s40_vsnprintf(buf, (size_t)size, fmt, va);
+    return phon_vsnprintf(buf, (size_t)size, fmt, va);
 }
 
 int snprintf(char *buf, unsigned long size, const char *fmt, ...)
 {
     va_list va;
     va_start(va, fmt);
-    int n = s40_vsnprintf(buf, (size_t)size, fmt, va);
+    int n = phon_vsnprintf(buf, (size_t)size, fmt, va);
     va_end(va);
     return n;
 }
@@ -75,7 +75,7 @@ int sprintf(char *out, const char *format, ...)
 {
     va_list va;
     va_start(va, format);
-    int n = s40_vsnprintf(out, (out != NULL) ? 4096u : 0u, format, va);
+    int n = phon_vsnprintf(out, (out != NULL) ? 4096u : 0u, format, va);
     va_end(va);
     return n;
 }

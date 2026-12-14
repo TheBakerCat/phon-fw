@@ -1,13 +1,13 @@
-if(S40_TARGET_BR50 OR S40_TARGET_BR28)
-    set(_S40_SW_REF_DEFAULT OFF)
+if(PHON_TARGET_BR50 OR PHON_TARGET_BR28)
+    set(_PHON_SW_REF_DEFAULT OFF)
 else()
-    set(_S40_SW_REF_DEFAULT ON)
+    set(_PHON_SW_REF_DEFAULT ON)
 endif()
-option(S40_PEQ_ENABLE_SW_REF "Compile host DF2T/crossfade reference state (~5.5 KiB BSS)" ${_S40_SW_REF_DEFAULT})
+option(PHON_PEQ_ENABLE_SW_REF "Compile host DF2T/crossfade reference state (~5.5 KiB BSS)" ${_PHON_SW_REF_DEFAULT})
 
-set(_S40_DSP_SRCS
+set(_PHON_DSP_SRCS
     src/biquad_sos.c
-    src/s40_driver_curve.c
+    src/peq_driver_curve.c
     src/peq_engine.c
     src/peq_studio.c
     src/loudness.c
@@ -29,18 +29,22 @@ set(_S40_DSP_SRCS
     src/smart_anc_hum.c
     src/smart_anc_fit.c
 )
-if(S40_PEQ_ENABLE_SW_REF)
-    list(APPEND _S40_DSP_SRCS src/peq_df2t_ref.c)
+if(PHON_PEQ_ENABLE_SW_REF)
+    list(APPEND _PHON_DSP_SRCS src/peq_df2t_ref.c)
 endif()
 
-add_library(s40_dsp STATIC ${_S40_DSP_SRCS})
+add_library(phon_dsp STATIC ${_PHON_DSP_SRCS})
 
-target_compile_definitions(s40_dsp PUBLIC
-    $<$<NOT:$<BOOL:${S40_PEQ_ENABLE_SW_REF}>>:S40_PEQ_ENABLE_SW_REF=0>
+target_compile_definitions(phon_dsp PUBLIC
+    $<$<NOT:$<BOOL:${PHON_PEQ_ENABLE_SW_REF}>>:PHON_PEQ_ENABLE_SW_REF=0>
 )
 
-target_include_directories(s40_dsp PUBLIC
+target_include_directories(phon_dsp PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
-target_compile_features(s40_dsp PUBLIC c_std_11)
+target_link_libraries(phon_dsp PUBLIC
+    phon_board
+)
+
+target_compile_features(phon_dsp PUBLIC c_std_11)

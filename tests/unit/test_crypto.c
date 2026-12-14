@@ -2,7 +2,7 @@
  * Unit Test Suite: R5a Open C11 Cryptography (Official NIST & Bluetooth Core Spec Vectors)
  */
 
-#include "s40/util/crypto.h"
+#include "phon/util/crypto.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -34,12 +34,12 @@ static void test_nist_fips197_aes128(void)
         0x69,0xc4,0xe0,0xd8,0x6a,0x7b,0x04,0x30,
         0xd8,0xcd,0xb7,0x80,0x70,0xb4,0xc5,0x5a
     };
-    s40_aes128_ctx_t ctx;
+    phon_aes128_ctx_t ctx;
     uint8_t ct[16], dec[16];
-    s40_aes128_init(&ctx, key);
-    s40_aes128_encrypt_block(&ctx, pt, ct);
+    phon_aes128_init(&ctx, key);
+    phon_aes128_encrypt_block(&ctx, pt, ct);
     CHECK_TRUE(memcmp(ct, exp_ct, 16u) == 0, "FIPS 197 C.1 AES-128 encrypt");
-    s40_aes128_decrypt_block(&ctx, ct, dec);
+    phon_aes128_decrypt_block(&ctx, ct, dec);
     CHECK_TRUE(memcmp(dec, pt, 16u) == 0, "FIPS 197 C.1 AES-128 decrypt");
 }
 
@@ -69,13 +69,13 @@ static void test_rfc4493_aes_cmac(void)
         0x51,0xf0,0xbe,0xbf,0x7e,0x3b,0x9d,0x92,0xfc,0x49,0x74,0x17,0x79,0x36,0x3c,0xfe
     };
     uint8_t mac[16];
-    s40_aes128_cmac(key, NULL, 0u, mac);
+    phon_aes128_cmac(key, NULL, 0u, mac);
     CHECK_TRUE(memcmp(mac, exp0, 16u) == 0, "RFC 4493 CMAC 0-byte");
-    s40_aes128_cmac(key, msg, 16u, mac);
+    phon_aes128_cmac(key, msg, 16u, mac);
     CHECK_TRUE(memcmp(mac, exp16, 16u) == 0, "RFC 4493 CMAC 16-byte");
-    s40_aes128_cmac(key, msg, 40u, mac);
+    phon_aes128_cmac(key, msg, 40u, mac);
     CHECK_TRUE(memcmp(mac, exp40, 16u) == 0, "RFC 4493 CMAC 40-byte");
-    s40_aes128_cmac(key, msg, 64u, mac);
+    phon_aes128_cmac(key, msg, 64u, mac);
     CHECK_TRUE(memcmp(mac, exp64, 16u) == 0, "RFC 4493 CMAC 64-byte");
 }
 
@@ -103,17 +103,17 @@ static void test_rfc3610_aes_ccm(void)
     const uint8_t exp_tag[8] = { 0x17,0xe8,0xd1,0x2c,0xfd,0xf9,0x26,0xe0 };
 
     uint8_t ct[23], tag[8], dec[23];
-    CHECK_TRUE(s40_aes128_ccm_encrypt(key, nonce, 13u, aad, 8u, pt, 23u, ct, tag, 8u) == 0,
+    CHECK_TRUE(phon_aes128_ccm_encrypt(key, nonce, 13u, aad, 8u, pt, 23u, ct, tag, 8u) == 0,
                "RFC 3610 CCM encrypt rc");
     CHECK_TRUE(memcmp(ct, exp_ct, 23u) == 0, "RFC 3610 CCM ciphertext match");
     CHECK_TRUE(memcmp(tag, exp_tag, 8u) == 0, "RFC 3610 CCM tag match");
-    CHECK_TRUE(s40_aes128_ccm_decrypt(key, nonce, 13u, aad, 8u, ct, 23u, tag, 8u, dec) == 0,
+    CHECK_TRUE(phon_aes128_ccm_decrypt(key, nonce, 13u, aad, 8u, ct, 23u, tag, 8u, dec) == 0,
                "RFC 3610 CCM decrypt rc");
     CHECK_TRUE(memcmp(dec, pt, 23u) == 0, "RFC 3610 CCM plaintext roundtrip");
 
     /* Tampered tag must be rejected and zero plaintext */
     tag[7] ^= 0x01u;
-    CHECK_TRUE(s40_aes128_ccm_decrypt(key, nonce, 13u, aad, 8u, ct, 23u, tag, 8u, dec) == -1,
+    CHECK_TRUE(phon_aes128_ccm_decrypt(key, nonce, 13u, aad, 8u, ct, 23u, tag, 8u, dec) == -1,
                "RFC 3610 CCM tampered tag rejected");
     CHECK_TRUE(dec[0] == 0u && dec[22] == 0u, "RFC 3610 CCM zeroed plaintext on auth fail");
 }
@@ -144,12 +144,12 @@ static void test_ble_ccm_core_spec_and_zero_len(void)
     const uint8_t exp_mic0[4] = { 0xcd,0xa7,0xf4,0x48 };
     uint8_t ct0[1] = {0}, dec0[1] = {0}, tag_enc[16] = {0}, tag_dec[16] = {0};
 
-    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_ll, 1u,
+    CHECK_TRUE(phon_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_ll, 1u,
                                   pt0, ct0, 1u, tag_enc, 4u, false) == 0,
                "BLE CCM Vol6 PartC enc rc");
     CHECK_TRUE(ct0[0] == exp_ct0[0], "BLE CCM Vol6 PartC Packet0 ciphertext");
     CHECK_TRUE(memcmp(tag_enc, exp_mic0, 4u) == 0, "BLE CCM Vol6 PartC Packet0 MIC");
-    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_ll, 1u,
+    CHECK_TRUE(phon_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_ll, 1u,
                                   ct0, dec0, 1u, tag_dec, 4u, true) == 0,
                "BLE CCM Vol6 PartC dec rc");
     CHECK_TRUE(dec0[0] == pt0[0], "BLE CCM Vol6 PartC Packet0 plaintext");
@@ -158,10 +158,10 @@ static void test_ble_ccm_core_spec_and_zero_len(void)
     /* Zero-length PDU (LLID=1, len=0): must never fail and enc/dec MIC must match */
     const uint8_t hdr_cont = 0x01u;
     uint8_t tag_z_enc[16] = {0}, tag_z_dec[16] = {0};
-    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_cont, 1u,
+    CHECK_TRUE(phon_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_cont, 1u,
                                   NULL, NULL, 0u, tag_z_enc, 4u, false) == 0,
                "BLE CCM zero-length enc rc");
-    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_cont, 1u,
+    CHECK_TRUE(phon_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_cont, 1u,
                                   NULL, NULL, 0u, tag_z_dec, 4u, true) == 0,
                "BLE CCM zero-length dec rc");
     CHECK_TRUE(memcmp(tag_z_enc, tag_z_dec, 16u) == 0, "BLE CCM zero-length tag parity");
@@ -172,10 +172,10 @@ static void test_ble_ccm_core_spec_and_zero_len(void)
         pt251[i] = (uint8_t)(i * 37u + 11u);
     }
     const uint8_t hdr_start = 0x02u;
-    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_start, 1u,
+    CHECK_TRUE(phon_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_start, 1u,
                                   pt251, ct251, sizeof(pt251), tag_enc, 4u, false) == 0,
                "BLE CCM 251B enc rc");
-    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_start, 1u,
+    CHECK_TRUE(phon_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_start, 1u,
                                   ct251, dec251, sizeof(ct251), tag_dec, 4u, true) == 0,
                "BLE CCM 251B dec rc");
     CHECK_TRUE(memcmp(dec251, pt251, sizeof(pt251)) == 0, "BLE CCM 251B roundtrip");
@@ -190,7 +190,7 @@ static void test_nist_sha256_and_hmac(void)
         0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad
     };
     uint8_t digest[32];
-    s40_crypto_sha256_compute((const uint8_t *)"abc", 3u, digest);
+    phon_crypto_sha256_compute((const uint8_t *)"abc", 3u, digest);
     CHECK_TRUE(memcmp(digest, exp_abc, 32u) == 0, "FIPS 180-4 SHA-256('abc')");
 
     /* RFC 4231 Test Case 2: key="Jefe", data="what do ya want for nothing?" */
@@ -199,7 +199,7 @@ static void test_nist_sha256_and_hmac(void)
         0x5a,0x00,0x3f,0x08,0x9d,0x27,0x39,0x83,0x9d,0xec,0x58,0xb9,0x64,0xec,0x38,0x43
     };
     uint8_t mac[32];
-    s40_hmac_sha256((const uint8_t *)"Jefe", 4u,
+    phon_hmac_sha256((const uint8_t *)"Jefe", 4u,
                     (const uint8_t *)"what do ya want for nothing?", 28u, mac);
     CHECK_TRUE(memcmp(mac, exp_hmac, 32u) == 0, "RFC 4231 HMAC-SHA-256 TC2");
 }
@@ -223,13 +223,13 @@ static void test_bt_core_spec_p256_ecdh_and_ecdsa(void)
         0x59,0xcb,0x9a,0xc2,0xf1,0x9d,0x7c,0xfb,0x6b,0x4f,0xdd,0x49,0xf4,0x7f,0xc5,0xfd
     };
     uint8_t pub_a[64], pub_b[64], ss_ab[32], ss_ba[32];
-    CHECK_TRUE(s40_p256_compute_pubkey(priv_a, pub_a), "BT Core Spec P-256 compute pub_a");
+    CHECK_TRUE(phon_p256_compute_pubkey(priv_a, pub_a), "BT Core Spec P-256 compute pub_a");
     CHECK_TRUE(memcmp(pub_a, exp_pub_a, 64u) == 0, "BT Core Spec P-256 pub_a exact match");
-    CHECK_TRUE(s40_p256_valid_pubkey(pub_a), "BT Core Spec pub_a valid");
+    CHECK_TRUE(phon_p256_valid_pubkey(pub_a), "BT Core Spec pub_a valid");
 
-    CHECK_TRUE(s40_p256_compute_pubkey(priv_b, pub_b), "P-256 compute pub_b");
-    CHECK_TRUE(s40_p256_ecdh(pub_b, priv_a, ss_ab), "P-256 ECDH(priv_a, pub_b)");
-    CHECK_TRUE(s40_p256_ecdh(pub_a, priv_b, ss_ba), "P-256 ECDH(priv_b, pub_a)");
+    CHECK_TRUE(phon_p256_compute_pubkey(priv_b, pub_b), "P-256 compute pub_b");
+    CHECK_TRUE(phon_p256_ecdh(pub_b, priv_a, ss_ab), "P-256 ECDH(priv_a, pub_b)");
+    CHECK_TRUE(phon_p256_ecdh(pub_a, priv_b, ss_ba), "P-256 ECDH(priv_b, pub_a)");
     CHECK_TRUE(memcmp(ss_ab, ss_ba, 32u) == 0, "P-256 ECDH commutativity exact");
 
     /* RFC 5903 Section 8.1 (NIST P-256 known-answer ECDH vector) */
@@ -248,7 +248,7 @@ static void test_bt_core_spec_p256_ecdh_and_ecdsa(void)
         0x2f,0xef,0x8e,0x9e,0xce,0x7d,0xce,0x03,0x81,0x24,0x64,0xd0,0x4b,0x94,0x42,0xde
     };
     uint8_t rfc_ss[32];
-    CHECK_TRUE(s40_p256_ecdh(rfc_pub_r, rfc_priv_i, rfc_ss), "RFC 5903 P-256 ECDH");
+    CHECK_TRUE(phon_p256_ecdh(rfc_pub_r, rfc_priv_i, rfc_ss), "RFC 5903 P-256 ECDH");
     CHECK_TRUE(memcmp(rfc_ss, rfc_exp_ss, 32u) == 0, "RFC 5903 P-256 shared secret exact");
 
     /* RFC 6979 Appendix A.2.5 (ECDSA P-256 / SHA-256("sample")) */
@@ -259,33 +259,33 @@ static void test_bt_core_spec_p256_ecdh_and_ecdsa(void)
         0xf2,0xf1,0xb2,0x0c,0x2d,0x7e,0x9f,0x51,0x77,0xa3,0xc2,0x94,0xd4,0x46,0x22,0x99
     };
     uint8_t h_sample[32];
-    s40_crypto_sha256_compute((const uint8_t *)"sample", 6u, h_sample);
+    phon_crypto_sha256_compute((const uint8_t *)"sample", 6u, h_sample);
     const uint8_t rfc6979_r_s[64] = {
         0xef,0xd4,0x8b,0x2a,0xac,0xb6,0xa8,0xfd,0x11,0x40,0xdd,0x9c,0xd4,0x5e,0x81,0xd6,
         0x9d,0x2c,0x87,0x7b,0x56,0xaa,0xf9,0x91,0xc3,0x4d,0x0e,0xa8,0x4e,0xaf,0x37,0x16,
         0xf7,0xcb,0x1c,0x94,0x2d,0x65,0x7c,0x41,0xd4,0x36,0xc7,0xa1,0xb6,0xe2,0x9f,0x65,
         0xf3,0xe9,0x00,0xdb,0xb9,0xaf,0xf4,0x06,0x4d,0xc4,0xab,0x2f,0x84,0x3a,0xcd,0xa8
     };
-    CHECK_TRUE(s40_p256_valid_pubkey(ecdsa_pub), "RFC 6979 A.2.5 pubkey valid");
-    CHECK_TRUE(s40_p256_ecdsa_verify(ecdsa_pub, h_sample, rfc6979_r_s), "RFC 6979 A.2.5 ECDSA verify");
+    CHECK_TRUE(phon_p256_valid_pubkey(ecdsa_pub), "RFC 6979 A.2.5 pubkey valid");
+    CHECK_TRUE(phon_p256_ecdsa_verify(ecdsa_pub, h_sample, rfc6979_r_s), "RFC 6979 A.2.5 ECDSA verify");
 
     /* Negative & boundary tests: bit flip, r==0, s==0, r>=n, s>=n, priv==0, priv>=n, x>=p, off-curve */
     uint8_t bad_h[32];
     memcpy(bad_h, h_sample, 32u);
     bad_h[15] ^= 0x01u;
-    CHECK_TRUE(!s40_p256_ecdsa_verify(ecdsa_pub, bad_h, rfc6979_r_s), "flipped hash rejected");
+    CHECK_TRUE(!phon_p256_ecdsa_verify(ecdsa_pub, bad_h, rfc6979_r_s), "flipped hash rejected");
 
     uint8_t bad_sig[64];
     memcpy(bad_sig, rfc6979_r_s, 64u);
     bad_sig[63] ^= 0x01u;
-    CHECK_TRUE(!s40_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "flipped sig rejected");
+    CHECK_TRUE(!phon_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "flipped sig rejected");
 
     memset(bad_sig, 0, 32u);
-    CHECK_TRUE(!s40_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "r==0 rejected");
+    CHECK_TRUE(!phon_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "r==0 rejected");
 
     memcpy(bad_sig, rfc6979_r_s, 64u);
     memset(bad_sig + 32u, 0, 32u);
-    CHECK_TRUE(!s40_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "s==0 rejected");
+    CHECK_TRUE(!phon_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "s==0 rejected");
 
     const uint8_t p256_n_be[32] = {
         0xFF,0xFF,0xFF,0xFF,0x00,0x00,0x00,0x00,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
@@ -293,26 +293,26 @@ static void test_bt_core_spec_p256_ecdh_and_ecdsa(void)
     };
     memcpy(bad_sig, rfc6979_r_s, 64u);
     memcpy(bad_sig, p256_n_be, 32u);
-    CHECK_TRUE(!s40_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "r==n rejected");
+    CHECK_TRUE(!phon_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "r==n rejected");
     memcpy(bad_sig, rfc6979_r_s, 64u);
     memcpy(bad_sig + 32u, p256_n_be, 32u);
-    CHECK_TRUE(!s40_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "s==n rejected");
+    CHECK_TRUE(!phon_p256_ecdsa_verify(ecdsa_pub, h_sample, bad_sig), "s==n rejected");
 
     uint8_t zero32[32] = {0};
-    CHECK_TRUE(!s40_p256_compute_pubkey(zero32, pub_b), "priv==0 rejected");
-    CHECK_TRUE(!s40_p256_compute_pubkey(p256_n_be, pub_b), "priv==n rejected");
-    CHECK_TRUE(!s40_p256_ecdh(pub_a, zero32, ss_ab), "ecdh priv==0 rejected");
-    CHECK_TRUE(!s40_p256_ecdh(pub_a, p256_n_be, ss_ab), "ecdh priv==n rejected");
+    CHECK_TRUE(!phon_p256_compute_pubkey(zero32, pub_b), "priv==0 rejected");
+    CHECK_TRUE(!phon_p256_compute_pubkey(p256_n_be, pub_b), "priv==n rejected");
+    CHECK_TRUE(!phon_p256_ecdh(pub_a, zero32, ss_ab), "ecdh priv==0 rejected");
+    CHECK_TRUE(!phon_p256_ecdh(pub_a, p256_n_be, ss_ab), "ecdh priv==n rejected");
 
     uint8_t bad_pub[64];
     memset(bad_pub, 0xFF, sizeof(bad_pub));
-    CHECK_TRUE(!s40_p256_valid_pubkey(bad_pub), "x>=p, y>=p rejected");
+    CHECK_TRUE(!phon_p256_valid_pubkey(bad_pub), "x>=p, y>=p rejected");
     memset(bad_pub, 0x00, sizeof(bad_pub));
-    CHECK_TRUE(!s40_p256_valid_pubkey(bad_pub), "(0,0) off-curve rejected");
+    CHECK_TRUE(!phon_p256_valid_pubkey(bad_pub), "(0,0) off-curve rejected");
     memcpy(bad_pub, ecdsa_pub, 64u);
     bad_pub[0] ^= 0x01u;
-    CHECK_TRUE(!s40_p256_valid_pubkey(bad_pub), "off-curve pubkey rejected");
-    CHECK_TRUE(!s40_p256_ecdsa_verify(bad_pub, h_sample, rfc6979_r_s), "off-curve verify rejected");
+    CHECK_TRUE(!phon_p256_valid_pubkey(bad_pub), "off-curve pubkey rejected");
+    CHECK_TRUE(!phon_p256_ecdsa_verify(bad_pub, h_sample, rfc6979_r_s), "off-curve verify rejected");
 }
 
 int main(void)

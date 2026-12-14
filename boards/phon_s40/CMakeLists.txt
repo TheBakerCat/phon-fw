@@ -1,16 +1,18 @@
-add_library(s40_board_phon_s40 STATIC
+add_library(phon_board_phon_s40 STATIC
     src/phon_s40_board.c
+    src/phon_s40_driver_curve.c
 )
 
-target_include_directories(s40_board_phon_s40 PUBLIC
+target_include_directories(phon_board_phon_s40 PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../include"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
-target_link_libraries(s40_board_phon_s40 PUBLIC
-    s40_hal
+target_link_libraries(phon_board_phon_s40 PUBLIC
+    phon_hal
+    phon::proto
 )
 
-target_compile_features(s40_board_phon_s40 PUBLIC c_std_11)
+target_compile_features(phon_board_phon_s40 PUBLIC c_std_11)
 
-add_library(s40_board ALIAS s40_board_phon_s40)
+add_library(phon_board ALIAS phon_board_phon_s40)

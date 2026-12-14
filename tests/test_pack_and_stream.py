@@ -69,7 +69,7 @@ class TestPackAndStream(unittest.TestCase):
     def test_02_h1000_roundtrip_and_xip_zero_rollback(self) -> None:
         pack.verify_xip_zero_rollback_invariant()
         sample_plain = b"\x5a\xa5\x12\x34" * 1024
-        sample_enc = pack.jl_sector_crypt(sample_plain, pack.S40_CHIP_KEY, base_addr=0)
+        sample_enc = pack.jl_sector_crypt(sample_plain, pack.PHON_CHIP_KEY, base_addr=0)
         enc_h1000 = pack.build_h1000_encrypted(sample_plain, sample_enc, seq=42)
         dec_h1000 = pack.jl_crypt(enc_h1000, 0xFFFF)
         eh, ed, ecrc, seq, el = struct.unpack_from("<HHHHI", dec_h1000, 0)
@@ -82,7 +82,7 @@ class TestPackAndStream(unittest.TestCase):
     def test_03_custom_variable_bank_and_ecdsa_phonota(self) -> None:
         # Build a compact synthetic clean-slate app.bin (e.g., 128 KB + non-aligned tail)
         synthetic_app = os.urandom(131070)
-        stream_path = FW_ROOT / "assets/stream.bin"
+        stream_path = FW_ROOT / "boards/phon_s40/assets/stream.bin"
         custom_stream = (
             stream_path.read_bytes() if stream_path.is_file() else self.tmpl.stock_stream_bin
         )
@@ -144,22 +144,22 @@ class TestPackAndStream(unittest.TestCase):
 
     def test_04_flash_dump_2mb_merge_and_zero_pii(self) -> None:
         # Build a synthetic 2 MB hardware NOR flash dump with Bank 1 (seq=2) & Bank 2 (seq=7)
-        dump = bytearray(b"\xff" * pack.S40_FLASH_SIZE)
+        dump = bytearray(b"\xff" * pack.PHON_FLASH_SIZE)
         dump[0x0000:0x1000] = self.tmpl.flash1_root_4k
 
         small_bank = pack.build_plain_bank(
             self.tmpl, app_bin=b"\x00\x80\x00\x80" * 4096, stream_bin=self.tmpl.stock_stream_bin
         )
-        enc_small = pack.jl_sector_crypt(small_bank, pack.S40_CHIP_KEY, base_addr=0)
-        dump[pack.S40_BANK1_BASE : pack.S40_BANK1_DATA] = pack.build_h1000_encrypted(
+        enc_small = pack.jl_sector_crypt(small_bank, pack.PHON_CHIP_KEY, base_addr=0)
+        dump[pack.PHON_BANK1_BASE : pack.PHON_BANK1_DATA] = pack.build_h1000_encrypted(
             small_bank, enc_small, seq=2
         )
-        dump[pack.S40_BANK1_DATA : pack.S40_BANK1_DATA + len(enc_small)] = enc_small
+        dump[pack.PHON_BANK1_DATA : pack.PHON_BANK1_DATA + len(enc_small)] = enc_small
 
-        dump[pack.S40_BANK2_BASE : pack.S40_BANK2_DATA] = pack.build_h1000_encrypted(
+        dump[pack.PHON_BANK2_BASE : pack.PHON_BANK2_DATA] = pack.build_h1000_encrypted(
             small_bank, enc_small, seq=7
         )
-        dump[pack.S40_BANK2_DATA : pack.S40_BANK2_DATA + len(enc_small)] = enc_small
+        dump[pack.PHON_BANK2_DATA : pack.PHON_BANK2_DATA + len(enc_small)] = enc_small
 
         # Populate synthetic factory VM, BTIF, ANCIF, ANCIF1, and key_mac sectors
         vm_pattern = b"VM_TEST_DATA_" * 2520 + b"END!"
@@ -168,16 +168,16 @@ class TestPackAndStream(unittest.TestCase):
         ancif1_pattern = (b"\xa4\x00\x11\x22" * 240) + (b"\xff" * (0xF00 - 960))
         key_mac_pattern = b"\xaa\xbb\xcc\xdd\xee\xff" + (b"\x42" * (0x1000 - 6))
 
-        dump[pack.S40_VM_OFF : pack.S40_VM_OFF + 0x8000] = vm_pattern
-        dump[pack.S40_BTIF_OFF : pack.S40_BTIF_OFF + 0x1000] = btif_pattern
-        dump[pack.S40_ANCIF_OFF : pack.S40_ANCIF_OFF + 0x100] = ancif_pattern
-        dump[pack.S40_ANCIF1_OFF : pack.S40_ANCIF1_OFF + 0xF00] = ancif1_pattern
-        dump[pack.S40_KEY_MAC_OFF : pack.S40_KEY_MAC_OFF + 0x1000] = key_mac_pattern
+        dump[pack.PHON_VM_OFF : pack.PHON_VM_OFF + 0x8000] = vm_pattern
+        dump[pack.PHON_BTIF_OFF : pack.PHON_BTIF_OFF + 0x1000] = btif_pattern
+        dump[pack.PHON_ANCIF_OFF : pack.PHON_ANCIF_OFF + 0x100] = ancif_pattern
+        dump[pack.PHON_ANCIF1_OFF : pack.PHON_ANCIF1_OFF + 0xF00] = ancif1_pattern
+        dump[pack.PHON_KEY_MAC_OFF : pack.PHON_KEY_MAC_OFF + 0x1000] = key_mac_pattern
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
-            dump_in = tmp_dir / "s40_hw_dump_2mb.bin"
-            dump_out = tmp_dir / "s40_merged_2mb.bin"
+            dump_in = tmp_dir / "phon_hw_dump_2mb.bin"
+            dump_out = tmp_dir / "phon_merged_2mb.bin"
             app_in = tmp_dir / "custom_app.bin"
             dump_in.write_bytes(bytes(dump))
             app_in.write_bytes(b"\x11\x22\x33\x44" * 8192)
@@ -207,21 +207,21 @@ class TestPackAndStream(unittest.TestCase):
             self.assertNotIn(synthetic_mac_lower, proc.stdout.lower())
 
             merged = dump_out.read_bytes()
-            self.assertEqual(len(merged), pack.S40_FLASH_SIZE)
+            self.assertEqual(len(merged), pack.PHON_FLASH_SIZE)
             # Factory regions [0x1F5000..0x200000) must be 100% untouched
-            self.assertEqual(merged[pack.S40_VM_OFF :], bytes(dump[pack.S40_VM_OFF :]))
+            self.assertEqual(merged[pack.PHON_VM_OFF :], bytes(dump[pack.PHON_VM_OFF :]))
             # Passive Bank 2 must also be untouched when merging into Bank 1
             self.assertEqual(
-                merged[pack.S40_BANK2_BASE : pack.S40_TENTATIVE_META_OFF],
-                bytes(dump[pack.S40_BANK2_BASE : pack.S40_TENTATIVE_META_OFF]),
+                merged[pack.PHON_BANK2_BASE : pack.PHON_TENTATIVE_META_OFF],
+                bytes(dump[pack.PHON_BANK2_BASE : pack.PHON_TENTATIVE_META_OFF]),
             )
             # Tentative boot sector 0x1F3000 & crash sector 0x1F4000 must be clean 0xFF
             self.assertEqual(
-                merged[pack.S40_TENTATIVE_META_OFF : pack.S40_TENTATIVE_META_OFF + 0x1000],
+                merged[pack.PHON_TENTATIVE_META_OFF : pack.PHON_TENTATIVE_META_OFF + 0x1000],
                 b"\xff" * 0x1000,
             )
             self.assertEqual(
-                merged[pack.S40_CRASH_SECTOR_OFF : pack.S40_CRASH_SECTOR_OFF + 0x1000],
+                merged[pack.PHON_CRASH_SECTOR_OFF : pack.PHON_CRASH_SECTOR_OFF + 0x1000],
                 b"\xff" * 0x1000,
             )
             # New Bank 1 must now be active with seq == 8 (7 + 1)
@@ -249,17 +249,17 @@ class TestPackAndStream(unittest.TestCase):
             # 1. GNU objdump (`040020f0 <symbol>:`) format
             gnu_lst = Path(tmp) / "gnu_sdk.lst"
             gnu_lst.write_text(
-                "040020f0 <s40_bt_gatt_init>:\n"
+                "040020f0 <phon_bt_gatt_init>:\n"
                 " 4002100:\tcall4 0x4002340\n"
-                "04002340 <s40_faulty_helper>:\n"
+                "04002340 <phon_faulty_helper>:\n"
                 " 4002348:\tlw r0, [r1+0]\n"
             )
             parsed = rescue.parse_crash_sector_or_dump(bytes(sector))
             self.assertEqual(len(parsed), 1)
             self.assertTrue(parsed[0].crc_valid)
             rendered_gnu = rescue.format_crash_record(parsed[0], lst_path=gnu_lst)
-            self.assertIn("s40_faulty_helper+0x8", rendered_gnu)
-            self.assertIn("s40_bt_gatt_init+0x10", rendered_gnu)
+            self.assertIn("phon_faulty_helper+0x8", rendered_gnu)
+            self.assertIn("phon_bt_gatt_init+0x10", rendered_gnu)
             self.assertIn("XX:XX:XX:XX:XX:XX", rendered_gnu)
             self.assertNotIn(synthetic_mac_upper, rendered_gnu)
 
@@ -267,16 +267,16 @@ class TestPackAndStream(unittest.TestCase):
             jieli_lst = Path(tmp) / "phon-fw-jl708n.lst"
             jieli_lst.write_text(
                 "Disassembly of section .text:\n\n"
-                "s40_bt_gatt_init:\n"
+                "phon_bt_gatt_init:\n"
                 " 40020f0:    76 04             \t[--sp] = {rets, r6-r4}\n"
-                " 4002100:    80 ff 40 02 00 00 \tcall 0x240 <s40_faulty_helper : 4002340 >\n\n"
-                "s40_faulty_helper:\n"
+                " 4002100:    80 ff 40 02 00 00 \tcall 0x240 <phon_faulty_helper : 4002340 >\n\n"
+                "phon_faulty_helper:\n"
                 " 4002340:    00 60             \tr0 = [r0+0x0]\n"
                 " 4002348:    10 60             \tr0 = [r1+0x0]\n"
             )
             rendered_jieli = rescue.format_crash_record(parsed[0], lst_path=jieli_lst)
-            self.assertIn("s40_faulty_helper+0x8", rendered_jieli)
-            self.assertIn("s40_bt_gatt_init+0x10", rendered_jieli)
+            self.assertIn("phon_faulty_helper+0x8", rendered_jieli)
+            self.assertIn("phon_bt_gatt_init+0x10", rendered_jieli)
             self.assertIn("XX:XX:XX:XX:XX:XX", rendered_jieli)
             self.assertNotIn(synthetic_mac_upper, rendered_jieli)
 
@@ -295,7 +295,7 @@ class TestPackAndStream(unittest.TestCase):
 
         self.assertEqual(rescue.resolve_tone_cdc_command("1"), "tone 1")
         self.assertEqual(rescue.resolve_tone_cdc_command("power_on"), "tone 1")
-        self.assertEqual(rescue.resolve_tone_cdc_command("S40_CUE_MODE_LDAC"), "tone 10")
+        self.assertEqual(rescue.resolve_tone_cdc_command("PHON_CUE_MODE_LDAC"), "tone 10")
         self.assertEqual(rescue.resolve_tone_cdc_command("16"), "tone 16")
         self.assertEqual(rescue.resolve_tone_cdc_command("all"), "tone all")
         for bad_cue in ("0", "17", "nonexistent"):

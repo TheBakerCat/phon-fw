@@ -3,14 +3,14 @@
  * Matches anc_dma_isr decimation & audio_anc_biquad2ab_double positive-denom RBJ ABI.
  */
 
-#include "s40/util/icsd_compat.h"
+#include "phon/util/icsd_compat.h"
 
 #include <math.h>
 #include <stddef.h>
 
-#define S40_PI 3.14159265358979323846
+#define PHON_PI 3.14159265358979323846
 
-void s40_icsd_ancdma_4ch_cic8(const int32_t *r_ptr,
+void phon_icsd_ancdma_4ch_cic8(const int32_t *r_ptr,
                                 int16_t *w1_h, int16_t *w1_l,
                                 int16_t *w2_h, int16_t *w2_l,
                                 uint16_t inpoints)
@@ -38,17 +38,17 @@ void s40_icsd_ancdma_4ch_cic8(const int32_t *r_ptr,
     }
 }
 
-float s40_icsd_abs_float(float x)
+float phon_icsd_abs_float(float x)
 {
     return (x < 0.0f) ? -x : x;
 }
 
-double s40_icsd_sin_hq(double x)
+double phon_icsd_sin_hq(double x)
 {
     return sin(x);
 }
 
-void s40_icsd_biquad2ab(float gain, float f, float fs, float q,
+void phon_icsd_biquad2ab(float gain, float f, float fs, float q,
                         double *a0, double *a1, double *a2,
                         double *b0, double *b1, double *b2,
                         uint8_t type)
@@ -63,7 +63,7 @@ void s40_icsd_biquad2ab(float gain, float f, float fs, float q,
         return;
     }
 
-    const double w0 = (2.0 * S40_PI * (double)f) / (double)fs;
+    const double w0 = (2.0 * PHON_PI * (double)f) / (double)fs;
     const double s = sin(w0);
     const double c = cos(w0);
     const double alpha = s / (2.0 * (double)q);

@@ -2,11 +2,11 @@
  * Portable pure-C11 fixed-storage byte ring buffer.
  */
 
-#include "s40/util/ringbuf.h"
+#include "phon/util/ringbuf.h"
 
 #include <string.h>
 
-bool s40_ringbuf_init(s40_ringbuf_t *rb, uint8_t *storage, size_t capacity)
+bool phon_ringbuf_init(phon_ringbuf_t *rb, uint8_t *storage, size_t capacity)
 {
     if (rb == NULL || storage == NULL || capacity == 0u) {
         return false;
@@ -19,7 +19,7 @@ bool s40_ringbuf_init(s40_ringbuf_t *rb, uint8_t *storage, size_t capacity)
     return true;
 }
 
-void s40_ringbuf_reset(s40_ringbuf_t *rb)
+void phon_ringbuf_reset(phon_ringbuf_t *rb)
 {
     if (rb == NULL) {
         return;
@@ -29,12 +29,12 @@ void s40_ringbuf_reset(s40_ringbuf_t *rb)
     rb->count = 0u;
 }
 
-size_t s40_ringbuf_used(const s40_ringbuf_t *rb)
+size_t phon_ringbuf_used(const phon_ringbuf_t *rb)
 {
     return (rb != NULL) ? rb->count : 0u;
 }
 
-size_t s40_ringbuf_free(const s40_ringbuf_t *rb)
+size_t phon_ringbuf_free(const phon_ringbuf_t *rb)
 {
     if (rb == NULL || rb->capacity < rb->count) {
         return 0u;
@@ -42,12 +42,12 @@ size_t s40_ringbuf_free(const s40_ringbuf_t *rb)
     return rb->capacity - rb->count;
 }
 
-size_t s40_ringbuf_write(s40_ringbuf_t *rb, const uint8_t *data, size_t len)
+size_t phon_ringbuf_write(phon_ringbuf_t *rb, const uint8_t *data, size_t len)
 {
     if (rb == NULL || rb->storage == NULL || data == NULL || len == 0u) {
         return 0u;
     }
-    const size_t space = s40_ringbuf_free(rb);
+    const size_t space = phon_ringbuf_free(rb);
     const size_t n     = (len < space) ? len : space;
     if (n == 0u) {
         return 0u;
@@ -66,7 +66,7 @@ size_t s40_ringbuf_write(s40_ringbuf_t *rb, const uint8_t *data, size_t len)
     return n;
 }
 
-size_t s40_ringbuf_peek(const s40_ringbuf_t *rb, uint8_t *out, size_t max_len)
+size_t phon_ringbuf_peek(const phon_ringbuf_t *rb, uint8_t *out, size_t max_len)
 {
     if (rb == NULL || rb->storage == NULL || out == NULL || max_len == 0u || rb->count == 0u) {
         return 0u;
@@ -82,7 +82,7 @@ size_t s40_ringbuf_peek(const s40_ringbuf_t *rb, uint8_t *out, size_t max_len)
     return n;
 }
 
-size_t s40_ringbuf_discard(s40_ringbuf_t *rb, size_t len)
+size_t phon_ringbuf_discard(phon_ringbuf_t *rb, size_t len)
 {
     if (rb == NULL || rb->capacity == 0u || len == 0u || rb->count == 0u) {
         return 0u;
@@ -93,11 +93,11 @@ size_t s40_ringbuf_discard(s40_ringbuf_t *rb, size_t len)
     return n;
 }
 
-size_t s40_ringbuf_read(s40_ringbuf_t *rb, uint8_t *out, size_t max_len)
+size_t phon_ringbuf_read(phon_ringbuf_t *rb, uint8_t *out, size_t max_len)
 {
-    const size_t n = s40_ringbuf_peek(rb, out, max_len);
+    const size_t n = phon_ringbuf_peek(rb, out, max_len);
     if (n > 0u) {
-        (void)s40_ringbuf_discard(rb, n);
+        (void)phon_ringbuf_discard(rb, n);
     }
     return n;
 }

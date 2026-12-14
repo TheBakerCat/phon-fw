@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "s40/util/jlfs_ro.h"
+#include "phon/util/jlfs_ro.h"
 
 #include <string.h>
 
-void s40_jlfs_crypt_16(uint8_t *buf, size_t len, uint16_t seed)
+void phon_jlfs_crypt_16(uint8_t *buf, size_t len, uint16_t seed)
 {
     if (buf == NULL) {
         return;
@@ -16,12 +16,12 @@ void s40_jlfs_crypt_16(uint8_t *buf, size_t len, uint16_t seed)
     uint16_t crc = seed;
     for (size_t i = 0u; i < len; ++i) {
         buf[i] ^= (uint8_t)(crc & 0xFFu);
-        /* JieLi CRC16-based PRNG step (matches tools/verify_s40_ufw.py jl_crypt) */
+        /* JieLi CRC16-based PRNG step (matches tools/verify_phon_ufw.py jl_crypt) */
         crc = (uint16_t)((crc << 1u) ^ (((crc & 0x8000u) != 0u) ? 0x1021u : 0x0000u));
     }
 }
 
-uint16_t s40_jlfs_crc16(const uint8_t *buf, size_t len)
+uint16_t phon_jlfs_crc16(const uint8_t *buf, size_t len)
 {
     uint16_t crc = 0u;
     if (buf == NULL) {
@@ -79,18 +79,18 @@ static bool jlfs_name_eq_ci(const char *a, const char *b)
     return (*a == '\0' && *b == '\0');
 }
 
-bool s40_jlfs_decode_head(const uint8_t enc_head[S40_JLFS_HEAD_SIZE],
-                          s40_jlfs_entry_t *out)
+bool phon_jlfs_decode_head(const uint8_t enc_head[PHON_JLFS_HEAD_SIZE],
+                          phon_jlfs_entry_t *out)
 {
     if (enc_head == NULL || out == NULL) {
         return false;
     }
-    uint8_t dec[S40_JLFS_HEAD_SIZE];
+    uint8_t dec[PHON_JLFS_HEAD_SIZE];
     memcpy(dec, enc_head, sizeof(dec));
-    s40_jlfs_crypt_16(dec, sizeof(dec), 0xFFFFu);
+    phon_jlfs_crypt_16(dec, sizeof(dec), 0xFFFFu);
 
     const uint16_t stored_crc = jlfs_rd16(dec + 0u);
-    const uint16_t calc_crc   = s40_jlfs_crc16(dec + 2u, S40_JLFS_HEAD_SIZE - 2u);
+    const uint16_t calc_crc   = phon_jlfs_crc16(dec + 2u, PHON_JLFS_HEAD_SIZE - 2u);
     if (stored_crc != calc_crc) {
         return false;
     }
@@ -109,7 +109,7 @@ bool s40_jlfs_decode_head(const uint8_t enc_head[S40_JLFS_HEAD_SIZE],
     out->index    = jlfs_rd16(dec + 14u);
 
     size_t n = 0u;
-    while (n < S40_JLFS_NAME_MAX && dec[16u + n] != 0x00u && dec[16u + n] != 0xFFu) {
+    while (n < PHON_JLFS_NAME_MAX && dec[16u + n] != 0x00u && dec[16u + n] != 0xFFu) {
         out->name[n] = (char)dec[16u + n];
         ++n;
     }
@@ -117,9 +117,9 @@ bool s40_jlfs_decode_head(const uint8_t enc_head[S40_JLFS_HEAD_SIZE],
     return (n > 0u);
 }
 
-int s40_jlfs_find_file(s40_jlfs_read_fn read_fn, void *ctx,
+int phon_jlfs_find_file(phon_jlfs_read_fn read_fn, void *ctx,
                        uint32_t dir_addr, const char *target_name,
-                       s40_jlfs_entry_t *out)
+                       phon_jlfs_entry_t *out)
 {
     if (read_fn == NULL || target_name == NULL || target_name[0] == '\0' || out == NULL) {
         return -1;
@@ -129,10 +129,10 @@ int s40_jlfs_find_file(s40_jlfs_read_fn read_fn, void *ctx,
         return -1;
     }
 
-    uint8_t raw[S40_JLFS_HEAD_SIZE];
-    s40_jlfs_entry_t cur;
-    for (uint32_t i = 0u; i < S40_JLFS_MAX_ENTRIES; ++i) {
-        const uint32_t off = dir_addr + (i * S40_JLFS_HEAD_SIZE);
+    uint8_t raw[PHON_JLFS_HEAD_SIZE];
+    phon_jlfs_entry_t cur;
+    for (uint32_t i = 0u; i < PHON_JLFS_MAX_ENTRIES; ++i) {
+        const uint32_t off = dir_addr + (i * PHON_JLFS_HEAD_SIZE);
         if (read_fn(ctx, off, raw, sizeof(raw)) != 0) {
             return -1;
         }
@@ -145,7 +145,7 @@ int s40_jlfs_find_file(s40_jlfs_read_fn read_fn, void *ctx,
         if (all_ff || all_00) {
             break;
         }
-        if (!s40_jlfs_decode_head(raw, &cur)) {
+        if (!phon_jlfs_decode_head(raw, &cur)) {
             break;
         }
         if (jlfs_name_eq_ci(cur.name, needle)) {
@@ -156,7 +156,7 @@ int s40_jlfs_find_file(s40_jlfs_read_fn read_fn, void *ctx,
     return -2;
 }
 
-uint32_t s40_jlfs_flash_to_xip(uint32_t flash_addr, uint32_t bank_flash_base,
+uint32_t phon_jlfs_flash_to_xip(uint32_t flash_addr, uint32_t bank_flash_base,
                                uint32_t xip_base)
 {
     if (flash_addr < bank_flash_base) {
@@ -165,7 +165,7 @@ uint32_t s40_jlfs_flash_to_xip(uint32_t flash_addr, uint32_t bank_flash_base,
     return xip_base + (flash_addr - bank_flash_base);
 }
 
-uint32_t s40_jlfs_xip_to_flash(uint32_t cpu_addr, uint32_t bank_flash_base,
+uint32_t phon_jlfs_xip_to_flash(uint32_t cpu_addr, uint32_t bank_flash_base,
                                uint32_t xip_base)
 {
     if (cpu_addr < xip_base) {

@@ -7,13 +7,13 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "s40/util/r0b_compat.h"
+#include "phon/util/r0b_compat.h"
 
 #include <math.h>
 #include <stdbool.h>
 #include <string.h>
 
-uint32_t s40_r0b_djb_hash(const void *data, int len)
+uint32_t phon_r0b_djb_hash(const void *data, int len)
 {
     if (data == NULL || len <= 0) {
         return 5381u;
@@ -26,7 +26,7 @@ uint32_t s40_r0b_djb_hash(const void *data, int len)
     return h;
 }
 
-void s40_r0b_ascii_to_lower(void *buf, uint32_t len)
+void phon_r0b_ascii_to_lower(void *buf, uint32_t len)
 {
     if (buf == NULL) {
         return;
@@ -39,7 +39,7 @@ void s40_r0b_ascii_to_lower(void *buf, uint32_t len)
     }
 }
 
-void s40_r0b_ascii_to_upper(void *buf, uint32_t len)
+void phon_r0b_ascii_to_upper(void *buf, uint32_t len)
 {
     if (buf == NULL) {
         return;
@@ -52,7 +52,7 @@ void s40_r0b_ascii_to_upper(void *buf, uint32_t len)
     }
 }
 
-uint32_t s40_r0b_ascii_strcmp(const char *src, const char *dst, uint32_t len)
+uint32_t phon_r0b_ascii_strcmp(const char *src, const char *dst, uint32_t len)
 {
     if (src == NULL || dst == NULL) {
         return (src == dst) ? 0u : 1u;
@@ -114,17 +114,17 @@ static int cmp_nocase_impl(const char *src, const char *dst, int len, bool wildc
     return 0;
 }
 
-int s40_r0b_ascii_strcmp_nocase(const char *src, const char *dst, int len)
+int phon_r0b_ascii_strcmp_nocase(const char *src, const char *dst, int len)
 {
     return cmp_nocase_impl(src, dst, len, true);
 }
 
-int s40_r0b_ascii_strcmp_nocase_all(const char *src, const char *dst, int len)
+int phon_r0b_ascii_strcmp_nocase_all(const char *src, const char *dst, int len)
 {
     return cmp_nocase_impl(src, dst, len, false);
 }
 
-void s40_r0b_ascii_int_to_str(void *p_str, uint32_t int_num, uint32_t str_len, uint32_t buf_len)
+void phon_r0b_ascii_int_to_str(void *p_str, uint32_t int_num, uint32_t str_len, uint32_t buf_len)
 {
     if (p_str == NULL || buf_len == 0u) {
         return;
@@ -152,7 +152,7 @@ void s40_r0b_ascii_int_to_str(void *p_str, uint32_t int_num, uint32_t str_len, u
     }
 }
 
-uint32_t s40_r0b_ascii_str_to_int(const void *p_str, uint32_t *out_val, uint32_t str_len)
+uint32_t phon_r0b_ascii_str_to_int(const void *p_str, uint32_t *out_val, uint32_t str_len)
 {
     if (out_val != NULL) {
         *out_val = 0u;
@@ -178,7 +178,7 @@ uint32_t s40_r0b_ascii_str_to_int(const void *p_str, uint32_t *out_val, uint32_t
     return 0u;
 }
 
-uint32_t s40_r0b_ascii_str_to_hex(const char *p_str)
+uint32_t phon_r0b_ascii_str_to_hex(const char *p_str)
 {
     if (p_str == NULL) {
         return 0u;
@@ -203,7 +203,7 @@ uint32_t s40_r0b_ascii_str_to_hex(const char *p_str)
     return val;
 }
 
-uint32_t s40_r0b_ascii_strlen(const void *str, uint32_t max_len)
+uint32_t phon_r0b_ascii_strlen(const void *str, uint32_t max_len)
 {
     if (str == NULL) {
         return 0u;
@@ -216,7 +216,7 @@ uint32_t s40_r0b_ascii_strlen(const void *str, uint32_t max_len)
     return i;
 }
 
-uint32_t s40_r0b_ascii_wstrlen(const void *str, uint32_t max_len)
+uint32_t phon_r0b_ascii_wstrlen(const void *str, uint32_t max_len)
 {
     if (str == NULL) {
         return 0u;
@@ -232,7 +232,7 @@ uint32_t s40_r0b_ascii_wstrlen(const void *str, uint32_t max_len)
     return i;
 }
 
-float s40_r0b_db_to_mag(float db)
+float phon_r0b_db_to_mag(float db)
 {
     float v = (db / 20.0f) * 2.3025850929940457f;
     if (!(v >= -32.0f)) {
@@ -244,7 +244,7 @@ float s40_r0b_db_to_mag(float db)
     return expf(v);
 }
 
-float s40_r0b_log10f(float x)
+float phon_r0b_log10f(float x)
 {
     if (!(x >= 2.8913e-20f)) {
         x = 2.8913e-20f;
@@ -277,7 +277,7 @@ static int32_t sat_f32_to_i32(float y)
     return (int32_t)y;
 }
 
-void s40_r0b_split_gain_process_16(const int16_t *in, int16_t *out, const float *gains,
+void phon_r0b_split_gain_process_16(const int16_t *in, int16_t *out, const float *gains,
                                    int channels, int in_inc, int out_inc, int frames)
 {
     if (in == NULL || out == NULL || gains == NULL || channels <= 0 || frames <= 0) {
@@ -295,7 +295,7 @@ void s40_r0b_split_gain_process_16(const int16_t *in, int16_t *out, const float 
     }
 }
 
-void s40_r0b_gain_process_16(const int16_t *in, int16_t *out, float gain,
+void phon_r0b_gain_process_16(const int16_t *in, int16_t *out, float gain,
                              int channels, int in_inc, int out_inc, int frames)
 {
     if (in == NULL || out == NULL || channels <= 0 || frames <= 0) {
@@ -312,7 +312,7 @@ void s40_r0b_gain_process_16(const int16_t *in, int16_t *out, float gain,
     }
 }
 
-void s40_r0b_split_gain_process_32(const int32_t *in, int32_t *out, const float *gains,
+void phon_r0b_split_gain_process_32(const int32_t *in, int32_t *out, const float *gains,
                                    int channels, int in_inc, int out_inc, int frames)
 {
     if (in == NULL || out == NULL || gains == NULL || channels <= 0 || frames <= 0) {
@@ -330,7 +330,7 @@ void s40_r0b_split_gain_process_32(const int32_t *in, int32_t *out, const float 
     }
 }
 
-void s40_r0b_gain_process_32(const int32_t *in, int32_t *out, float gain,
+void phon_r0b_gain_process_32(const int32_t *in, int32_t *out, float gain,
                              int channels, int in_inc, int out_inc, int frames)
 {
     if (in == NULL || out == NULL || channels <= 0 || frames <= 0) {
@@ -347,7 +347,7 @@ void s40_r0b_gain_process_32(const int32_t *in, int32_t *out, float gain,
     }
 }
 
-void s40_r0b_cbuf_init(s40_r0b_cbuf_t *cb, void *buf, uint32_t size)
+void phon_r0b_cbuf_init(phon_r0b_cbuf_t *cb, void *buf, uint32_t size)
 {
     if (cb == NULL) {
         return;
@@ -364,7 +364,7 @@ void s40_r0b_cbuf_init(s40_r0b_cbuf_t *cb, void *buf, uint32_t size)
     cb->lock_slot = 0u;
 }
 
-void s40_r0b_cbuf_clear_locked(s40_r0b_cbuf_t *cb)
+void phon_r0b_cbuf_clear_locked(phon_r0b_cbuf_t *cb)
 {
     if (cb == NULL) {
         return;
@@ -376,7 +376,7 @@ void s40_r0b_cbuf_clear_locked(s40_r0b_cbuf_t *cb)
     cb->tmp_len   = 0u;
 }
 
-uint32_t s40_r0b_cbuf_read_locked(s40_r0b_cbuf_t *cb, void *buf, uint32_t len)
+uint32_t phon_r0b_cbuf_read_locked(phon_r0b_cbuf_t *cb, void *buf, uint32_t len)
 {
     if (cb == NULL || cb->begin == NULL || cb->end == NULL) {
         return 0u;
@@ -409,7 +409,7 @@ uint32_t s40_r0b_cbuf_read_locked(s40_r0b_cbuf_t *cb, void *buf, uint32_t len)
     return len;
 }
 
-uint32_t s40_r0b_cbuf_write_locked(s40_r0b_cbuf_t *cb, const void *buf, uint32_t len)
+uint32_t phon_r0b_cbuf_write_locked(phon_r0b_cbuf_t *cb, const void *buf, uint32_t len)
 {
     if (cb == NULL || cb->begin == NULL || cb->end == NULL) {
         return 0u;
@@ -443,7 +443,7 @@ uint32_t s40_r0b_cbuf_write_locked(s40_r0b_cbuf_t *cb, const void *buf, uint32_t
     return len;
 }
 
-uint32_t s40_r0b_cbuf_is_write_able(const s40_r0b_cbuf_t *cb, uint32_t len)
+uint32_t phon_r0b_cbuf_is_write_able(const phon_r0b_cbuf_t *cb, uint32_t len)
 {
     if (cb == NULL || cb->total_len < cb->data_len) {
         return 0u;
@@ -452,7 +452,7 @@ uint32_t s40_r0b_cbuf_is_write_able(const s40_r0b_cbuf_t *cb, uint32_t len)
     return (avail < len) ? 0u : avail;
 }
 
-void *s40_r0b_cbuf_write_alloc_locked(s40_r0b_cbuf_t *cb, uint32_t *len)
+void *phon_r0b_cbuf_write_alloc_locked(phon_r0b_cbuf_t *cb, uint32_t *len)
 {
     if (cb == NULL || len == NULL || cb->begin == NULL || cb->end == NULL) {
         return NULL;
@@ -469,7 +469,7 @@ void *s40_r0b_cbuf_write_alloc_locked(s40_r0b_cbuf_t *cb, uint32_t *len)
     return cb->write_ptr;
 }
 
-void s40_r0b_cbuf_write_updata_locked(s40_r0b_cbuf_t *cb, uint32_t len)
+void phon_r0b_cbuf_write_updata_locked(phon_r0b_cbuf_t *cb, uint32_t len)
 {
     if (cb == NULL) {
         return;
@@ -483,7 +483,7 @@ void s40_r0b_cbuf_write_updata_locked(s40_r0b_cbuf_t *cb, uint32_t len)
     cb->tmp_len   = cb->data_len;
 }
 
-void *s40_r0b_cbuf_read_alloc_locked(s40_r0b_cbuf_t *cb, uint32_t *len)
+void *phon_r0b_cbuf_read_alloc_locked(phon_r0b_cbuf_t *cb, uint32_t *len)
 {
     if (cb == NULL || len == NULL || cb->begin == NULL || cb->end == NULL) {
         return NULL;
@@ -499,7 +499,7 @@ void *s40_r0b_cbuf_read_alloc_locked(s40_r0b_cbuf_t *cb, uint32_t *len)
     return cb->read_ptr;
 }
 
-void s40_r0b_cbuf_read_updata_locked(s40_r0b_cbuf_t *cb, uint32_t len)
+void phon_r0b_cbuf_read_updata_locked(phon_r0b_cbuf_t *cb, uint32_t len)
 {
     if (cb == NULL) {
         return;
@@ -512,7 +512,7 @@ void s40_r0b_cbuf_read_updata_locked(s40_r0b_cbuf_t *cb, uint32_t len)
     cb->data_len -= len;
 }
 
-uint32_t s40_r0b_cbuf_prewrite_locked(s40_r0b_cbuf_t *cb, const void *buf, uint32_t len)
+uint32_t phon_r0b_cbuf_prewrite_locked(phon_r0b_cbuf_t *cb, const void *buf, uint32_t len)
 {
     if (cb == NULL || cb->begin == NULL || cb->end == NULL) {
         return 0u;
@@ -538,7 +538,7 @@ uint32_t s40_r0b_cbuf_prewrite_locked(s40_r0b_cbuf_t *cb, const void *buf, uint3
     return len;
 }
 
-void s40_r0b_cbuf_updata_prewrite_locked(s40_r0b_cbuf_t *cb)
+void phon_r0b_cbuf_updata_prewrite_locked(phon_r0b_cbuf_t *cb)
 {
     if (cb == NULL) {
         return;
@@ -547,7 +547,7 @@ void s40_r0b_cbuf_updata_prewrite_locked(s40_r0b_cbuf_t *cb)
     cb->write_ptr = cb->tmp_ptr;
 }
 
-void s40_r0b_cbuf_discard_prewrite_locked(s40_r0b_cbuf_t *cb)
+void phon_r0b_cbuf_discard_prewrite_locked(phon_r0b_cbuf_t *cb)
 {
     if (cb == NULL) {
         return;
@@ -556,7 +556,7 @@ void s40_r0b_cbuf_discard_prewrite_locked(s40_r0b_cbuf_t *cb)
     cb->tmp_ptr = cb->write_ptr;
 }
 
-uint32_t s40_r0b_cbuf_rewrite_locked(const s40_r0b_cbuf_t *cb, void *begin, const void *buf, uint32_t len)
+uint32_t phon_r0b_cbuf_rewrite_locked(const phon_r0b_cbuf_t *cb, void *begin, const void *buf, uint32_t len)
 {
     if (cb == NULL || begin == NULL || buf == NULL || cb->end == NULL) {
         return 0u;
@@ -572,7 +572,7 @@ uint32_t s40_r0b_cbuf_rewrite_locked(const s40_r0b_cbuf_t *cb, void *begin, cons
     return len;
 }
 
-uint32_t s40_r0b_cbuf_read_goback_locked(s40_r0b_cbuf_t *cb, uint32_t len)
+uint32_t phon_r0b_cbuf_read_goback_locked(phon_r0b_cbuf_t *cb, uint32_t len)
 {
     if (cb == NULL || (cb->data_len + len) > cb->total_len) {
         return 0u;
@@ -588,7 +588,7 @@ uint32_t s40_r0b_cbuf_read_goback_locked(s40_r0b_cbuf_t *cb, uint32_t len)
     return len;
 }
 
-uint32_t s40_r0b_cbuf_read_alloc_len_locked(s40_r0b_cbuf_t *cb, void *buf, uint32_t len)
+uint32_t phon_r0b_cbuf_read_alloc_len_locked(phon_r0b_cbuf_t *cb, void *buf, uint32_t len)
 {
     if (cb == NULL || cb->begin == NULL || cb->end == NULL) {
         return 0u;
@@ -614,7 +614,7 @@ uint32_t s40_r0b_cbuf_read_alloc_len_locked(s40_r0b_cbuf_t *cb, void *buf, uint3
     return read_len;
 }
 
-void s40_r0b_cbuf_read_alloc_len_updata_locked(s40_r0b_cbuf_t *cb, uint32_t len)
+void phon_r0b_cbuf_read_alloc_len_updata_locked(phon_r0b_cbuf_t *cb, uint32_t len)
 {
     if (cb == NULL || cb->begin == NULL || cb->end == NULL) {
         return;
@@ -627,7 +627,7 @@ void s40_r0b_cbuf_read_alloc_len_updata_locked(s40_r0b_cbuf_t *cb, uint32_t len)
     cb->tmp_len   = cb->data_len;
 }
 
-void *s40_r0b_cbuf_get_writeptr_locked(s40_r0b_cbuf_t *cb)
+void *phon_r0b_cbuf_get_writeptr_locked(phon_r0b_cbuf_t *cb)
 {
     if (cb == NULL) {
         return NULL;
@@ -638,7 +638,7 @@ void *s40_r0b_cbuf_get_writeptr_locked(s40_r0b_cbuf_t *cb)
     return cb->write_ptr;
 }
 
-void *s40_r0b_cbuf_get_readptr_locked(s40_r0b_cbuf_t *cb)
+void *phon_r0b_cbuf_get_readptr_locked(phon_r0b_cbuf_t *cb)
 {
     if (cb == NULL) {
         return NULL;
@@ -649,7 +649,7 @@ void *s40_r0b_cbuf_get_readptr_locked(s40_r0b_cbuf_t *cb)
     return cb->read_ptr;
 }
 
-uint32_t s40_r0b_cbuf_get_data_size(const s40_r0b_cbuf_t *cb)
+uint32_t phon_r0b_cbuf_get_data_size(const phon_r0b_cbuf_t *cb)
 {
     return (cb != NULL) ? cb->data_len : 0u;
 }

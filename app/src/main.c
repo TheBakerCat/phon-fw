@@ -1,19 +1,19 @@
 /*
  * Phon S40 Firmware — Portable Firmware Entry Point
  *
- * Provides default weak app_main() bringing up s40_early_boot(), s40_app_init(),
- * and s40_app_tick(); platform RTOS trampolines may override app_main() strongly
- * to spawn dedicated OS tasks around s40_app_init() and s40_app_tick().
+ * Provides default weak app_main() bringing up phon_early_boot(), phon_app_init(),
+ * and phon_app_tick(); platform RTOS trampolines may override app_main() strongly
+ * to spawn dedicated OS tasks around phon_app_init() and phon_app_tick().
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include "s40/app/headset_app.h"
+#include "phon/app/headset_app.h"
 
 __attribute__((weak)) void app_main(void)
 {
-    s40_early_boot();
-    if (s40_app_init() == 0) {
-        s40_app_tick();
+    phon_early_boot();
+    if (phon_app_init() == 0) {
+        phon_app_tick();
     }
 }

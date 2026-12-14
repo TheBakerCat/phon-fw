@@ -9,11 +9,11 @@
 #include "asm/audio_common.h"
 #include "clock_manager.h"
 #include "media/anc.h"
-#include "s40/dsp/smart_anc_dsp.h"
-#include "s40/hal/audio_hw.h"
-#include "s40/hal/types.h"
-#include "s40/services/anc_mgr.h"
-#include "s40/services/smart_anc.h"
+#include "phon/dsp/smart_anc_dsp.h"
+#include "phon/hal/audio_hw.h"
+#include "phon/hal/types.h"
+#include "phon/services/anc_mgr.h"
+#include "phon/services/smart_anc.h"
 
 #define ANC_FULL_GAIN        16384u
 #define ANC_TRANS_MAX_GAIN   24576u
@@ -32,10 +32,10 @@ extern void icsd_common_ancdma_4ch_cic8(int *r_ptr, s16 *__wptr_dma1_h, s16 *__w
  * DMA ping-pong buffer (8 KiB) is allocated separately in physical RAM0 via phy_malloc(). */
 typedef struct {
     int16_t ring[4][ANC_DMA_RING_FRAMES];
-} s40_anc_ring_mem_t;
+} phon_anc_ring_mem_t;
 
 static int *g_dma_irq_buf;
-static s40_anc_ring_mem_t *g_ring_mem;
+static phon_anc_ring_mem_t *g_ring_mem;
 static int16_t g_isr_cic[4][ANC_DMA_CIC8_FRAMES];
 /* C11 __atomic_* emits lockset on pi32v2 and faults inside anc_isr. */
 static volatile uint32_t g_ring_w;
@@ -76,7 +76,7 @@ static uint16_t scurve_q14(uint32_t dt, uint32_t dur)
 static void anc_dma_isr(void)
 {
     int *irq_buf = g_dma_irq_buf;
-    s40_anc_ring_mem_t *rmem = g_ring_mem;
+    phon_anc_ring_mem_t *rmem = g_ring_mem;
     if (!g_dma_active || irq_buf == NULL || rmem == NULL) { return; }
     int *cur_ptr = irq_buf + ((1 - anc_dma_done_ppflag()) * 2 * (int)ANC_DMA_IRQ_POINTS);
     icsd_common_ancdma_4ch_cic8(cur_ptr, g_isr_cic[0], g_isr_cic[1],
@@ -94,7 +94,7 @@ static void anc_dma_isr(void)
     g_ring_w = w + ANC_DMA_CIC8_FRAMES;
 }
 
-bool s40_br50_anc_dma_is_active(void)
+bool phon_br50_anc_dma_is_active(void)
 {
     return g_dma_active;
 }
@@ -106,25 +106,25 @@ bool s40_br50_anc_dma_is_active(void)
  */
 static bool anc_dma_consumer_active(void)
 {
-    if (s40_fit_calib_is_running()) {
+    if (phon_fit_calib_is_running()) {
         return true;
     }
-    const s40_anc_mode_t mode = s40_anc_get_mode();
-    if (mode == S40_ANC_OFF) {
+    const phon_anc_mode_t mode = phon_anc_get_mode();
+    if (mode == PHON_ANC_OFF) {
         return false;
     }
-    if (mode == S40_ANC_ADAPTIVE) {
+    if (mode == PHON_ANC_ADAPTIVE) {
         return true;
     }
-    s40_smart_anc_cfg_t cfg;
-    s40_smart_anc_get_cfg(&cfg);
-    if (mode == S40_ANC_TRANSPARENCY) {
+    phon_smart_anc_cfg_t cfg;
+    phon_smart_anc_get_cfg(&cfg);
+    if (mode == PHON_ANC_TRANSPARENCY) {
         return (cfg.speak_to_chat_en != 0u) ||
-               (cfg.wind_mode == S40_WIND_AUTO) ||
-               (cfg.hood_mode == S40_HOOD_AUTO);
+               (cfg.wind_mode == PHON_WIND_AUTO) ||
+               (cfg.hood_mode == PHON_HOOD_AUTO);
     }
-    return (cfg.wind_mode == S40_WIND_AUTO) ||
-           (cfg.hood_mode == S40_HOOD_AUTO) ||
+    return (cfg.wind_mode == PHON_WIND_AUTO) ||
+           (cfg.hood_mode == PHON_HOOD_AUTO) ||
            (cfg.hum_en != 0u) ||
            (cfg.speak_to_chat_en != 0u);
 }
@@ -138,47 +138,47 @@ void anc_dma_force_stop_hw(void)
     }
     /* Keep g_dma_irq_buf (8 KiB RAM0) and g_ring_mem (8 KiB) allocated for
      * instant reuse across ANC <-> Transparency Speak-to-Chat switches. */
-    if (g_anc_clk_held) { clock_free("s40_anc"); g_anc_clk_held = false; }
+    if (g_anc_clk_held) { clock_free("phon_anc"); g_anc_clk_held = false; }
 }
 
-int s40_hal_anc_dma_enable(bool enabled)
+int phon_hal_anc_dma_enable(bool enabled)
 {
-    if (!enabled || !anc_dma_consumer_active()) { anc_dma_force_stop_hw(); return S40_OK; }
-    if (g_dma_active) { return S40_OK; }
-    if (!s40_br50_anc_can_enable_dma()) { return S40_ERR_STATE; }
+    if (!enabled || !anc_dma_consumer_active()) { anc_dma_force_stop_hw(); return PHON_OK; }
+    if (g_dma_active) { return PHON_OK; }
+    if (!phon_br50_anc_can_enable_dma()) { return PHON_ERR_STATE; }
     if (g_dma_irq_buf == NULL) {
         /* Ping-pong DMA buffer (8 KiB) must reside in physical RAM0 for JL_ANC AXI DMA */
         g_dma_irq_buf = (int *)phy_malloc(ANC_DMA_IRQ_WORDS * sizeof(int));
-        if (g_dma_irq_buf == NULL) { return S40_ERR_IO; }
+        if (g_dma_irq_buf == NULL) { return PHON_ERR_IO; }
     }
     if (g_ring_mem == NULL) {
         /* CPU-only 1024-frame SPSC ring (8 KiB) uses standard heap to conserve RAM0 */
-        g_ring_mem = (s40_anc_ring_mem_t *)calloc(1u, sizeof(*g_ring_mem));
+        g_ring_mem = (phon_anc_ring_mem_t *)calloc(1u, sizeof(*g_ring_mem));
         if (g_ring_mem == NULL) {
-            return S40_ERR_IO;
+            return PHON_ERR_IO;
         }
     }
     memset(g_dma_irq_buf, 0, ANC_DMA_IRQ_WORDS * sizeof(int));
     memset(g_ring_mem, 0, sizeof(*g_ring_mem));
-    if (!g_anc_clk_held) { clock_alloc("s40_anc", 64000000u); g_anc_clk_held = true; }
+    if (!g_anc_clk_held) { clock_alloc("phon_anc", 64000000u); g_anc_clk_held = true; }
     g_ring_w = 0u;
     g_ring_r = 0u;
     __asm__ volatile("csync" ::: "memory");
     if (!g_dma_handler_registered) {
-        audio_anc_dma_add_output_handler("S40_ANC", anc_dma_isr);
+        audio_anc_dma_add_output_handler("PHON_ANC", anc_dma_isr);
         g_dma_handler_registered = true;
     }
     g_dma_active = true;
     __asm__ volatile("csync" ::: "memory");
     anc_dma_on_double_4ch(ANC_DMA_LREF_LERR, ANC_DMA_RREF_RERR,
                           g_dma_irq_buf, (int)ANC_DMA_IRQ_POINTS);
-    return S40_OK;
+    return PHON_OK;
 }
 
-size_t s40_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb,
+size_t phon_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb,
                                 int16_t *rff, int16_t *rfb, size_t max_frames)
 {
-    s40_anc_ring_mem_t *rmem = g_ring_mem;
+    phon_anc_ring_mem_t *rmem = g_ring_mem;
     if (max_frames == 0u || !g_dma_active || rmem == NULL) { return 0u; }
     const uint32_t w = g_ring_w;
     const uint32_t r = g_ring_r;
@@ -198,36 +198,36 @@ size_t s40_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb,
     return take;
 }
 
-int s40_hal_anc_set_channel_gains_q14(uint16_t lff_q14, uint16_t lfb_q14,
+int phon_hal_anc_set_channel_gains_q14(uint16_t lff_q14, uint16_t lfb_q14,
                                       uint16_t rff_q14, uint16_t rfb_q14)
 {
     if (lff_q14 > ANC_TRANS_MAX_GAIN || lfb_q14 > ANC_TRANS_MAX_GAIN ||
         rff_q14 > ANC_TRANS_MAX_GAIN || rfb_q14 > ANC_TRANS_MAX_GAIN) {
-        return S40_ERR_ARG;
+        return PHON_ERR_ARG;
     }
     g_ch_req[0] = lff_q14;
     g_ch_req[1] = lfb_q14;
     g_ch_req[2] = rff_q14;
     g_ch_req[3] = rfb_q14;
     g_ch_override = true;
-    return S40_OK;
+    return PHON_OK;
 }
 
-void s40_br50_anc_fade_reset_override(void) { g_ch_override = false; }
+void phon_br50_anc_fade_reset_override(void) { g_ch_override = false; }
 
-void s40_br50_anc_fade_zero(bool send_hw)
+void phon_br50_anc_fade_zero(bool send_hw)
 {
     if (send_hw) { audio_anc_fade(ANC_FADE_ALL, 0u); }
     memset(g_ch_applied, 0, sizeof(g_ch_applied)); g_curve_dir = 0u;
 }
-void s40_br50_anc_fade_begin(bool fade_in, uint32_t now_ms)
+void phon_br50_anc_fade_begin(bool fade_in, uint32_t now_ms)
 {
     audio_anc_fade_cfg_set(1u, 2u, 0u);
     memcpy(g_ch_start, g_ch_applied, sizeof(g_ch_start));
     g_curve_ms = now_ms; g_curve_dir = fade_in ? 2u : 1u;
 }
 
-bool s40_br50_anc_fade_step(uint8_t applied_mode, uint16_t default_gain, uint32_t now_ms)
+bool phon_br50_anc_fade_step(uint8_t applied_mode, uint16_t default_gain, uint32_t now_ms)
 {
     if (g_curve_dir == 0u) { return false; }
     const uint32_t dt = now_ms - g_curve_ms;
@@ -248,14 +248,14 @@ bool s40_br50_anc_fade_step(uint8_t applied_mode, uint16_t default_gain, uint32_
     return true;
 }
 
-uint16_t s40_br50_anc_fade_max_gain(void)
+uint16_t phon_br50_anc_fade_max_gain(void)
 {
     uint16_t max_g = 0u;
     for (unsigned i = 0u; i < 4u; ++i) { if (g_ch_applied[i] > max_g) { max_g = g_ch_applied[i]; } }
     return max_g;
 }
 
-void s40_br50_anc_fade_apply(uint8_t applied_mode, uint16_t default_gain)
+void phon_br50_anc_fade_apply(uint8_t applied_mode, uint16_t default_gain)
 {
     const uint16_t cap = (applied_mode == ANC_TRANSPARENCY) ? ANC_TRANS_MAX_GAIN : ANC_FULL_GAIN;
     for (unsigned i = 0u; i < 4u; ++i) {
@@ -273,16 +273,16 @@ static void drc_fill(anc_core_drc_t *drc, const anc_drc_cfg_t *cfg)
     drc->ratio = cfg->ratio; drc->mkg = 0u; drc->knee = 64u; drc->att_time = 2u; drc->rls_time = 14u;
 }
 
-int s40_hal_anc_set_anti_shock_drc(bool enabled, uint16_t threshold_10b, uint8_t ratio)
+int phon_hal_anc_set_anti_shock_drc(bool enabled, uint16_t threshold_10b, uint8_t ratio)
 {
     if (threshold_10b < 660u) { threshold_10b = 660u; }
     if (threshold_10b > 1023u) { threshold_10b = 1023u; }
     if (ratio < 4u) { ratio = 4u; }
     g_drc_req = (anc_drc_cfg_t){ true, enabled, threshold_10b, ratio };
-    return S40_OK;
+    return PHON_OK;
 }
 
-void s40_br50_anc_drc_apply(void *param_void)
+void phon_br50_anc_drc_apply(void *param_void)
 {
     audio_anc_t *param = (audio_anc_t *)param_void;
     if (param == NULL || !g_drc_req.configured) { return; }
@@ -300,7 +300,7 @@ void s40_br50_anc_drc_apply(void *param_void)
     g_drc_applied = g_drc_req;
 }
 
-bool s40_br50_anc_drc_needs_reopen(void)
+bool phon_br50_anc_drc_needs_reopen(void)
 {
     if (!g_drc_req.configured) { return false; }
     return !g_drc_applied.configured ||
@@ -309,12 +309,12 @@ bool s40_br50_anc_drc_needs_reopen(void)
            g_drc_req.ratio != g_drc_applied.ratio;
 }
 
-void s40_hal_anc_set_dac_cmp_enabled(bool enabled)
+void phon_hal_anc_set_dac_cmp_enabled(bool enabled)
 {
     if (!enabled) {
-        if (!g_fit_clk_held) { clock_alloc("s40_fit", 160000000u); g_fit_clk_held = true; }
+        if (!g_fit_clk_held) { clock_alloc("phon_fit", 160000000u); g_fit_clk_held = true; }
     } else if (g_fit_clk_held) {
-        clock_free("s40_fit");
+        clock_free("phon_fit");
         g_fit_clk_held = false;
     }
     audio_common_param_t *common = audio_common_get_param();
