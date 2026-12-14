@@ -353,12 +353,21 @@ static void s40_stage_crash_record(const char *kind, bool is_assert,
         p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), ":");
         (void)s40_buf_dec(st.tag_log, p, sizeof(st.tag_log), (uint32_t)line);
     } else if (system_fault != NULL) {
-        p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " c=");
-        p = s40_buf_hex8(st.tag_log, p, sizeof(st.tag_log), system_fault->cemu0);
-        p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " h=");
-        p = s40_buf_hex8(st.tag_log, p, sizeof(st.tag_log), system_fault->hemu0);
-        p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " i=");
-        (void)s40_buf_hex2(st.tag_log, p, sizeof(st.tag_log), (uint8_t)system_fault->hemu_id);
+        if (system_fault->cemu0 == 0u && system_fault->hemu0 == 0u) {
+            p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " 1=");
+            p = s40_buf_hex8(st.tag_log, p, sizeof(st.tag_log), system_fault->cemu1);
+            p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " l=");
+            p = s40_buf_hex8(st.tag_log, p, sizeof(st.tag_log), system_fault->lemu0);
+            p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " i=");
+            (void)s40_buf_hex2(st.tag_log, p, sizeof(st.tag_log), (uint8_t)system_fault->lemu_id);
+        } else {
+            p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " c=");
+            p = s40_buf_hex8(st.tag_log, p, sizeof(st.tag_log), system_fault->cemu0);
+            p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " h=");
+            p = s40_buf_hex8(st.tag_log, p, sizeof(st.tag_log), system_fault->hemu0);
+            p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " i=");
+            (void)s40_buf_hex2(st.tag_log, p, sizeof(st.tag_log), (uint8_t)system_fault->hemu_id);
+        }
     } else {
         p = s40_buf_str(st.tag_log, p, sizeof(st.tag_log), " e=");
         (void)s40_buf_hex8(st.tag_log, p, sizeof(st.tag_log), emu_val);

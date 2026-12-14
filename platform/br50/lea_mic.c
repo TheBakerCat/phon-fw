@@ -40,6 +40,7 @@
 extern struct audio_adc_hdl adc_hdl;
 extern const struct adc_platform_cfg adc_platform_cfg_table[AUDIO_ADC_MAX_NUM];
 extern int hci_send_iso_packet(uint8_t *packet, uint16_t size);
+extern u8 ll_cis_exist_established(void);
 extern int get_source_ase_id_by_cis_handle(u16 cis_handle, u16 *acl_handle, u8 *ase_id);
 extern void *ascs_server_get_codec_configuration(u16 con_handle, u8 ase_id);
 extern void s40_log(const char *fmt, ...);
@@ -81,6 +82,7 @@ static bool               g_mic_worker_started;
 static s40_lea_mic_ctx_t *g_mic_ctx;
 static volatile bool      g_mic_open_req;
 static volatile bool      g_mic_close_req;
+static volatile bool      g_mic_tx_halted = true;
 static volatile bool      g_mic_muted;
 static volatile uint16_t  g_mic_req_cis_hdl;
 static volatile uint16_t  g_mic_req_max_pdu;
@@ -170,7 +172,7 @@ static bool s40_lea_mic_read_ascs_cfg(uint16_t cis_hdl, uint16_t acl_hint,
 static void s40_lea_mic_adc_output(void *priv, s16 *data, int bytes)
 {
     s40_lea_mic_ctx_t *ctx = (s40_lea_mic_ctx_t *)priv;
-    if (ctx == NULL || data == NULL || bytes <= 0) { return; }
+    if (g_mic_tx_halted || ctx == NULL || ctx != g_mic_ctx || data == NULL || bytes <= 0) { return; }
     const uint32_t nsmp = (uint32_t)bytes / sizeof(int16_t);
     if (nsmp == 0u || nsmp > S40_LEA_MIC_MAX_FRAME_SMP) { return; }
 
@@ -245,26 +247,33 @@ static u16 s40_lea_mic_enc_output(void *priv, u8 *buf, u16 len)
 
 static void s40_lea_mic_close_now(void)
 {
+    g_mic_tx_halted = true;
     g_mic_waiting_anc = false;
     if (g_mic_sync_init) { (void)os_mutex_pend(&g_mic_ctx_mutex, 0); }
     s40_lea_mic_ctx_t *ctx = g_mic_ctx;
     if (ctx != NULL) {
         g_mic_ctx = NULL;
-        if (ctx->adc_attached) {
-            audio_adc_del_output_handler(&adc_hdl, &ctx->output);
-            ctx->adc_attached = false;
-        }
+        /* Match BR50 SDK adc_file.c:1065: stop ADC DMA hardware BEFORE unlinking the output
+         * handler, then wait 20 ms outside the mutex before freeing ctx so any in-flight
+         * CPU1 ADC ISR has guaranteed returned before memory is reclaimed. */
         if (ctx->adc_open) {
             (void)audio_adc_mic_close(&ctx->mic);
             ctx->adc_open = false;
         }
+        if (ctx->adc_attached) {
+            audio_adc_del_output_handler(&adc_hdl, &ctx->output);
+            ctx->adc_attached = false;
+        }
+    }
+    if (g_mic_sync_init) { (void)os_mutex_post(&g_mic_ctx_mutex); }
+    if (ctx != NULL) {
+        (void)os_time_dly(2);
         if (ctx->scratch_buf != NULL) { free(ctx->scratch_buf); ctx->scratch_buf = NULL; }
         if (ctx->work_buf != NULL)    { free(ctx->work_buf); ctx->work_buf = NULL; }
         free(ctx);
         g_mic_diag.close_n++;
         s40_br50_lea_release_clock_if_idle();
     }
-    if (g_mic_sync_init) { (void)os_mutex_post(&g_mic_ctx_mutex); }
     if (g_mic_anc_reserved) {
         g_mic_anc_reserved = false;
         s40_br50_anc_hfp_release();
@@ -383,6 +392,7 @@ static int s40_lea_mic_open_now(uint16_t cis_hdl, uint16_t acl_hdl, uint16_t max
         ctx->output.handler = s40_lea_mic_adc_output;
         ctx->last_log_ms    = s40_hal_uptime_ms();
         g_mic_ctx = ctx;
+        g_mic_tx_halted = false;
         audio_adc_add_output_handler(&adc_hdl, &ctx->output);
         ctx->adc_attached = true;
         rc = audio_adc_mic_start(&ctx->mic);
@@ -426,6 +436,7 @@ void s40_br50_lea_mic_request_stop(uint16_t cis_hdl)
     spin_lock(&g_mic_req_lock);
     if (cis_hdl == 0u || cis_hdl == g_mic_req_cis_hdl ||
         (g_mic_ctx != NULL && cis_hdl == g_mic_ctx->cis_hdl)) {
+        g_mic_tx_halted   = true;
         g_mic_open_req    = false;
         g_mic_close_req   = true;
         g_mic_req_cis_hdl = 0u;
@@ -446,7 +457,8 @@ bool s40_br50_lea_mic_is_active(void)
 static void s40_lea_mic_drain_locked(void)
 {
     s40_lea_mic_ctx_t *ctx = g_mic_ctx;
-    if (ctx == NULL || ctx->enc_ops == NULL || ctx->frame_samples == 0u) {
+    if (g_mic_tx_halted || g_mic_close_req || ctx == NULL ||
+        ctx->enc_ops == NULL || ctx->frame_samples == 0u) {
         return;
     }
 
@@ -489,6 +501,9 @@ static void s40_lea_mic_drain_locked(void)
         ctx->iso_pkt[5] = (uint8_t)(seq >> 8u);
         ctx->iso_pkt[6] = (uint8_t)(enc_len & 0xFFu);
         ctx->iso_pkt[7] = (uint8_t)((enc_len >> 8u) & 0x0Fu);
+        if (g_mic_tx_halted || g_mic_close_req || ll_cis_exist_established() == 0u) {
+            break;
+        }
         (void)hci_send_iso_packet(ctx->iso_pkt, (uint16_t)(S40_LEA_MIC_ISO_HDR_BYTES + enc_len));
         g_mic_diag.iso_tx_n++;
         sent_this_tick++;

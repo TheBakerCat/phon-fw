@@ -426,6 +426,25 @@ static void s40_lea_start_adv(bool targeted, bool discoverable)
  * and ascs_server_write_callback rejects swapped CIS IDs (MEDIA CIS 0/1 -> CONV CIS 1/0)
  * with 0x09/0x0a (Invalid ASE CIS mapping), deadlocking voice/mic setup forever.
  * ascs_server_get_codec_configuration() returns ase+0x0C (verified L81855-81865). */
+static bool s40_lea_source_ase_is_active(u16 con_hdl)
+{
+    if (con_hdl == 0u || con_hdl == 0xFFFFu) { return false; }
+    u8 src_ase_id = 3u;
+    u16 acl_tmp = con_hdl;
+    if (g_mic_cis_hdl != 0u) {
+        u8 mapped_id = 0u;
+        if (get_source_ase_id_by_cis_handle(g_mic_cis_hdl, &acl_tmp, &mapped_id) > 0 && mapped_id != 0u) {
+            src_ase_id = mapped_id;
+        }
+    }
+    uint8_t *cfg = (uint8_t *)ascs_server_get_codec_configuration(con_hdl, src_ase_id);
+    if (cfg == NULL) { return false; }
+    uint8_t *ase = cfg - 0x0Cu;
+    uint32_t state = 0u;
+    memcpy(&state, ase + 0x08u, sizeof(state));
+    return (state == 3u || state == 4u); /* ENABLING or STREAMING */
+}
+
 static void s40_lea_clear_stale_ase_cis_ids(u16 con_hdl)
 {
     if (con_hdl == 0u || con_hdl == 0xFFFFu) { return; }
@@ -1223,7 +1242,8 @@ void lea_profile_ase_enable_status(u16 con_hdl, u8 flag, u8 *param)
 {
     (void)param; (void)ascs_server_check_profile_connect_ok(con_hdl);
     (void)check_sink_ase_id_cis_is_streaming(1u);
-    if (g_cis_en && g_mic_cis_hdl != 0u && !s40_br50_lea_mic_is_active()) {
+    if (g_cis_en && g_mic_cis_hdl != 0u && !s40_br50_lea_mic_is_active() &&
+        s40_lea_source_ase_is_active(con_hdl)) {
         s40_br50_lea_mic_request_start(g_mic_cis_hdl, con_hdl, g_mic_max_pdu, g_mic_bn);
     }
     if (g_cis_en && g_lea_req_rate != 0u) {
@@ -1255,10 +1275,13 @@ void lea_profile_stop_unicast_lc3_encoder(void)
 void lea_profile_ase_disable_status(u16 con_hdl, u8 flag, u8 *param)
 {
     (void)flag; (void)param;
-    /* Only stop the Sink decoder here; Source mic uplink teardown is driven by
-     * lea_profile_stop_unicast_lc3_encoder() or HCI 0x05 DISCONNECTION_COMPLETE so
-     * disabling a media Sink ASE never kills an active voice-note / call Source CIS. */
+    /* Stop Sink decoder unconditionally, and halt Source mic uplink immediately whenever
+     * Source ASE 3 is no longer ENABLING/STREAMING — before the phone sends LL_TERMINATE_IND
+     * and btctrler calls ll_cis_destroy()/free(cis) while s40_mic is still pushing ISO TX! */
     lea_profile_stop_unicast_lc3_decoder();
+    if (s40_br50_lea_mic_is_active() && !s40_lea_source_ase_is_active(con_hdl)) {
+        s40_br50_lea_mic_request_stop(0u);
+    }
     s40_lea_clear_stale_ase_cis_ids(con_hdl);
 }
 void s40_br50_lea_gatt_register(const uint8_t *user_profile_db)
