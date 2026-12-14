@@ -11,7 +11,7 @@
 #include "source_node.h"
 
 #define S40_TALK_ADC          2u
-#define S40_TALK_GAIN         6
+#define S40_TALK_GAIN         8  /* BR50 hw step 6 (+4 dB analog SNR before +18 dB EscoUlEq) */
 #define S40_MIC_FRAMES        256u
 #define S40_MIC_DMA_BUFFERS   2u
 
@@ -69,15 +69,24 @@ static void hfp_mic_stop(struct hfp_mic *mic)
     }
 }
 
+void s40_br50_talk_mic_ensure_ch_added(void)
+{
+    /* Reset adc_hdl.adc_sel[] / max_adc_num so Talk Mic (ADC2) always occupies
+     * DMA slot 0 (JL_AUDADC->ADC_CON3[3:0]). Otherwise anc_open() leaves the 4
+     * ANC mics {0,3,1,4} in slots 0..3 and ADC2 lands at slot 4 outside 1-ch DMA,
+     * producing complete silence on both HFP and LE Audio microphone uplink! */
+    memset(adc_hdl.adc_sel, 0xff, sizeof(adc_hdl.adc_sel));
+    adc_hdl.max_adc_num = 0;
+    audio_adc_add_ch(&adc_hdl, S40_TALK_ADC);
+    g_channel_added = true;
+}
+
 static int hfp_mic_start(struct hfp_mic *mic)
 {
     if (mic->open) { return 0; }
     if (audio_adc_is_active() || adc_hdl.hw_buf != NULL) { return -EBUSY; }
     adc_hdl.bit_width = ADC_BIT_WIDTH_16;
-    if (!g_channel_added) {
-        audio_adc_add_ch(&adc_hdl, S40_TALK_ADC);
-        g_channel_added = true;
-    }
+    s40_br50_talk_mic_ensure_ch_added();
 
     const struct adc_platform_cfg *board = &adc_platform_cfg_table[S40_TALK_ADC];
     struct mic_open_param param = {
@@ -96,7 +105,7 @@ static int hfp_mic_start(struct hfp_mic *mic)
     mic->open = true;
 
     (void)audio_adc_mic_set_gain(&mic->mic, channel, S40_TALK_GAIN);
-    audio_adc_mic_gain_boost(channel, 0u);
+    audio_adc_mic_gain_boost(channel, 1u);
     s16 *samples = zalloc(S40_MIC_FRAMES * S40_MIC_DMA_BUFFERS * sizeof(*samples));
     if (samples == NULL) {
         hfp_mic_stop(mic);

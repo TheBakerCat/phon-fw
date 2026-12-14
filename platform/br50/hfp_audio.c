@@ -38,13 +38,19 @@ static struct {
     uint32_t last_report_ms;
 } g_hfp;
 
+bool s40_br50_hfp_is_active(void)
+{
+    return g_hfp.linked || g_hfp.clock_held || g_hfp.running != 0u ||
+           g_hfp.waiting_link || g_hfp.waiting_adc;
+}
+
 static void hfp_release_audio(void)
 {
     ++g_hfp.generation;
     for (int dir = HFP_TX; dir >= HFP_RX; --dir) {
         if (g_hfp.stream[dir] == NULL) { continue; }
         if ((g_hfp.accepted & (1u << dir)) != 0u) {
-            jlstream_stop(g_hfp.stream[dir], 0u);
+            jlstream_stop(g_hfp.stream[dir], 30u);
         }
         jlstream_release(g_hfp.stream[dir]);
         g_hfp.stream[dir] = NULL;

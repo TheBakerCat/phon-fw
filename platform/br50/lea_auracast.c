@@ -28,25 +28,116 @@ extern void s40_bt_auracast_inject_source(uint32_t broadcast_id, int8_t rssi_dbm
 extern void s40_bt_auracast_on_sink_event(uint8_t sink_evt, uint32_t broadcast_id, uint8_t status_or_open);
 extern bool s40_bt_auracast_has_broadcast_code(uint8_t out_code16[16]);
 
-static uint32_t g_target_bcast;
-static uint8_t  g_bcast_code[16];
-static bool     g_bcast_enc;
-static bool     g_auracast_ready;
-static uint8_t  g_bis_num;
-static uint16_t g_bis_handles[2];
+static uint32_t             g_target_bcast;
+static uint8_t              g_bcast_code[16];
+static bool                 g_bcast_enc;
+static bool                 g_auracast_ready;
+static uint8_t              g_bis_num;
+static uint8_t              g_bis_dms = 100u;
+static uint16_t             g_bis_handles[2];
+static DEFINE_SPINLOCK(g_bis_reasm_lock);
+static s40_lea_dual_reasm_t *g_bis_reasm_ptr;
+
+static void s40_bis_ensure_reasm_alloc(void)
+{
+    spin_lock(&g_bis_reasm_lock);
+    const bool already = (g_bis_reasm_ptr != NULL);
+    spin_unlock(&g_bis_reasm_lock);
+    if (already) { return; }
+    s40_lea_dual_reasm_t *mem = (s40_lea_dual_reasm_t *)zalloc(sizeof(s40_lea_dual_reasm_t));
+    if (mem == NULL) { return; }
+    spin_lock(&g_bis_reasm_lock);
+    if (g_bis_reasm_ptr == NULL) {
+        g_bis_reasm_ptr = mem;
+        mem = NULL;
+    }
+    spin_unlock(&g_bis_reasm_lock);
+    if (mem != NULL) { free(mem); }
+}
+
+static void s40_bis_free_reasm(void)
+{
+    s40_lea_dual_reasm_t *old = NULL;
+    spin_lock(&g_bis_reasm_lock);
+    old = g_bis_reasm_ptr;
+    g_bis_reasm_ptr = NULL;
+    spin_unlock(&g_bis_reasm_lock);
+    if (old != NULL) { free(old); }
+}
+
+static bool s40_bis_sdu_is_all_zero(const uint8_t *p, uint16_t n)
+{
+    if (p == NULL || n == 0u) { return true; }
+    uint8_t acc = 0u;
+    for (uint16_t i = 0u; i < n; ++i) { acc |= p[i]; }
+    return (acc == 0u);
+}
 
 static void bis_handle_iso_rx(uint8_t *packet, uint16_t length)
 {
+    static const uint8_t k_bis_err_pkt[2] = { 0x02u, 0x00u };
     if (packet == NULL || length < 4u || g_bis_num == 0u) { return; }
+    const uint8_t pb  = (uint8_t)((packet[1] >> 4) & 3u);
+    const bool has_ts = ((pb == 0u || pb == 2u) && ((packet[1] & 0x40u) != 0u));
     hci_iso_hdr_t hdr;
     memset(&hdr, 0, sizeof(hdr));
     ll_iso_unpack_hdr(packet, &hdr);
+    const bool bad_pkt = (hdr.packet_status_flag != 0u ||
+                          hdr.iso_sdu == NULL ||
+                          hdr.iso_sdu_length == 0u ||
+                          s40_bis_sdu_is_all_zero(hdr.iso_sdu, hdr.iso_sdu_length));
+    const uint32_t local_ts = has_ts ? s40_br50_lea_ble_ts_to_local_us(hdr.time_stamp) : 0u;
+
+    int bis_idx = -1;
     for (uint8_t i = 0u; i < g_bis_num && i < 2u; ++i) {
         if (hdr.handle == g_bis_handles[i]) {
-            if (hdr.packet_status_flag == 0u && hdr.iso_sdu != NULL && hdr.iso_sdu_length > 0u) {
-                (void)s40_br50_lea_push_lc3_frame(true, hdr.iso_sdu, hdr.iso_sdu_length, hdr.time_stamp);
-            }
+            bis_idx = (int)i;
             break;
+        }
+    }
+    if (bis_idx < 0) { return; }
+
+    if (g_bis_num < 2u) {
+        if (bad_pkt) {
+            (void)s40_br50_lea_push_lc3_frame(true, k_bis_err_pkt, 2u, local_ts);
+        } else {
+            (void)s40_br50_lea_push_lc3_frame(true, hdr.iso_sdu, hdr.iso_sdu_length, local_ts);
+        }
+        return;
+    }
+
+    /* 2-BIS stereo Auracast: reassemble BIS0 (L) + BIS1 (R) into one 2-channel LC3 frame. */
+    uint32_t pre_plc_ts[S40_LEA_DUAL_SLOTS];
+    uint8_t  pre_plc_n = 0u;
+    bool     emit_now = false;
+    bool     emit_plc = false;
+    uint16_t emit_len = 0u;
+    uint32_t emit_ts  = 0u;
+    uint8_t  stereo[S40_LEA_MAX_SDU];
+
+    spin_lock(&g_bis_reasm_lock);
+    if (g_bis_reasm_ptr == NULL) {
+        spin_unlock(&g_bis_reasm_lock);
+        return;
+    }
+    s40_br50_lea_dual_reasm_step(g_bis_reasm_ptr,
+                                 bis_idx == 0, bad_pkt,
+                                 hdr.iso_sdu, hdr.iso_sdu_length,
+                                 has_ts, hdr.time_stamp, local_ts,
+                                 g_bis_dms,
+                                 pre_plc_ts, &pre_plc_n,
+                                 &emit_now, &emit_plc,
+                                 stereo, &emit_len, &emit_ts);
+    spin_unlock(&g_bis_reasm_lock);
+
+    for (uint8_t i = 0u; i < pre_plc_n; ++i) {
+        (void)s40_br50_lea_push_lc3_frame(true, k_bis_err_pkt, 2u, pre_plc_ts[i]);
+    }
+    if (emit_now) {
+        if (emit_plc) {
+            (void)s40_br50_lea_push_lc3_frame(true, k_bis_err_pkt, 2u, emit_ts);
+        } else {
+            (void)s40_br50_lea_push_lc3_frame(true, stereo, emit_len, emit_ts);
         }
     }
 }
@@ -84,7 +175,17 @@ static void s40_auracast_sink_evt_cb(uint16_t event, uint8_t *packet, uint16_t l
         uint8_t dms = (info != NULL && info->frame_duration == FRAME_DURATION_7_5) ? 75u : 100u;
         uint8_t nch = (info != NULL && info->Num_BIS >= 2u) ? 2u : 1u;
         uint32_t br = (info != NULL && info->bit_rate > 0) ? (uint32_t)info->bit_rate : 96000u;
+        if (nch >= 2u && info != NULL && info->bit_rate > 0 && info->bit_rate <= 160000) {
+            br = 2u * (uint32_t)info->bit_rate;
+        }
+        g_bis_dms = dms;
         g_bis_num = (info != NULL && info->Num_BIS <= 2u) ? info->Num_BIS : 2u;
+        s40_bis_ensure_reasm_alloc();
+        spin_lock(&g_bis_reasm_lock);
+        if (g_bis_reasm_ptr != NULL) {
+            s40_br50_lea_dual_reasm_reset(g_bis_reasm_ptr);
+        }
+        spin_unlock(&g_bis_reasm_lock);
         if (info != NULL) {
             g_bis_handles[0] = info->Connection_Handle[0];
             g_bis_handles[1] = info->Connection_Handle[1];
@@ -105,6 +206,7 @@ static void s40_auracast_sink_evt_cb(uint16_t event, uint8_t *packet, uint16_t l
                event == AURACAST_SINK_BIG_SYNC_TERMINATE_EVENT) {
         uint8_t err = (packet != NULL && length > 0u) ? packet[0] : 0u;
         g_bis_num = 0u;
+        s40_bis_free_reasm();
         s40_br50_lea_close_sink_stream(true);
         app_le_audio_bass_notify_pa_sync_state(
             BASS_PA_SYNC_STATE_NOT_SYNCHRONIZED_TO_PA,
@@ -209,5 +311,6 @@ int s40_hal_bt_auracast_leave(void)
     (void)auracast_sink_scan_stop();
     const int rc = auracast_sink_big_sync_terminate();
     s40_br50_lea_close_sink_stream(true);
+    s40_bis_free_reasm();
     return (rc == 0) ? S40_OK : S40_ERR_IO;
 }

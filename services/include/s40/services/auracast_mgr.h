@@ -43,8 +43,10 @@ extern "C" {
 #define S40_AURA_SINK_EVT_BIG_SYNC_LOST   0x03u
 #define S40_AURA_SINK_EVT_BIG_TERMINATE   0x04u
 
-#define S40_LEA_UNICAST_EVT_STREAM_START  0x01u
-#define S40_LEA_UNICAST_EVT_STREAM_STOP   0x02u
+#define S40_LEA_UNICAST_EVT_STREAM_START     0x01u
+#define S40_LEA_UNICAST_EVT_STREAM_STOP      0x02u
+#define S40_LEA_UNICAST_EVT_ACL_CONNECTED    0x03u
+#define S40_LEA_UNICAST_EVT_ACL_DISCONNECTED 0x04u
 
 void s40_bt_auracast_on_sink_event(uint8_t sink_evt, uint32_t broadcast_id,
                                    uint8_t status_or_open);

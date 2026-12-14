@@ -76,10 +76,14 @@ int s40_audio_router_sync_peq(uint32_t sample_rate_hz)
 {
     const uint32_t output_rate = s40_hal_eq_output_rate();
     if (output_rate != 0u) { sample_rate_hz = output_rate; }
+    if (sample_rate_hz < 8000u || sample_rate_hz > 192000u) {
+        sample_rate_hz = 48000u;
+    }
     int rc = s40_peq_commit(sample_rate_hz);
     if (rc != S40_OK) {
         return rc;
     }
+    g_audio.sample_rate_hz = sample_rate_hz;
     float pre_l = 0.0f;
     float pre_r = 0.0f;
     (void)s40_peq_get_preamp(&pre_l, &pre_r);
@@ -100,7 +104,10 @@ int s40_audio_router_set_fit_comp(float boost_l_db, float boost_r_db, bool enabl
     if (!g_audio.initialized) {
         return S40_OK;
     }
-    int rc = s40_audio_router_sync_peq(g_audio.sample_rate_hz);
+    const uint32_t target_sr = (g_audio.active_stream != S40_STREAM_IDLE)
+                                   ? g_audio.sample_rate_hz
+                                   : s40_peq_get_sample_rate();
+    int rc = s40_audio_router_sync_peq(target_sr);
     return (rc == S40_ERR_NOSUP) ? S40_OK : rc;
 }
 
@@ -211,7 +218,7 @@ void s40_cues_get_config(bool *out_enabled, uint8_t *out_vol_pct, uint32_t *out_
     if (out_mask != NULL)    { *out_mask    = g_audio.cues_mask; }
 }
 
-int s40_cues_play(s40_cue_id_t id, bool blocking)
+int s40_cues_play_sync_now(s40_cue_id_t id, bool blocking)
 {
     if ((int)id < (int)S40_CUE_POWER_ON || (int)id > (int)S40_CUE_DFU_OR_OTA) {
         return S40_ERR_ARG;
@@ -246,6 +253,24 @@ int s40_cues_play(s40_cue_id_t id, bool blocking)
     }
     s40_hal_audio_end_cue();
     return rc;
+}
+
+int s40_cues_play(s40_cue_id_t id, bool blocking)
+{
+    if ((int)id < (int)S40_CUE_POWER_ON || (int)id > (int)S40_CUE_DFU_OR_OTA) {
+        return S40_ERR_ARG;
+    }
+    uint32_t bit = 1u << ((uint32_t)id - 1u);
+    if (!g_audio.cues_enabled || g_audio.cues_vol_pct == 0u ||
+        (g_audio.cues_mask & bit) == 0u) {
+        return S40_OK;
+    }
+    /* Offload non-blocking cues to the dedicated RTOS worker thread on BR50 so
+     * app_core never stalls AND DAC receives continuous underrun-free audio. */
+    if (!blocking && s40_hal_audio_dispatch_async_cue((uint8_t)id)) {
+        return S40_OK;
+    }
+    return s40_cues_play_sync_now(id, blocking);
 }
 
 uint32_t s40_cues_get_played_count(void) { return g_audio.cues_played_count; }

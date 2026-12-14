@@ -33,6 +33,7 @@ int s40_bt_audio_mgr_init(s40_hal_gatt_cmd_cb_t gatt_cmd_cb,
                           s40_hal_gatt_ota_cb_t gatt_ota_cb);
 
 int s40_bt_audio_set_mode(uint8_t mode);
+int s40_bt_audio_restore_boot_mode(uint8_t mode);
 uint8_t s40_bt_audio_get_mode(void);
 uint8_t s40_bt_audio_get_active_codec(void);
 uint32_t s40_bt_audio_get_sample_rate_hz(void);
@@ -40,6 +41,7 @@ bool s40_bt_audio_is_ota_confirmed(void);
 bool s40_bt_audio_is_streaming(void);
 bool s40_bt_audio_is_in_call(void);
 void s40_bt_audio_set_streaming(bool streaming);
+void s40_bt_audio_set_uac_active(bool active, uint32_t sample_rate_hz);
 
 /* Auracast 2-BIS & BASS 0x184F control */
 int s40_bt_auracast_scan_control(bool start_scan);

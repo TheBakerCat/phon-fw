@@ -43,6 +43,7 @@ int s40_audio_router_set_fit_comp(float boost_l_db, float boost_r_db, bool enabl
 
 /* Audio Cue Player Service */
 int s40_cues_play(s40_cue_id_t id, bool blocking);
+int s40_cues_play_sync_now(s40_cue_id_t id, bool blocking);
 int s40_cues_set_config(bool enabled, uint8_t vol_pct, uint32_t mask);
 void s40_cues_get_config(bool *out_enabled, uint8_t *out_vol_pct, uint32_t *out_mask);
 uint32_t s40_cues_get_played_count(void);
