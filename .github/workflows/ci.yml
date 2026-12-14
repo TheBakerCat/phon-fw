@@ -52,4 +52,6 @@ jobs:
           submodules: recursive
 
       - name: Build and Test Linux Image (Dockerfile)
-        run: docker build --progress=plain -t phon-fw:ci .
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28 2>/dev/null || true
+          docker build --progress=plain -t phon-fw:ci .

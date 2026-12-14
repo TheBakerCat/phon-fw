@@ -363,12 +363,11 @@ static int unpack_ch(s40_ldac_dec_t *dec, ldac_br_t *br, uint32_t ch, uint32_t n
                      uint32_t gm, uint32_t nadj, const int8_t grad[34],
                      int8_t ch0[34], float spec[256])
 {
-    int8_t idsf[34], w1[34], w2[34], addwl[34];
+    int8_t idsf[34] = {0}, w1[34] = {0}, w2[34] = {0}, addwl[34] = {0};
     uint32_t u = 0u;
     int16_t *qspec = dec->sc.unpack.qspec;
     int16_t *rspec = dec->sc.unpack.rspec;
 
-    memset(addwl, 0, sizeof(addwl));
     if (unpack_sf(br, ch, nqus, idsf, ch0)) {
         return -1;
     }

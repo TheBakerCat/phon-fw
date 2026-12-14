@@ -457,10 +457,12 @@ class LdacDecoderTests(unittest.TestCase):
     @staticmethod
     def _compile_c_decoder(tmp_dir: Path):
         import ctypes
+        import os
         root = Path(__file__).resolve().parent.parent
         so_path = tmp_dir / "libs40_ldac_dec.so"
+        cc = os.environ.get("CC", "cc")
         subprocess.run(
-            ["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+            [cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
              f"-I{root / 'dsp' / 'include'}", f"-I{root / 'dsp' / 'src'}",
              str(root / "dsp" / "src" / "ldac_dec.c"), "-o", str(so_path)],
             check=True,
