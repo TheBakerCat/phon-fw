@@ -51,7 +51,7 @@ typedef enum {
 } s40_ota_verify_phase_t;
 
 /* The command task hands the frozen session to app_core via g_finalize_result. */
-static int g_finalize_result = S40_ERR_STATE;
+static volatile int g_finalize_result = S40_ERR_STATE;
 static struct {
     s40_ota_verify_phase_t phase;
     uint32_t offset;
@@ -64,7 +64,6 @@ static struct {
 #define S40_OTA_VERIFY_CHUNK_BYTES 2048u
 #define S40_OTA_STAGE_CAP          8192u
 #define S40_OTA_POLL_WRITE_BYTES   2048u
-static _Alignas(4) uint8_t g_readback[S40_FLASH_SECTOR_SIZE];
 static struct {
     bool     enabled;
     bool     draining;
@@ -75,6 +74,8 @@ static struct {
     _Alignas(4) uint8_t buf[S40_OTA_STAGE_CAP];
     _Alignas(4) uint8_t drain[S40_OTA_POLL_WRITE_BYTES];
 } g_stage;
+_Static_assert(S40_OTA_STAGE_CAP >= S40_FLASH_SECTOR_SIZE, "stage buf covers 4KB readback");
+_Static_assert(S40_OTA_STAGE_CAP >= S40_OTA_VERIFY_CHUNK_BYTES, "stage buf covers verify chunk");
 
 uint32_t s40_ota_get_active_bank_base(void)
 {
@@ -105,11 +106,12 @@ static int s40_erase_passive_sector_checked(uint32_t sector_addr)
 
 static bool s40_first_sector_is_erased(uint32_t addr)
 {
-    if (s40_hal_flash_read(addr, g_readback, sizeof(g_readback)) != S40_OK) {
+    /* Runs inside s40_ota_prepare before g_stage holds staged data. */
+    if (s40_hal_flash_read(addr, g_stage.buf, S40_FLASH_SECTOR_SIZE) != S40_OK) {
         return false;
     }
-    for (size_t i = 0u; i < sizeof(g_readback); ++i) {
-        if (g_readback[i] != 0xffu) { return false; }
+    for (size_t i = 0u; i < S40_FLASH_SECTOR_SIZE; ++i) {
+        if (g_stage.buf[i] != 0xffu) { return false; }
     }
     return true;
 }
@@ -140,16 +142,19 @@ static bool s40_ota_validate_bank(uint32_t bank_base, s40_h1000_hdr_t *out_dec_h
     uint16_t crc = 0x0000u;
     uint32_t rem = hdr.el;
     uint32_t off = bank_base + S40_FLASH_BANK_HDR_SIZE;
-    static _Alignas(4) uint8_t s_verify_chunk[S40_OTA_VERIFY_CHUNK_BYTES];
     while (rem > 0u) {
-        uint32_t take = (rem > sizeof(s_verify_chunk)) ? (uint32_t)sizeof(s_verify_chunk) : rem;
+        uint32_t take = (rem > S40_OTA_VERIFY_CHUNK_BYTES) ? S40_OTA_VERIFY_CHUNK_BYTES : rem;
         s40_hal_wdt_kick();
         if (!s40_hal_ota_job_lock()) {
             return false;
         }
-        const int read_rc = s40_hal_flash_read(off, s_verify_chunk, take);
+        if (g_stage.used != 0u || g_stage.draining) {
+            s40_hal_ota_job_unlock();
+            return false;
+        }
+        const int read_rc = s40_hal_flash_read(off, g_stage.buf, take);
         if (read_rc == S40_OK) {
-            crc = s40_crc16_xmodem_update(crc, s_verify_chunk, take);
+            crc = s40_crc16_xmodem_update(crc, g_stage.buf, take);
         }
         s40_hal_ota_job_unlock();
         if (read_rc != S40_OK) {
@@ -445,6 +450,11 @@ int s40_ota_finalize_status(void)
     return result;
 }
 
+bool s40_ota_finalize_is_busy_irqsafe(void)
+{
+    return g_finalize_result == S40_ERR_BUSY;
+}
+
 static void s40_ota_finish(int result)
 {
     if (result != S40_OK) {
@@ -458,10 +468,11 @@ static void s40_ota_finish(int result)
 
 static uint32_t s40_ota_readback_chunk(uint32_t bank_base, uint32_t image_size)
 {
+    /* Strictly runs after S40_VERIFY_FLUSH confirms g_stage.used == 0 && !g_stage.draining. */
     const uint32_t remaining = image_size - g_verify.offset;
     const uint32_t take = remaining > S40_OTA_VERIFY_CHUNK_BYTES ? S40_OTA_VERIFY_CHUNK_BYTES : remaining;
     const uint32_t address = bank_base + S40_FLASH_BANK_HDR_SIZE + g_verify.offset;
-    return s40_hal_flash_read(address, g_readback, take) == S40_OK ? take : 0u;
+    return s40_hal_flash_read(address, g_stage.buf, take) == S40_OK ? take : 0u;
 }
 
 static void s40_ota_verify_passive_chunk(void)
@@ -472,16 +483,16 @@ static void s40_ota_verify_passive_chunk(void)
         return;
     }
 
-    g_verify.raw_crc = s40_crc16_xmodem_update(g_verify.raw_crc, g_readback, take);
-    s40_sha256_update(&g_verify.sha, g_readback, take);
+    g_verify.raw_crc = s40_crc16_xmodem_update(g_verify.raw_crc, g_stage.buf, take);
+    s40_sha256_update(&g_verify.sha, g_stage.buf, take);
 
     /* Payload encryption restarts every 32 bytes, relative to bank data. */
     for (uint32_t block = 0u; block < take; block += 32u) {
         const uint32_t count = take - block > 32u ? 32u : take - block;
         const uint32_t offset = g_verify.offset + block;
         const uint16_t key = (uint16_t)(S40_CHIP_KEY ^ ((offset >> 2u) & 0xffffu));
-        s40_jl_crypt(&g_readback[block], &g_readback[block], count, key);
-        g_verify.plain_crc = s40_crc16_xmodem_update(g_verify.plain_crc, &g_readback[block], count);
+        s40_jl_crypt(&g_stage.buf[block], &g_stage.buf[block], count, key);
+        g_verify.plain_crc = s40_crc16_xmodem_update(g_verify.plain_crc, &g_stage.buf[block], count);
     }
     g_verify.offset += take;
     if (g_verify.offset == g_ota.image_size) {
@@ -582,7 +593,7 @@ void s40_ota_finalize_poll(void)
             s40_ota_finish(S40_ERR_IO);
             break;
         }
-        g_verify.active_crc = s40_crc16_xmodem_update(g_verify.active_crc, g_readback, take);
+        g_verify.active_crc = s40_crc16_xmodem_update(g_verify.active_crc, g_stage.buf, take);
         g_verify.offset += take;
         if (g_verify.offset == g_verify.active_header.el) {
             if (g_verify.active_crc != g_verify.active_header.ecrc) {

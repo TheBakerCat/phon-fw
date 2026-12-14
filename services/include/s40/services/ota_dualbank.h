@@ -95,6 +95,7 @@ int s40_ota_write_chunk(uint32_t offset, const uint8_t *data, uint32_t len);
 int s40_ota_data_poll(void);
 int s40_ota_finalize_start(void);
 int s40_ota_finalize_status(void);
+bool s40_ota_finalize_is_busy_irqsafe(void);
 void s40_ota_finalize_poll(void);
 /* Synchronous compatibility entry point for callers outside the BLE task. */
 int s40_ota_finalize_and_arm_tentative(void);

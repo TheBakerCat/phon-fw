@@ -164,6 +164,8 @@ uint32_t s40_hal_flash_active_bank_base(void) { sim_ensure_flash(); return g_act
 void s40_hal_ota_job_init(void) {}
 bool s40_hal_ota_job_lock(void) { return true; }
 void s40_hal_ota_job_unlock(void) {}
+void s40_hal_proto_lock(void) {}
+void s40_hal_proto_unlock(void) {}
 
 int s40_hal_flash_read(uint32_t addr, uint8_t *out, size_t len)
 {

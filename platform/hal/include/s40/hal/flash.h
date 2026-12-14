@@ -17,6 +17,8 @@ int s40_hal_flash_zero_xip_safe_32b(uint32_t addr);
 void s40_hal_ota_job_init(void);
 bool s40_hal_ota_job_lock(void);
 void s40_hal_ota_job_unlock(void);
+void s40_hal_proto_lock(void);
+void s40_hal_proto_unlock(void);
 const uint8_t *s40_hal_maskrom_ptr(size_t *out_size);
 int s40_hal_ecdsa_p256_verify(const uint8_t pubkey64[64], const uint8_t hash32[32], const uint8_t sig64[64]);
 

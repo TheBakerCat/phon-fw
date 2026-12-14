@@ -1,7 +1,9 @@
 #!/usr/bin/env swift
+import CommonCrypto
 import CoreBluetooth
 import CryptoKit
 import Foundation
+import IOBluetooth
 
 private enum ToolError: Error, CustomStringConvertible {
     case invalid(String)
@@ -515,10 +517,523 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
     }
 }
 
+private let gfpServiceUUID    = CBUUID(string: "FE2C")
+private let disServiceUUID    = CBUUID(string: "180A")
+private let fwRevCharUUID     = CBUUID(string: "2A26")
+private let gfpModelCharUUID  = CBUUID(string: "FE2C1233-8366-4814-8EB0-01DE32100BEA")
+private let gfpKbpCharUUID    = CBUUID(string: "FE2C1234-8366-4814-8EB0-01DE32100BEA")
+private let gfpPasskeyUUID    = CBUUID(string: "FE2C1235-8366-4814-8EB0-01DE32100BEA")
+private let gfpAccountKeyUUID = CBUUID(string: "FE2C1236-8366-4814-8EB0-01DE32100BEA")
+
+private func hexString(_ bytes: some Sequence<UInt8>, sep: String = "") -> String {
+    bytes.map { String(format: "%02x", $0) }.joined(separator: sep)
+}
+
+private func parseHexBytes(_ raw: String) throws -> [UInt8] {
+    var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if cleaned.hasPrefix("0x") || cleaned.hasPrefix("0X") {
+        cleaned.removeFirst(2)
+    }
+    cleaned = cleaned.replacingOccurrences(of: ":", with: "")
+                     .replacingOccurrences(of: "-", with: "")
+                     .replacingOccurrences(of: " ", with: "")
+    guard !cleaned.isEmpty, cleaned.count % 2 == 0 else {
+        throw ToolError.invalid("Invalid hex string length")
+    }
+    var out: [UInt8] = []
+    out.reserveCapacity(cleaned.count / 2)
+    var idx = cleaned.startIndex
+    while idx < cleaned.endIndex {
+        let next = cleaned.index(idx, offsetBy: 2)
+        guard let b = UInt8(cleaned[idx..<next], radix: 16) else {
+            throw ToolError.invalid("Invalid hex byte '\(cleaned[idx..<next])'")
+        }
+        out.append(b)
+        idx = next
+    }
+    return out
+}
+
+private func parseGfpModelId(_ raw: String) throws -> [UInt8] {
+    let bytes = try parseHexBytes(raw)
+    guard bytes.count == 3, (bytes[0] | bytes[1] | bytes[2]) != 0 else {
+        throw ToolError.invalid("Model ID must be 3 non-zero bytes (6 hex chars)")
+    }
+    return bytes
+}
+
+private func parseGfpPrivateKey(_ raw: String) throws -> P256.KeyAgreement.PrivateKey {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let keyBytes: [UInt8]
+    if let b64 = Data(base64Encoded: trimmed), b64.count == 32 {
+        keyBytes = [UInt8](b64)
+    } else {
+        let hex = try parseHexBytes(trimmed)
+        guard hex.count == 32 else {
+            throw ToolError.invalid("Fast Pair Anti-Spoofing Private Key must decode to 32 bytes (Base64 or 64-hex)")
+        }
+        keyBytes = hex
+    }
+    return try P256.KeyAgreement.PrivateKey(rawRepresentation: Data(keyBytes))
+}
+
+private func parseProviderMac(_ raw: String) throws -> [UInt8] {
+    let bytes = try parseHexBytes(raw)
+    guard bytes.count == 6 else {
+        throw ToolError.invalid("Provider MAC must be 6 bytes (e.g. AA:BB:CC:DD:EE:FF)")
+    }
+    return bytes
+}
+
+private func aes128ECB(encrypt: Bool, key: [UInt8], block: [UInt8]) throws -> [UInt8] {
+    guard key.count == 16, block.count == 16 else {
+        throw ToolError.invalid("AES-128-ECB requires 16-byte key and 16-byte block")
+    }
+    var out = [UInt8](repeating: 0, count: 16)
+    var moved: Int = 0
+    let status = key.withUnsafeBytes { keyPtr in
+        block.withUnsafeBytes { inPtr in
+            out.withUnsafeMutableBytes { outPtr in
+                CCCrypt(
+                    CCOperation(encrypt ? kCCEncrypt : kCCDecrypt),
+                    CCAlgorithm(kCCAlgorithmAES128),
+                    CCOptions(kCCOptionECBMode),
+                    keyPtr.baseAddress, 16,
+                    nil,
+                    inPtr.baseAddress, 16,
+                    outPtr.baseAddress, 16,
+                    &moved
+                )
+            }
+        }
+    }
+    guard status == kCCSuccess, moved == 16 else {
+        throw ToolError.invalid("AES-128-ECB failed with status \(status)")
+    }
+    return out
+}
+
+private func deriveGfpsSession(antiSpoofPriv: P256.KeyAgreement.PrivateKey) throws -> (aesKey: [UInt8], seekerPubXY64: [UInt8]) {
+    let seekerPriv = P256.KeyAgreement.PrivateKey()
+    let antiSpoofPub = antiSpoofPriv.publicKey
+    let shared = try seekerPriv.sharedSecretFromKeyAgreement(with: antiSpoofPub)
+    let checkShared = try antiSpoofPriv.sharedSecretFromKeyAgreement(with: seekerPriv.publicKey)
+    guard shared == checkShared else {
+        throw ToolError.invalid("ECDH P-256 shared secret self-check mismatch")
+    }
+    let sharedX = shared.withUnsafeBytes { [UInt8]($0) }
+    guard sharedX.count == 32 else {
+        throw ToolError.invalid("Unexpected P-256 shared secret length \(sharedX.count)")
+    }
+    let digest = Array(SHA256.hash(data: Data(sharedX)))
+    let aesKey = Array(digest[0..<16])
+    let x963 = [UInt8](seekerPriv.publicKey.x963Representation)
+    guard x963.count == 65, x963[0] == 0x04 else {
+        throw ToolError.invalid("Unexpected uncompressed P-256 public key representation")
+    }
+    return (aesKey, Array(x963[1..<65]))
+}
+
+private final class ClassicInquiryHelper: NSObject, IOBluetoothDeviceInquiryDelegate {
+    private let targetName: String
+    private var foundMac: [UInt8]?
+    private var done = false
+
+    init(targetName: String) {
+        self.targetName = targetName.lowercased()
+        super.init()
+    }
+
+    func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry!, device: IOBluetoothDevice!) {
+        guard let device else { return }
+        let devName = (device.name ?? "").lowercased()
+        if devName.contains(targetName), let addrStr = device.addressString,
+           let mac = try? parseProviderMac(addrStr) {
+            foundMac = mac
+            done = true
+            sender.stop()
+        }
+    }
+
+    func deviceInquiryComplete(_ sender: IOBluetoothDeviceInquiry!, error: IOReturn, aborted: Bool) {
+        done = true
+    }
+
+    func resolve(timeoutSeconds: TimeInterval = 3.0) -> [UInt8]? {
+        if let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] {
+            for dev in paired {
+                if (dev.name ?? "").lowercased().contains(targetName),
+                   let addrStr = dev.addressString,
+                   let mac = try? parseProviderMac(addrStr) {
+                    return mac
+                }
+            }
+        }
+        guard let inq = IOBluetoothDeviceInquiry(delegate: self) else { return nil }
+        inq.inquiryLength = 3
+        inq.updateNewDeviceNames = true
+        guard inq.start() == kIOReturnSuccess else { return nil }
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while !done && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        if !done { inq.stop() }
+        return foundMac
+    }
+}
+
+private final class GfpVerifier: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    private enum Stage {
+        case scanning
+        case connecting
+        case discoveringServices
+        case discoveringChars
+        case readingModelAndFw
+        case enablingNotifications
+        case awaitingKbpResponse
+        case awaitingPasskeyResponse
+        case awaitingAccountKeyWrite
+        case done
+    }
+
+    private let expectedModel: [UInt8]?
+    private let antiSpoofKey: P256.KeyAgreement.PrivateKey?
+    private var providerAddrBE: [UInt8]?
+    private var manager: CBCentralManager!
+    private var peripheral: CBPeripheral?
+    private var timer: Timer?
+    private var stage: Stage = .scanning
+
+    private var advFe2cBytes: [UInt8] = []
+    private var pendingServices = 0
+    private var modelChar: CBCharacteristic?
+    private var kbpChar: CBCharacteristic?
+    private var passkeyChar: CBCharacteristic?
+    private var accountKeyChar: CBCharacteristic?
+    private var fwRevChars: [CBCharacteristic] = []
+    private var readModelBytes: [UInt8]?
+    private var readFwStrings: [String] = []
+    private var pendingReads = 0
+    private var pendingNotifySubs = 0
+
+    private var aesKey: [UInt8] = []
+    private var seekerPubXY64: [UInt8] = []
+    private let testPasskeyBytes: [UInt8] = [0x07, 0xA1, 0x20] // 500000
+
+    init(expectedModel: [UInt8]?, antiSpoofKey: P256.KeyAgreement.PrivateKey?, providerAddrBE: [UInt8]?) {
+        self.expectedModel = expectedModel
+        self.antiSpoofKey = antiSpoofKey
+        self.providerAddrBE = providerAddrBE
+        super.init()
+        manager = CBCentralManager(delegate: self, queue: nil)
+        armTimeout(25, "waiting for Bluetooth")
+    }
+
+    private func fail(_ msg: String) -> Never {
+        fputs("Error: [GFP] \(msg)\n", stderr)
+        if let peripheral { manager.cancelPeripheralConnection(peripheral) }
+        exit(1)
+    }
+
+    private func armTimeout(_ seconds: TimeInterval, _ label: String) {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            self?.fail("Timed out \(label)")
+        }
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        switch central.state {
+        case .poweredOn:
+            print("[GFP] Scanning for 0xFE2C Google Fast Pair advertisement...")
+            central.scanForPeripherals(withServices: nil,
+                                       options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+            armTimeout(20, "scanning for 0xFE2C advertisement")
+        case .unauthorized: fail("Bluetooth permission is required")
+        case .poweredOff, .unsupported: fail("Bluetooth is unavailable")
+        default: break
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover p: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard stage == .scanning, peripheral == nil else { return }
+        guard let svcData = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data],
+              let fe2cData = svcData[gfpServiceUUID] else { return }
+        let fe2c = [UInt8](fe2cData)
+        guard !fe2c.isEmpty else { return }
+        if let expectedModel, fe2c.count == 3, fe2c != expectedModel {
+            return
+        }
+        let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? true
+        guard connectable else { return }
+
+        let txDbm = (advertisementData[CBAdvertisementDataTxPowerLevelKey] as? NSNumber)?.intValue
+        let localName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? (p.name ?? "unnamed")
+        let txStr = txDbm.map { "\($0) dBm" } ?? "n/a"
+        print("[GFP ADV] FE2C=0x\(hexString(fe2c)) (\(fe2c.count)B) rssi=\(RSSI.intValue) dBm txPower=\(txStr) connectable=yes name=\"\(localName)\"")
+        if let expectedModel, fe2c.count == 3 {
+            print("[GFP ADV] Discoverable 3-byte Model ID matches 0x\(hexString(expectedModel))")
+        }
+
+        advFe2cBytes = fe2c
+        peripheral = p
+        stage = .connecting
+        central.stopScan()
+        p.delegate = self
+        central.connect(p, options: nil)
+        armTimeout(15, "connecting to Fast Pair peripheral")
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
+        stage = .discoveringServices
+        p.discoverServices([gfpServiceUUID, disServiceUUID])
+        armTimeout(15, "discovering 0xFE2C & 0x180A services")
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        fail("Failed to connect: \(error?.localizedDescription ?? "unknown")")
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        guard stage != .done else { return }
+        fail("Disconnected during \(stage): \(error?.localizedDescription ?? "closed")")
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        guard error == nil, let services = p.services else {
+            fail("Service discovery failed: \(error?.localizedDescription ?? "no services")")
+        }
+        guard let fe2cSvc = services.first(where: { $0.uuid == gfpServiceUUID }) else {
+            fail("Primary Service 0xFE2C not found in GATT database")
+        }
+        stage = .discoveringChars
+        pendingServices = 1
+        p.discoverCharacteristics([gfpModelCharUUID, gfpKbpCharUUID, gfpPasskeyUUID, gfpAccountKeyUUID, fwRevCharUUID],
+                                  for: fe2cSvc)
+        if let disSvc = services.first(where: { $0.uuid == disServiceUUID }) {
+            pendingServices += 1
+            p.discoverCharacteristics([fwRevCharUUID], for: disSvc)
+        }
+        armTimeout(15, "discovering GFPS characteristics")
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard error == nil else {
+            fail("Characteristic discovery failed on \(service.uuid): \(error!.localizedDescription)")
+        }
+        for ch in service.characteristics ?? [] {
+            switch ch.uuid {
+            case gfpModelCharUUID:  modelChar = ch
+            case gfpKbpCharUUID:    kbpChar = ch
+            case gfpPasskeyUUID:    passkeyChar = ch
+            case gfpAccountKeyUUID: accountKeyChar = ch
+            case fwRevCharUUID:     fwRevChars.append(ch)
+            default: break
+            }
+        }
+        pendingServices -= 1
+        guard pendingServices == 0 else { return }
+
+        guard let modelChar, let kbpChar, let passkeyChar, let accountKeyChar else {
+            fail("Missing required GFPS characteristics (FE2C1233..FE2C1236)")
+        }
+        _ = (passkeyChar, accountKeyChar, kbpChar)
+        guard !fwRevChars.isEmpty else {
+            fail("Missing Firmware Revision (0x2A26) characteristic")
+        }
+
+        stage = .readingModelAndFw
+        pendingReads = 1 + fwRevChars.count
+        p.readValue(for: modelChar)
+        for fwCh in fwRevChars {
+            p.readValue(for: fwCh)
+        }
+        armTimeout(15, "reading FE2C1233 Model ID and 0x2A26 Firmware Revision")
+    }
+
+    private func startNotificationsAndHandshake(_ p: CBPeripheral) {
+        guard let kbpChar else { fail("Missing FE2C1234 characteristic") }
+        stage = .enablingNotifications
+        pendingNotifySubs = 1
+        p.setNotifyValue(true, for: kbpChar)
+        if antiSpoofKey != nil, let passkeyChar {
+            pendingNotifySubs += 1
+            p.setNotifyValue(true, for: passkeyChar)
+        }
+        armTimeout(15, "subscribing to GFPS notifications")
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard error == nil, characteristic.isNotifying else {
+            fail("CCCD subscribe failed on \(characteristic.uuid): \(error?.localizedDescription ?? "not notifying")")
+        }
+        pendingNotifySubs -= 1
+        guard pendingNotifySubs == 0 else { return }
+        print("[GFP GATT] Subscribed to FE2C1234 Key-Based Pairing notifications")
+
+        guard let antiSpoofKey else {
+            stage = .done
+            timer?.invalidate()
+            manager.cancelPeripheralConnection(p)
+            print("GFP_VERIFY PASS (0xFE2C adv + GATT Model ID + 0x2A26 FW Rev + KBP CCCD verified)")
+            exit(0)
+        }
+
+        if providerAddrBE == nil {
+            print("[GFP] Resolving headset BR/EDR MAC via IOBluetooth for KBP verification...")
+            providerAddrBE = ClassicInquiryHelper(targetName: p.name ?? "S40-OpenFW").resolve(timeoutSeconds: 3.0)
+        }
+        guard let targetAddr = providerAddrBE else {
+            fail("Could not auto-resolve Provider BR/EDR MAC via IOBluetooth (macOS CoreBluetooth redacts BLE RPAs); re-run with --provider-addr AA:BB:CC:DD:EE:FF")
+        }
+        print("[GFP KBP] Using Provider target address \(hexString(targetAddr, sep: ":"))")
+
+        do {
+            let derived = try deriveGfpsSession(antiSpoofPriv: antiSpoofKey)
+            aesKey = derived.aesKey
+            seekerPubXY64 = derived.seekerPubXY64
+
+            var plain: [UInt8] = [0x00, 0x00] // Key-Based Pairing Request
+            plain += targetAddr
+            for i in 0..<8 { plain.append(UInt8.random(in: 0...255) ^ UInt8(i)) }
+            let enc16 = try aes128ECB(encrypt: true, key: aesKey, block: plain)
+            let pkt80 = Data(enc16 + seekerPubXY64)
+            guard let kbpChar else { fail("Missing KBP characteristic") }
+            stage = .awaitingKbpResponse
+            p.writeValue(pkt80, for: kbpChar, type: .withResponse)
+            armTimeout(15, "awaiting FE2C1234 Key-Based Pairing encrypted response")
+        } catch {
+            fail("ECDH/AES setup failed: \(error)")
+        }
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard error == nil, let val = characteristic.value else {
+            fail("Read/notify failed on \(characteristic.uuid): \(error?.localizedDescription ?? "nil value")")
+        }
+        let bytes = [UInt8](val)
+
+        if stage == .readingModelAndFw {
+            if characteristic.uuid == gfpModelCharUUID {
+                guard bytes.count == 3, (bytes[0] | bytes[1] | bytes[2]) != 0 else {
+                    fail("Invalid FE2C1233 Model ID length/value: 0x\(hexString(bytes))")
+                }
+                if let expectedModel, bytes != expectedModel {
+                    fail("GATT FE2C1233 Model ID 0x\(hexString(bytes)) != expected 0x\(hexString(expectedModel))")
+                }
+                if advFe2cBytes.count == 3, bytes != advFe2cBytes {
+                    fail("GATT FE2C1233 Model ID 0x\(hexString(bytes)) != advertised 0x\(hexString(advFe2cBytes))")
+                }
+                readModelBytes = bytes
+                print("[GFP GATT] FE2C1233 Model ID = 0x\(hexString(bytes)) (OK)")
+            } else if characteristic.uuid == fwRevCharUUID {
+                let s = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
+                guard !s.isEmpty else { fail("Empty 0x2A26 Firmware Revision") }
+                readFwStrings.append("\(characteristic.service?.uuid.uuidString ?? "?"): \"\(s)\"")
+            }
+            pendingReads -= 1
+            if pendingReads == 0 {
+                guard readModelBytes != nil, !readFwStrings.isEmpty else {
+                    fail("Incomplete Model ID / Firmware Revision reads")
+                }
+                print("[GFP GATT] 0x2A26 Firmware Revision = \(readFwStrings.joined(separator: ", ")) (OK)")
+                startNotificationsAndHandshake(p)
+            }
+            return
+        }
+
+        if stage == .awaitingKbpResponse && characteristic.uuid == gfpKbpCharUUID {
+            guard bytes.count == 16 else {
+                fail("Expected 16-byte FE2C1234 KBP notification, got \(bytes.count)B")
+            }
+            do {
+                let dec = try aes128ECB(encrypt: false, key: aesKey, block: bytes)
+                guard dec[0] == 0x01 else {
+                    fail("Expected KBP response type 0x01, got 0x\(String(format: "%02x", dec[0]))")
+                }
+                let brEdrMac = Array(dec[1..<7])
+                guard brEdrMac.contains(where: { $0 != 0 }) else {
+                    fail("Provider returned all-zero BR/EDR MAC in KBP response")
+                }
+                print("[GFP KBP] Verified encrypted KBP response (0x01): Provider BR/EDR MAC = \(hexString(brEdrMac, sep: ":"))")
+
+                var pkPlain: [UInt8] = [0x02] + testPasskeyBytes
+                for _ in 0..<12 { pkPlain.append(UInt8.random(in: 0...255)) }
+                let pkEnc = try aes128ECB(encrypt: true, key: aesKey, block: pkPlain)
+                guard let passkeyChar else { fail("Missing FE2C1235 Passkey characteristic") }
+                stage = .awaitingPasskeyResponse
+                p.writeValue(Data(pkEnc), for: passkeyChar, type: .withResponse)
+                armTimeout(15, "awaiting FE2C1235 Passkey encrypted response")
+            } catch {
+                fail("KBP decrypt failed: \(error)")
+            }
+            return
+        }
+
+        if stage == .awaitingPasskeyResponse && characteristic.uuid == gfpPasskeyUUID {
+            guard bytes.count == 16 else {
+                fail("Expected 16-byte FE2C1235 Passkey notification, got \(bytes.count)B")
+            }
+            do {
+                let dec = try aes128ECB(encrypt: false, key: aesKey, block: bytes)
+                guard dec[0] == 0x03, Array(dec[1..<4]) == testPasskeyBytes else {
+                    fail("Passkey echo mismatch: got type=0x\(String(format: "%02x", dec[0])) pk=0x\(hexString(dec[1..<4]))")
+                }
+                print("[GFP PK] Verified encrypted Provider Passkey response (0x03, passkey=500000)")
+
+                var acctPlain: [UInt8] = [0x04]
+                for _ in 0..<15 { acctPlain.append(UInt8.random(in: 0...255)) }
+                let acctEnc = try aes128ECB(encrypt: true, key: aesKey, block: acctPlain)
+                guard let accountKeyChar else { fail("Missing FE2C1236 Account Key characteristic") }
+                stage = .awaitingAccountKeyWrite
+                p.writeValue(Data(acctEnc), for: accountKeyChar, type: .withResponse)
+                armTimeout(15, "writing FE2C1236 Account Key")
+            } catch {
+                fail("Passkey decrypt/AccountKey encrypt failed: \(error)")
+            }
+        }
+    }
+
+    func peripheral(_ p: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        if let error {
+            fail("GATT write failed on \(characteristic.uuid): \(error.localizedDescription)")
+        }
+        if stage == .awaitingAccountKeyWrite && characteristic.uuid == gfpAccountKeyUUID {
+            print("[GFP AK] Provisioned encrypted 16-byte Account Key (0x04) on FE2C1236")
+            stage = .done
+            timer?.invalidate()
+            manager.cancelPeripheralConnection(p)
+            print("GFP_VERIFY PASS (full ECDH P-256 + AES-128 KBP + Passkey + Account Key verified)")
+            exit(0)
+        }
+    }
+}
+
+private func runGfpCryptoSelfTest() throws {
+    let priv = P256.KeyAgreement.PrivateKey()
+    let b64 = priv.rawRepresentation.base64EncodedString()
+    let parsed = try parseGfpPrivateKey(b64)
+    let session = try deriveGfpsSession(antiSpoofPriv: parsed)
+    guard session.aesKey.count == 16, session.seekerPubXY64.count == 64 else {
+        throw ToolError.invalid("Invalid derived GFPS session lengths")
+    }
+    let plain: [UInt8] = [0x00, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 1, 2, 3, 4, 5, 6, 7, 8]
+    let enc = try aes128ECB(encrypt: true, key: session.aesKey, block: plain)
+    let dec = try aes128ECB(encrypt: false, key: session.aesKey, block: enc)
+    guard dec == plain else { throw ToolError.invalid("AES-128-ECB round-trip mismatch") }
+    print("GFP_CRYPTO_SELFTEST PASS")
+}
+
 private func run() throws {
     var upload = false
     var verifyOnly = false
     var smartAncCheck = false
+    var gfpVerify = false
+    var gfpSelfTest = false
+    var gfpModelStr: String?
+    var gfpKeyStr: String?
+    var gfpProviderAddrStr: String?
     var imagePath: String?
     var keyPath = "build-br50/s40_ota_trusted_key.h"
     var args = Array(CommandLine.arguments.dropFirst()).makeIterator()
@@ -527,16 +1042,44 @@ private func run() throws {
         case "--upload": upload = true
         case "--verify": verifyOnly = true
         case "--smart-anc-check": smartAncCheck = true
+        case "--gfp-verify": gfpVerify = true
+        case "--gfp-self-test": gfpSelfTest = true
+        case "--model":
+            guard let value = args.next() else { throw ToolError.invalid("Missing --model <6-HEX>") }
+            gfpModelStr = value
+        case "--fp-key":
+            guard let value = args.next() else { throw ToolError.invalid("Missing --fp-key <BASE64|64-HEX>") }
+            gfpKeyStr = value
+        case "--provider-addr":
+            guard let value = args.next() else { throw ToolError.invalid("Missing --provider-addr <MAC>") }
+            gfpProviderAddrStr = value
         case "--public-key":
             guard let value = args.next() else { throw ToolError.invalid("Missing public key header path") }
             keyPath = value
         case "--help":
-            print("Usage: ble_ota [--verify | --upload | --smart-anc-check] [--public-key HEADER] [IMAGE.s40ota]")
+            print("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify [--model HEX] [--fp-key KEY] [--provider-addr MAC]] [--public-key HEADER] [IMAGE.s40ota]")
             return
         default:
-            guard !arg.hasPrefix("-"), imagePath == nil else { throw ToolError.invalid("Unexpected argument") }
+            guard !arg.hasPrefix("-"), imagePath == nil else { throw ToolError.invalid("Unexpected argument: \(arg)") }
             imagePath = arg
         }
+    }
+    if gfpSelfTest {
+        try runGfpCryptoSelfTest()
+        return
+    }
+    if gfpVerify {
+        guard !upload, !verifyOnly, !smartAncCheck else {
+            throw ToolError.invalid("Cannot combine --gfp-verify with OTA or --smart-anc-check flags")
+        }
+        let expectedModel = try gfpModelStr.map(parseGfpModelId)
+        let antiSpoofKey = try gfpKeyStr.map(parseGfpPrivateKey)
+        let providerAddr = try gfpProviderAddrStr.map(parseProviderMac)
+        let verifier = GfpVerifier(expectedModel: expectedModel,
+                                   antiSpoofKey: antiSpoofKey,
+                                   providerAddrBE: providerAddr)
+        withExtendedLifetime(verifier) { RunLoop.main.run() }
+        return
     }
     if smartAncCheck {
         guard !upload, !verifyOnly else {
@@ -547,7 +1090,7 @@ private func run() throws {
         return
     }
     guard !(upload && verifyOnly), let imagePath else {
-        throw ToolError.invalid("Usage: ble_ota [--verify | --upload | --smart-anc-check] [--public-key HEADER] [IMAGE.s40ota]")
+        throw ToolError.invalid("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify] [--public-key HEADER] [IMAGE.s40ota]")
     }
     let image = try Image(path: imagePath, publicHeader: keyPath)
     if verifyOnly { return }

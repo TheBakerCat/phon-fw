@@ -8,6 +8,9 @@
 
 #define S40_FLASH_BANK1_BASE            0x00001000u
 #define S40_FLASH_BANK1_PAYLOAD_ADDR    0x00001020u
+/* 8 KiB (2 x 4 KiB) ping-pong KV store in the unused gap between Bank 1 max & Bank 2 */
+#define S40_FLASH_KV_SECTOR_A_ADDR      0x000F9000u
+#define S40_FLASH_KV_SECTOR_B_ADDR      0x000FA000u
 #define S40_FLASH_BANK2_BASE            0x000FB000u
 #define S40_FLASH_BANK2_PAYLOAD_ADDR    0x000FB020u
 #define S40_FLASH_BANK_HDR_SIZE         0x00000020u
@@ -21,8 +24,12 @@
 #define S40_FLASH_ANCIF1_ADDR           0x001FE100u
 #define S40_FLASH_KEY_MAC_ADDR          0x001FF000u
 
-_Static_assert(S40_FLASH_BANK1_PAYLOAD_ADDR + S40_FLASH_BANK_MAX_PAYLOAD <= S40_FLASH_BANK2_BASE,
-               "Bank 1 payload must stop before bank 2");
+_Static_assert(S40_FLASH_BANK1_PAYLOAD_ADDR + S40_FLASH_BANK_MAX_PAYLOAD <= S40_FLASH_KV_SECTOR_A_ADDR,
+               "Bank 1 payload must stop before KV sector A");
+_Static_assert(S40_FLASH_KV_SECTOR_A_ADDR + S40_FLASH_SECTOR_SIZE == S40_FLASH_KV_SECTOR_B_ADDR,
+               "KV sector A must immediately precede KV sector B");
+_Static_assert(S40_FLASH_KV_SECTOR_B_ADDR + S40_FLASH_SECTOR_SIZE == S40_FLASH_BANK2_BASE,
+               "KV sector B must stop before bank 2");
 _Static_assert(S40_FLASH_BANK2_PAYLOAD_ADDR + S40_FLASH_BANK_MAX_PAYLOAD <= S40_FLASH_TENTATIVE_META_ADDR,
                "Bank 2 payload must stop before the tentative boot sector");
 _Static_assert(S40_FLASH_TENTATIVE_META_ADDR + S40_FLASH_SECTOR_SIZE == S40_FLASH_CRASH_SECTOR_ADDR,
