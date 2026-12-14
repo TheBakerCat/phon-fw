@@ -44,9 +44,18 @@ include(cmake/s40_package.cmake)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # Shared Wire Protocol Submodule (deps/phon-proto)
-set(PHON_PROTO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(PHON_PROTO_INSTALL OFF CACHE BOOL "" FORCE)
-add_subdirectory(deps/phon-proto)
+if(S40_TARGET_PI32V2)
+    # Bare-metal C11/ASM target: expose header-only phon::proto directly without
+    # triggering a C++ compiler probe inside deps/phon-proto/CMakeLists.txt.
+    add_library(phon_proto INTERFACE)
+    add_library(phon::proto ALIAS phon_proto)
+    target_include_directories(phon_proto INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/deps/phon-proto/include")
+    target_compile_features(phon_proto INTERFACE c_std_11)
+else()
+    set(PHON_PROTO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(PHON_PROTO_INSTALL OFF CACHE BOOL "" FORCE)
+    add_subdirectory(deps/phon-proto)
+endif()
 
 # ---------------------------------------------------------------------------
 # Layer 1 — Platform (pure C11 HAL contract + common_util + silicon/sim backend)
