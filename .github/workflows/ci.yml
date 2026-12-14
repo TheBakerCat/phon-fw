@@ -13,6 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15]
+        board: [phon_s40, generic_br28]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +38,9 @@ jobs:
           if [ "${RUNNER_OS}" = "Linux" ]; then
             sudo sysctl -w vm.mmap_rnd_bits=28 2>/dev/null || true
           fi
-          make test
+          cmake -S . -B "build-host-${{ matrix.board }}" -GNinja -DPHON_BOARD="${{ matrix.board }}"
+          cmake --build "build-host-${{ matrix.board }}"
+          ctest --test-dir "build-host-${{ matrix.board }}" --output-on-failure --parallel 4
 
       - name: Python tool syntax and fuzz checks
         run: |

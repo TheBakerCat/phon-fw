@@ -32,18 +32,27 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0
         run: |
           sudo sysctl -w vm.mmap_rnd_bits=28 2>/dev/null || true
-          make test
+          for board in phon_s40 generic_br28; do
+            make test PHON_BOARD="$board" HOST_BUILD_DIR="build-host-${board}"
+          done
           python3 -m py_compile tools/*.py tests/*.py
           python3 -m unittest discover -s tests -p "test_*.py" -v
 
-  build-s40-firmware:
+  build-firmware:
     needs: verify-host
     runs-on: ubuntu-latest
-    env:
-      JIELI_SDK_REPO: https://gitlab.zh-jieli.com/ai_test/jl708n.git
-      JIELI_SDK_COMMIT: 3f47346bf098a499575980359fbff87a326b2343
-      DEFAULT_BASE_UFW_URL: https://ls-app-file.haylou.com/deviceProjectHeadset/update_s40_1030.ufw
-      DEFAULT_BASE_UFW_SHA256: af3d0f9e6abe6c05d72fdf1bc2e6c3175ee607bd07311ceaaeca88da2a59b92c
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: phon_s40
+            slug: s40
+            soc: br50
+            sdk_repo: https://gitlab.zh-jieli.com/ai_test/jl708n.git
+            sdk_commit: 3f47346bf098a499575980359fbff87a326b2343
+            base_ufw_url: https://ls-app-file.haylou.com/deviceProjectHeadset/update_s40_1030.ufw
+            base_ufw_sha256: af3d0f9e6abe6c05d72fdf1bc2e6c3175ee607bd07311ceaaeca88da2a59b92c
+            elf_name: phon-fw-jl708n
     steps:
       - name: Validate required OTA signing key secret
         env:
@@ -106,83 +115,99 @@ jobs:
         run: |
           PI32V2_CACHE_DIR="${{ runner.temp }}/toolchain" bash tools/setup_toolchain.sh --no-docker
 
-      - name: Cache JieLi JL708N SDK
+      - name: Cache JieLi SDK (${{ matrix.soc }})
         id: cache-sdk
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/jieli-jl708n/SDK
-          key: jieli-jl708n-sdk-${{ env.JIELI_SDK_COMMIT }}
+          path: ${{ runner.temp }}/jieli-${{ matrix.soc }}/SDK
+          key: jieli-${{ matrix.soc }}-sdk-${{ matrix.sdk_commit }}
 
-      - name: Fetch pinned JieLi JL708N SDK
+      - name: Fetch pinned JieLi SDK (${{ matrix.soc }})
         if: steps.cache-sdk.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "${{ runner.temp }}/jieli-jl708n"
-          git -C "${{ runner.temp }}/jieli-jl708n" init
-          git -C "${{ runner.temp }}/jieli-jl708n" remote add origin "${JIELI_SDK_REPO}"
-          git -C "${{ runner.temp }}/jieli-jl708n" fetch --depth 1 origin "${JIELI_SDK_COMMIT}"
-          git -C "${{ runner.temp }}/jieli-jl708n" checkout FETCH_HEAD
+          mkdir -p "${{ runner.temp }}/jieli-${{ matrix.soc }}"
+          git -C "${{ runner.temp }}/jieli-${{ matrix.soc }}" init
+          git -C "${{ runner.temp }}/jieli-${{ matrix.soc }}" remote add origin "${{ matrix.sdk_repo }}"
+          git -C "${{ runner.temp }}/jieli-${{ matrix.soc }}" fetch --depth 1 origin "${{ matrix.sdk_commit }}"
+          git -C "${{ runner.temp }}/jieli-${{ matrix.soc }}" checkout FETCH_HEAD
 
-      - name: Download and verify base S40 UFW template
+      - name: Download and verify base UFW template (${{ matrix.board }})
+        if: matrix.base_ufw_url != ''
         env:
           CUSTOM_BASE_UFW_URL: ${{ secrets.PHON_BASE_UFW_URL }}
           CUSTOM_BASE_UFW_SHA256: ${{ secrets.PHON_BASE_UFW_SHA256 }}
         run: |
           set -euo pipefail
-          URL="${CUSTOM_BASE_UFW_URL:-$DEFAULT_BASE_UFW_URL}"
-          EXPECTED_SHA="${CUSTOM_BASE_UFW_SHA256:-$DEFAULT_BASE_UFW_SHA256}"
-          OUT="${{ runner.temp }}/base_s40.ufw"
+          URL="${{ matrix.base_ufw_url }}"
+          EXPECTED_SHA="${{ matrix.base_ufw_sha256 }}"
+          if [ "${{ matrix.board }}" = "phon_s40" ] && [ -n "${CUSTOM_BASE_UFW_URL:-}" ]; then
+            URL="${CUSTOM_BASE_UFW_URL}"
+            EXPECTED_SHA="${CUSTOM_BASE_UFW_SHA256:-$EXPECTED_SHA}"
+          fi
+          OUT="${{ runner.temp }}/base_${{ matrix.slug }}.ufw"
           curl -fsSL "$URL" -o "$OUT"
           ACTUAL_SHA="$(sha256sum "$OUT" | awk '{print $1}')"
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::Base UFW SHA-256 mismatch: got $ACTUAL_SHA, expected $EXPECTED_SHA"
+            echo "::error::Base UFW SHA-256 mismatch for ${{ matrix.board }}: got $ACTUAL_SHA, expected $EXPECTED_SHA"
             exit 1
           fi
-          echo "Verified base S40 UFW template ($ACTUAL_SHA)"
+          echo "Verified base ${{ matrix.board }} UFW template ($ACTUAL_SHA)"
 
-      - name: Build Phon S40 (JL7083F6 / br50) ELF, UFW, and PHONOTA
+      - name: Build ${{ matrix.board }} (${{ matrix.soc }}) ELF, UFW, and PHONOTA
         run: |
           set -euo pipefail
           ulimit -n 65536 2>/dev/null || true
           export PHON_TOOLCHAIN_DIR="${{ runner.temp }}/toolchain/jieli/pi32v2"
-          export PHON_BASE_UFW="${{ runner.temp }}/base_s40.ufw"
+          export PHON_BASE_UFW="${{ runner.temp }}/base_${{ matrix.slug }}.ufw"
           export PHON_OTA_KEY_FILE="${{ runner.temp }}/ota-release.key"
           export PHON_FW_VERSION="${{ steps.meta.outputs.version }}"
-          export JIELI_BR50_SDK_DIR="${{ runner.temp }}/jieli-jl708n/SDK"
-          cmake -S . -B build-br50 -GNinja \
-            -DS40_TARGET_BR50=ON \
-            -DS40_LDAC_BENCH=ON \
-            -DS40_AUDIO_TRACE=OFF \
+          SDK_DIR="${{ runner.temp }}/jieli-${{ matrix.soc }}/SDK"
+          SOC_UPPER="$(echo "${{ matrix.soc }}" | tr '[:lower:]' '[:upper:]')"
+          cmake -S . -B "build-${{ matrix.soc }}" -GNinja \
+            -DPHON_BOARD="${{ matrix.board }}" \
+            -DPHON_TARGET_${SOC_UPPER}=ON \
+            -DPHON_LDAC_BENCH=ON \
+            -DPHON_AUDIO_TRACE=OFF \
             -DPHON_FW_VERSION="${{ steps.meta.outputs.version }}" \
             -DCMAKE_TOOLCHAIN_FILE=cmake/pi32v2-toolchain.cmake \
-            -DJIELI_BR50_SDK_DIR="${JIELI_BR50_SDK_DIR}"
-          cmake --build build-br50
+            "-DJIELI_${SOC_UPPER}_SDK_DIR=${SDK_DIR}"
+          cmake --build "build-${{ matrix.soc }}"
 
-      - name: Verify UFW, P-256 PHONOTA signature, and linker invariants
+      - name: Verify UFW, P-256 PHONOTA signature, and linker invariants (${{ matrix.board }})
         run: |
           set -euo pipefail
+          BUILD_DIR="build-${{ matrix.soc }}"
           KEY_FILE="${{ runner.temp }}/ota-release.key"
-          python3 tools/verify_phon_ufw.py --signing-key-file "$KEY_FILE" build-br50/phon_s40.ufw
-          python3 - <<'PY'
-          import pathlib, re
-          text = pathlib.Path("build-br50/phon-fw-jl708n.map").read_text(errors="replace")
-          m = re.search(r"0x([0-9a-fA-F]+)\s+_MALLOC_SIZE\b", text)
-          assert m, "_MALLOC_SIZE symbol not found in linker map"
-          malloc_size = int(m.group(1), 16)
-          print(f"_MALLOC_SIZE = 0x{malloc_size:x} ({malloc_size} B)")
-          assert malloc_size >= 225280, f"_MALLOC_SIZE too small: {malloc_size} < 225280"
-          assert "gptimer.c.o" not in text, "Unexpected gptimer.c.o linked in BR50 firmware"
-          PY
+          test -f "${BUILD_DIR}/phon_ota_trusted_key.h"
+          python3 tools/verify_phon_ufw.py --board "${{ matrix.board }}" --signing-key-file "$KEY_FILE" "${BUILD_DIR}/${{ matrix.board }}.ufw"
+          if [ "${{ matrix.soc }}" = "br50" ]; then
+            python3 - <<'PY'
+            import os, pathlib, re
+            map_path = pathlib.Path(f"build-{os.environ['SOC']}/{os.environ['ELF_NAME']}.map")
+            text = map_path.read_text(errors="replace")
+            m = re.search(r"0x([0-9a-fA-F]+)\s+_MALLOC_SIZE\b", text)
+            assert m, "_MALLOC_SIZE symbol not found in linker map"
+            malloc_size = int(m.group(1), 16)
+            print(f"_MALLOC_SIZE = 0x{malloc_size:x} ({malloc_size} B)")
+            assert malloc_size >= 225280, f"_MALLOC_SIZE too small: {malloc_size} < 225280"
+            assert "gptimer.c.o" not in text, "Unexpected gptimer.c.o linked in BR50 firmware"
+            PY
+          fi
+        env:
+          SOC: ${{ matrix.soc }}
+          ELF_NAME: ${{ matrix.elf_name }}
 
-      - name: Stage release artifacts and SHA-256 checksums
+      - name: Stage release artifacts and SHA-256 checksums (${{ matrix.board }})
         run: |
           set -euo pipefail
+          BUILD_DIR="build-${{ matrix.soc }}"
           VER="${{ steps.meta.outputs.version }}"
           KEY_FILE="${{ runner.temp }}/ota-release.key"
           mkdir -p dist
-          cp build-br50/phon_s40.ufw "dist/phon-s40-${VER}.ufw"
-          cp build-br50/phon_s40.phonota "dist/phon-s40-${VER}.phonota"
-          cp build-br50/phon-fw-jl708n.elf "dist/phon-fw-jl708n-${VER}.elf"
-          python3 tools/pack_phon_fw.py --signing-key-file "$KEY_FILE" --print-pubkey > "dist/phon-s40-${VER}-ota-pubkey.hex"
+          cp "${BUILD_DIR}/${{ matrix.board }}.ufw" "dist/phon-${{ matrix.slug }}-${VER}.ufw"
+          cp "${BUILD_DIR}/${{ matrix.board }}.phonota" "dist/phon-${{ matrix.slug }}-${VER}.phonota"
+          cp "${BUILD_DIR}/${{ matrix.elf_name }}.elf" "dist/${{ matrix.elf_name }}-${VER}.elf"
+          python3 tools/pack_phon_fw.py --signing-key-file "$KEY_FILE" --print-pubkey > "dist/phon-${{ matrix.slug }}-${VER}-ota-pubkey.hex"
           (cd dist && sha256sum * > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
@@ -190,25 +215,43 @@ jobs:
         if: always()
         run: rm -f "${{ runner.temp }}/ota-release.key"
 
-      - name: Upload firmware build artifacts
+      - name: Upload firmware build artifacts (${{ matrix.board }})
         uses: actions/upload-artifact@v4
         with:
-          name: phon-fw-s40-${{ steps.meta.outputs.version }}
+          name: phon-fw-${{ matrix.slug }}-${{ steps.meta.outputs.version }}
           path: dist/*
 
-      - name: Extract release notes from tag
-        if: startsWith(github.ref, 'refs/tags/v')
+  publish-release:
+    needs: build-firmware
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download staged board artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: phon-fw-*
+          merge-multiple: true
+          path: dist
+
+      - name: Build combined SHA-256 checksums
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
+          set -euo pipefail
+          (cd dist && rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Extract release notes from tag
+        run: |
+          TAG="${GITHUB_REF_NAME}"
           git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
           git tag -l --format='%(contents)' "${TAG}" > release-notes.md
           if [ ! -s release-notes.md ]; then
-            echo "## Phon S40 Firmware ${TAG}" > release-notes.md
+            echo "## Phon Firmware ${TAG}" > release-notes.md
           fi
           cat release-notes.md
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*

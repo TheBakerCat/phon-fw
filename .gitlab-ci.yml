@@ -42,7 +42,10 @@ test:
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends clang libclang-rt-14-dev cmake make ninja-build python3
   script:
-    - CC=clang ASAN_OPTIONS=detect_leaks=0 make test
+    - |
+      for board in phon_s40 generic_br28; do
+        CC=clang ASAN_OPTIONS=detect_leaks=0 make test PHON_BOARD="$board" HOST_BUILD_DIR="build-host-${board}"
+      done
     - python3 -m py_compile tools/*.py tests/*.py
 
 verify-image:

@@ -29,5 +29,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /opt/phon-fw
 COPY --from=builder /src/tools ./tools
-COPY --from=builder /src/assets ./assets
+COPY --from=builder /src/boards ./boards
 COPY --from=builder /build/tests ./tests
