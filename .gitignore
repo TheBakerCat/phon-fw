@@ -22,12 +22,13 @@ build.ninja
 *.ld.gen
 *.ufw
 *.fw
-*.s40ota
+*.phonota
 *.ota
 *.bin
 !assets/stream.bin
 
-# Python & OS scratch artifacts
+# Ephemeral keys, Python & OS scratch artifacts
+*.key
 __pycache__/
 *.py[cod]
 .pytest_cache/
