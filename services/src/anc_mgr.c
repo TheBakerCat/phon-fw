@@ -11,6 +11,7 @@
 #include "s40/services/anc_mgr.h"
 #include "s40/services/ota_dualbank.h"
 #include "s40/services/smart_anc.h"
+#include "s40/services/touch_mgr.h"
 #include "s40/bsp/board_pins.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/flash.h"
@@ -54,7 +55,7 @@ static s40_anc_state_t g_anc = {
     .initialized       = false,
     .mode              = S40_ANC_OFF,
     .depth             = S40_ANC_DEPTH_DEEP,
-    .wind_noise_cancel = false,
+    .wind_noise_cancel = true,
     .fade_gain_q14     = S40_ANC_GAIN_Q14_OFF
 };
 
@@ -126,7 +127,7 @@ int s40_anc_mgr_init(void)
 {
     g_anc.mode              = S40_ANC_OFF;
     g_anc.depth             = S40_ANC_DEPTH_DEEP;
-    g_anc.wind_noise_cancel = false;
+    g_anc.wind_noise_cancel = true;
     g_anc.fade_gain_q14     = S40_ANC_GAIN_Q14_OFF;
 
     g_anc.initialized = true;
@@ -236,19 +237,22 @@ int s40_anc_set_mode_raw(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_n
 
     g_anc.mode              = mode;
     g_anc.depth             = depth;
-    g_anc.wind_noise_cancel = (mode != S40_ANC_OFF) ? wind_noise_cancel : false;
+    if (mode != S40_ANC_OFF) { g_anc.wind_noise_cancel = wind_noise_cancel; }
     g_anc.fade_gain_q14     = target_q14;
     return S40_OK;
 }
 
 int s40_anc_set_mode(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise_cancel)
 {
+    s40_touch_mgr_cancel_palm(false);
     int rc = s40_anc_set_mode_raw(mode, depth, wind_noise_cancel);
     if (rc == S40_OK) {
         s40_smart_anc_on_anc_mode_changed((uint8_t)mode, g_anc.wind_noise_cancel);
     }
     return rc;
 }
+
+void s40_anc_sync_wind_flag(bool enabled) { g_anc.wind_noise_cancel = enabled; }
 
 s40_anc_mode_t s40_anc_get_mode(void) { return g_anc.mode; }
 s40_anc_depth_t s40_anc_get_depth(void) { return g_anc.depth; }

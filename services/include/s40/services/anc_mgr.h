@@ -25,9 +25,9 @@ extern "C" {
 #define S40_ANCIF1_FLASH_MAX_BYTES      3840u
 
 #define S40_ANC_GAIN_Q14_OFF            0x0000u
-#define S40_ANC_GAIN_Q14_MILD           0x1000u
-#define S40_ANC_GAIN_Q14_MODERATE       0x2000u
-#define S40_ANC_GAIN_Q14_DEEP           0x4000u
+#define S40_ANC_GAIN_Q14_MILD           0x2000u /* 8192 (50%) */
+#define S40_ANC_GAIN_Q14_MODERATE       0x3000u /* 12288 (75%) */
+#define S40_ANC_GAIN_Q14_DEEP           0x4000u /* 16384 (100%) */
 
 typedef enum {
     S40_ANC_OFF          = 0,
@@ -62,6 +62,7 @@ int s40_anc_check_coeff_layout(const uint8_t *payload, size_t len, s40_anc_coeff
 
 int s40_anc_set_mode(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise_cancel);
 int s40_anc_set_mode_raw(s40_anc_mode_t mode, s40_anc_depth_t depth, bool wind_noise_cancel);
+void s40_anc_sync_wind_flag(bool enabled);
 s40_anc_mode_t s40_anc_get_mode(void);
 s40_anc_depth_t s40_anc_get_depth(void);
 bool s40_anc_get_wind_noise_cancel(void);

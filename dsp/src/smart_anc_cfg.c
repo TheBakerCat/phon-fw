@@ -26,14 +26,14 @@ void s40_smart_anc_dsp_cfg_defaults(s40_smart_anc_cfg_t *cfg)
     cfg->quiet_room_mode      = S40_QR_AUTO;
     cfg->manual_ff_q14        = 16384u;
     cfg->manual_fb_q14        = 16384u;
-    cfg->quiet_min_fb_pct     = 35u;
+    cfg->quiet_min_fb_pct     = 55u;
     cfg->wind_mode            = S40_WIND_AUTO;
     cfg->wind_sens            = 50u;
     cfg->hood_mode            = S40_HOOD_AUTO;
     cfg->hood_sens            = 50u;
-    cfg->anti_shock_en        = 1u;
+    cfg->anti_shock_en        = 0u;
     cfg->anti_shock_sens      = 50u;
-    cfg->hum_en               = 1u;
+    cfg->hum_en               = 0u;
     cfg->hum_interval_ms      = 150u;
     cfg->hum_max_boost_db_x10 = 40u;
     cfg->hum_q_x10            = 60u;
@@ -75,7 +75,9 @@ void s40_smart_anc_dsp_init(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *
     s40_smart_anc_cfg_t def;
     s40_smart_anc_dsp_cfg_defaults(&def);
     s40_smart_anc_dsp_set_cfg(st, (cfg != NULL) ? cfg : &def);
-    st->qr_fb_scale = 1.0f;
+    st->qr_fb_scale       = 1.0f;
+    st->trans_fb_ff_ratio = 1.50f;
+    st->speak_hold_score  = 0.0f;
 
     static const s40_peq_band_t specs[8] = {
         {1u, S40_BIQUAD_LPF,  200.0f, 0.70710678f, 0.0f},
@@ -93,6 +95,12 @@ void s40_smart_anc_dsp_init(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *
     st->last_out.hum_q = (float)st->cfg.hum_q_x10 * 0.1f;
 }
 
+void s40_smart_anc_dsp_set_adaptive_mode(s40_smart_anc_dsp_t *st, bool adaptive_mode)
+{
+    if (st == NULL) { return; }
+    st->adaptive_mode = adaptive_mode;
+}
+
 void s40_smart_anc_dsp_set_media_level(s40_smart_anc_dsp_t *st, uint16_t level_q15)
 {
     if (st == NULL) { return; }
@@ -102,8 +110,8 @@ void s40_smart_anc_dsp_set_media_level(s40_smart_anc_dsp_t *st, uint16_t level_q
 void s40_smart_anc_compute_out(const s40_smart_anc_dsp_t *st, bool anc_is_on,
                                bool trans_is_on, s40_smart_anc_out_t *out)
 {
-    const float lf_db = (float)(20.0 * s40_dsp_log10((double)st->lf_ff_rms + 1.0e-6));
-    const float hf_db = (float)(20.0 * s40_dsp_log10((double)st->hf_ff_rms + 1.0e-6));
+    const float lf_db = 20.0f * s40_dsp_log10f(st->lf_ff_rms + 1.0e-6f);
+    const float hf_db = 20.0f * s40_dsp_log10f(st->hf_ff_rms + 1.0e-6f);
     out->ambient_lf_db   = (int8_t)s40_dsp_clampf(lf_db, -90.0f, 0.0f);
     out->ambient_hf_db   = (int8_t)s40_dsp_clampf(hf_db, -90.0f, 0.0f);
     out->wind_level_pct  = clamp_u8((int)(st->wind_env * 100.0f + 0.5f), 0, 100);
@@ -111,17 +119,20 @@ void s40_smart_anc_compute_out(const s40_smart_anc_dsp_t *st, bool anc_is_on,
     out->wind_mitigating = st->wind_active;
     out->hood_mitigating = st->hood_active;
     out->speak_active    = st->speak_active;
-    out->hood_cut_db     = st->hood_active ? (-9.0f * st->hood_env) : 0.0f;
+    out->hood_cut_db     = 0.0f;
 
     if (trans_is_on) {
         uint16_t tg = 16384u;
         if (st->cfg.trans_profile == S40_TRANS_VOICE_BOOST)      tg = 19661u;
         else if (st->cfg.trans_profile == S40_TRANS_CUSTOM_GAIN) tg = st->cfg.trans_gain_q14;
-        out->eff_lff_q14       = tg;
-        out->eff_rff_q14       = tg;
-        out->eff_lfb_q14       = 0u;
-        out->eff_rfb_q14       = 0u;
-        out->quiet_room_active = false;
+        const float trans_scale = (st->wind_active ? (1.0f - (0.65f * st->wind_env)) : 1.0f) *
+                                  (st->hood_active ? (1.0f - (0.55f * st->hood_env)) : 1.0f);
+        const uint16_t eff_tg   = clamp_u16((int)(((float)tg * trans_scale) + 0.5f), 0, 24576);
+        out->eff_lff_q14        = eff_tg;
+        out->eff_rff_q14        = eff_tg;
+        out->eff_lfb_q14        = 0u;
+        out->eff_rfb_q14        = 0u;
+        out->quiet_room_active  = false;
         return;
     }
     if (!anc_is_on) {
@@ -136,6 +147,10 @@ void s40_smart_anc_compute_out(const s40_smart_anc_dsp_t *st, bool anc_is_on,
     if (st->cfg.quiet_room_mode == S40_QR_MANUAL_GEEK) {
         base_ff = (float)st->cfg.manual_ff_q14;
         base_fb = (float)st->cfg.manual_fb_q14;
+    } else if (st->adaptive_mode) {
+        base_fb   = 16384.0f * st->qr_fb_scale;
+        base_ff   = 16384.0f * (0.80f + (0.20f * st->qr_fb_scale));
+        qr_active = (st->qr_fb_scale < 0.90f);
     } else if (st->cfg.quiet_room_mode == S40_QR_BALANCED) {
         base_ff = 12288.0f;
         base_fb = 12288.0f;
@@ -143,15 +158,13 @@ void s40_smart_anc_compute_out(const s40_smart_anc_dsp_t *st, bool anc_is_on,
         base_ff   = 9830.0f;
         base_fb   = 16384.0f * ((float)st->cfg.quiet_min_fb_pct * 0.01f);
         qr_active = true;
-    } else if (st->cfg.quiet_room_mode == S40_QR_AUTO) {
-        base_fb   = 16384.0f * st->qr_fb_scale;
-        qr_active = (st->qr_fb_scale < 0.90f);
     }
 
-    const float ff_scale = (st->wind_active ? (1.0f - (0.75f * st->wind_env)) : 1.0f) *
-                           (st->hood_active ? (1.0f - (0.45f * st->hood_env)) : 1.0f);
+    const float ff_scale = (st->wind_active ? (1.0f - (0.85f * st->wind_env)) : 1.0f) *
+                           (st->hood_active ? (1.0f - (0.70f * st->hood_env)) : 1.0f);
+    const float fb_scale = st->wind_active ? (1.0f - (0.35f * st->wind_env)) : 1.0f;
     const uint16_t eff_ff  = clamp_u16((int)((base_ff * ff_scale) + 0.5f), 0, 16384);
-    const uint16_t eff_fb  = clamp_u16((int)(base_fb + 0.5f), 0, 16384);
+    const uint16_t eff_fb  = clamp_u16((int)((base_fb * fb_scale) + 0.5f), 0, 16384);
     out->eff_lff_q14       = eff_ff;
     out->eff_rff_q14       = eff_ff;
     out->eff_lfb_q14       = eff_fb;

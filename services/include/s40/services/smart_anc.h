@@ -83,6 +83,8 @@ int  s40_smart_anc_set_cfg(const s40_smart_anc_cfg_t *cfg);
 void s40_smart_anc_get_cfg(s40_smart_anc_cfg_t *out_cfg);
 void s40_smart_anc_get_telem(s40_smart_anc_telem_t *out_telem);
 void s40_smart_anc_on_anc_mode_changed(uint8_t anc_mode, bool wind_noise_cancel);
+void s40_smart_anc_notify_head_shake(uint32_t now_ms, uint16_t holdoff_ms);
+bool s40_smart_anc_is_head_shake_gated(uint32_t now_ms);
 
 void s40_fit_calib_init(void);
 int  s40_fit_calib_cmd(uint8_t action, bool comp_enabled, uint8_t max_boost_db_x10,

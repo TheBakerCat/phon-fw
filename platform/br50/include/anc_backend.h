@@ -16,6 +16,7 @@ void s40_br50_anc_shutdown(void);
 /* Shared BR50 Smart ANC backend hooks (anc_backend.c / anc_dma_drc.c / anc_overlay.c). */
 void *s40_br50_anc_param_ptr(void);
 bool s40_br50_anc_can_enable_dma(void);
+bool s40_br50_anc_dma_is_active(void);
 
 void anc_dma_force_stop_hw(void);
 void s40_br50_anc_drc_apply(void *param_void);

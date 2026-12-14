@@ -39,8 +39,10 @@ void s40_fit_dsp_synth_probe_stereo(uint32_t sample_index_start, uint32_t sr_hz,
         return;
     }
     const uint32_t total_n   = (sr_hz * 9u) / 10u;
-    const uint32_t fade_n    = (sr_hz * 3u) / 100u;
-    const float    inv_fade  = (fade_n > 0u) ? (1.0f / (float)fade_n) : 0.0f;
+    const uint32_t fade_in_n = sr_hz / 40u;          /* 25 ms raised-cosine fade-in */
+    const uint32_t fade_out  = (sr_hz * 3u) / 100u;  /* 30 ms raised-cosine fade-out */
+    const float    pi_fin    = (fade_in_n > 0u) ? (S40_DSP_PI_F / (float)fade_in_n) : 0.0f;
+    const float    pi_fout   = (fade_out > 0u)  ? (S40_DSP_PI_F / (float)fade_out)  : 0.0f;
     const float    tone_amp  = 0.0498f * 32767.0f; /* 4 tones sum peak ~ -14 dBFS */
     const float    two_pi_fs = (2.0f * S40_DSP_PI_F) / (float)sr_hz;
     static const uint32_t k_f[S40_FIT_NUM_TONES] = { 55u, 95u, 155u, 245u };
@@ -57,12 +59,14 @@ void s40_fit_dsp_synth_probe_stereo(uint32_t sample_index_start, uint32_t sr_hz,
         float env = 1.0f;
         if (idx >= total_n) {
             env = 0.0f;
-        } else if (fade_n > 0u && idx < fade_n) {
-            const float u = (float)idx * inv_fade;
-            env = u * u * u * (u * (6.0f * u - 15.0f) + 10.0f);
-        } else if (fade_n > 0u && idx > (total_n - fade_n)) {
-            const float u = (float)(total_n - idx) * inv_fade;
-            env = u * u * u * (u * (6.0f * u - 15.0f) + 10.0f);
+        } else if (fade_in_n > 0u && idx < fade_in_n) {
+            float ce = 1.0f;
+            s40_dsp_sin_cosf((float)idx * pi_fin, NULL, &ce);
+            env = 0.5f * (1.0f - ce);
+        } else if (fade_out > 0u && idx > (total_n - fade_out)) {
+            float ce = 1.0f;
+            s40_dsp_sin_cosf((float)(total_n - idx) * pi_fout, NULL, &ce);
+            env = 0.5f * (1.0f - ce);
         }
 
         float sum = 0.0f;

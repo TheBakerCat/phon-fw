@@ -119,13 +119,22 @@ typedef struct {
     float               wind_env;
     float               hood_env;
     float               speak_voiced_score;
+    float               speak_hold_score;
     float               speak_hold_rem_s;
+    float               trans_fb_ff_ratio;
     float               media_level;
     float               talk_xcorr;
+    float               talk_abs_xcorr;
     float               talk_pwr;
+    float               ff_talk_xcorr;
+    float               ff_talk_abs_xcorr;
+    float               ff_talk_pwr;
+    float               ff_ambient_floor;
     float               prev_ff_hood_lp;
-    float               acc[11];
+    float               acc[14];
     uint32_t            sub_cnt;
+    bool                ff_floor_ready;
+    bool                adaptive_mode;
     bool                wind_active;
     bool                hood_active;
     bool                speak_active;
@@ -179,12 +188,15 @@ typedef struct {
 void s40_smart_anc_dsp_cfg_defaults(s40_smart_anc_cfg_t *cfg);
 void s40_smart_anc_dsp_init(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *cfg);
 void s40_smart_anc_dsp_set_cfg(s40_smart_anc_dsp_t *st, const s40_smart_anc_cfg_t *cfg);
+void s40_smart_anc_dsp_set_adaptive_mode(s40_smart_anc_dsp_t *st, bool adaptive_mode);
 void s40_smart_anc_dsp_set_media_level(s40_smart_anc_dsp_t *st, uint16_t level_q15);
 void s40_smart_anc_dsp_process_4ch(s40_smart_anc_dsp_t *st,
                                    const int16_t *lff, const int16_t *lfb,
                                    const int16_t *rff, const int16_t *rfb,
                                    size_t frames, bool anc_is_on, bool trans_is_on,
                                    s40_smart_anc_out_t *out);
+void s40_smart_anc_dsp_advance_idle(s40_smart_anc_dsp_t *st, float dt_s,
+                                    bool trans_is_on, s40_smart_anc_out_t *out);
 
 void s40_fit_dsp_init(s40_fit_dsp_t *st);
 void s40_fit_dsp_synth_probe_stereo(uint32_t sample_index_start, uint32_t sr_hz,

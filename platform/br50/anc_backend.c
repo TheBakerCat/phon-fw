@@ -4,17 +4,23 @@
 #include <string.h>
 
 #include "system/includes.h"
-#include "asm/audio_common.h"
+#include "asm/power_interface.h"
 #include "audio_config.h"
+#include "clock.h"
 #include "media/anc.h"
+#include "power/power_manage.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/pm.h"
 #include "s40/hal/types.h"
 
+#ifndef AT_VOLATILE_RAM_CODE_ANC
+#define AT_VOLATILE_RAM_CODE_ANC AT(.anc_user.text.cache.L1)
+#endif
+
 #define ANC_FULL_GAIN       16384u
 #define ANC_TRANS_MAX_GAIN  24576u
-#define ANC_ADC_SETTLE_MS   400u
-#define ANC_WARM_SETTLE_MS  20u
+#define ANC_ADC_SETTLE_MS   320u
+#define ANC_WARM_SETTLE_MS  25u
 
 extern struct audio_adc_hdl adc_hdl;
 extern const struct adc_platform_cfg adc_platform_cfg_table[AUDIO_ADC_MAX_NUM];
@@ -32,7 +38,6 @@ const u8 CONST_ANC_DUT_SZ_EN = 0u;
 const u8 CONST_ANC_EAR_ADAPTIVE_EN = 0u;
 
 static audio_anc_t g_param;
-static audio_dac_cic_t g_previous_cic;
 static volatile uint32_t g_requested = ANC_OFF;
 static struct {
     int setup_result;
@@ -92,6 +97,7 @@ int s40_hal_anc_load_factory(const uint8_t *gains, size_t gains_size,
     g_param.ch = ANC_L_CH | ANC_R_CH;
     g_param.enablebit = g_param.tool_enablebit = ANC_HYBRID_EN;
     g_param.lff_en = g_param.lfb_en = g_param.rff_en = g_param.rfb_en = 1u;
+    g_param.trans_fb_en = 1u; /* Keep FB ADCs continuously biased across ANC <-> Transparency */
     g_param.dut_audio_enablebit = ANC_DUT_CLOSE;
     g_param.anc_fade_en = g_param.fade_time_lvl = 1u;
     g_param.anc_fade_gain = ANC_FULL_GAIN;
@@ -128,6 +134,7 @@ bool s40_hal_anc_backend_ready(void) { return g_anc.setup_result == S40_OK; }
 
 void s40_hal_anc_hw_diag(s40_anc_hw_diag_t *diag)
 {
+    if (diag == NULL) { return; }
     memset(diag, 0, sizeof(*diag));
     diag->setup_result = g_anc.setup_result;
     diag->switch_result = g_anc.switch_result;
@@ -160,7 +167,7 @@ static bool adc_idle(void) { return !audio_adc_is_active() && adc_hdl.hw_buf == 
 static void anc_fade_out(uint32_t now_ms)
 {
     anc_dma_force_stop_hw(); s40_br50_anc_fade_begin(false, now_ms);
-    g_anc.fading_out = true; g_anc.settling = false; g_anc.deadline_ms = now_ms + 60u;
+    g_anc.fading_out = true; g_anc.settling = false; g_anc.deadline_ms = now_ms + 30u;
 }
 
 static void anc_close(void)
@@ -168,8 +175,6 @@ static void anc_close(void)
     anc_dma_force_stop_hw();
     g_param.mode = ANC_OFF;
     g_anc.switch_result = audio_anc_run(&g_param);
-    audio_common_dac_cic_set(&g_previous_cic);
-    audio_common_dac_cic_update();
     if (g_anc.switch_result == 0 && anc_core_en_get() == 0u) { g_anc.applied = ANC_OFF; }
     g_anc.settling = g_anc.fading_out = false;
     s40_log("[S40:ANC off rc=%d core=%u]\n", g_anc.switch_result, anc_core_en_get());
@@ -177,28 +182,37 @@ static void anc_close(void)
 
 static void anc_open(uint8_t mode, uint32_t now_ms, uint32_t request, bool warm)
 {
-    if (!g_anc.registered) {
-        for (unsigned i = 0; i < ARRAY_SIZE(g_mic_channel); ++i) { audio_adc_add_ch(&adc_hdl, g_mic_channel[i]); }
+    (void)now_ms;
+    if (!warm || !g_anc.registered) {
+        /* Always restore the 4 ANC mic channels {0,3,1,4} into adc_sel[0..3]
+         * after cold boot or after HFP/LE-Audio talk mic reset adc_sel[0] = 2. */
+        memset(adc_hdl.adc_sel, 0xff, sizeof(adc_hdl.adc_sel));
+        adc_hdl.max_adc_num = 0;
+        for (unsigned i = 0; i < ARRAY_SIZE(g_mic_channel); ++i) {
+            audio_adc_add_ch(&adc_hdl, g_mic_channel[i]);
+        }
         g_anc.registered = true;
     }
-    if (warm) { anc_dma_force_stop_hw(); }
-    else {
-        g_previous_cic = audio_common_get_param()->cic;
-        audio_dac_cic_t cic = g_previous_cic; cic.en = 1u;
-        audio_common_dac_cic_set(&cic);
+    if (warm) {
+        anc_dma_force_stop_hw();
+        s40_br50_anc_fade_zero(true);
+        (void)os_time_dly(1); /* 10 ms hardware fade=0 settle without stuttering app_core */
     }
+    /* Keep anc_fade_en=1 always so audio_anc_run() runs audio_anc_fade_cfg_set(1,1,0)
+     * + audio_anc_fade(0xf,0) BEFORE audio_anc_en_set(1) (never forcing 0x4000!). */
+    g_param.anc_fade_en   = 1u;
+    g_param.anc_fade_gain = ANC_FULL_GAIN;
     s40_br50_anc_drc_apply(&g_param); s40_br50_anc_overlay_apply_all();
     g_param.mode = mode;
     g_anc.switch_result = audio_anc_run(&g_param);
     if (g_anc.switch_result == 0 && anc_core_en_get() != 0u) {
         g_anc.applied = mode;
-        s40_br50_anc_fade_zero(false);
+        s40_br50_anc_fade_zero(true);
         g_anc.settling = true;
-        g_anc.deadline_ms = now_ms + (warm ? ANC_WARM_SETTLE_MS : ANC_ADC_SETTLE_MS);
+        g_anc.deadline_ms = s40_hal_uptime_ms() + (warm ? ANC_WARM_SETTLE_MS : ANC_ADC_SETTLE_MS);
     } else {
         const int rc = g_anc.switch_result == 0 ? S40_ERR_IO : g_anc.switch_result;
         if (g_anc.switch_result == 0) { anc_close(); }
-        else { audio_common_dac_cic_set(&g_previous_cic); audio_common_dac_cic_update(); }
         g_anc.switch_result = rc; g_anc.failed_request = request;
     }
     s40_log("[S40:ANC requested=%u applied=%u rc=%d core=%u]\n", mode, g_anc.applied, g_anc.switch_result, anc_core_en_get());
@@ -218,7 +232,7 @@ void s40_br50_anc_poll(uint32_t now_ms)
         if (s40_br50_anc_fade_step(g_anc.applied, 0u, now_ms)) { return; }
         g_anc.fading_out = false;
         if (target == ANC_OFF) { anc_close(); }
-        else if (target != g_anc.applied) { anc_open(target, now_ms, request, true); }
+        else if (target != g_anc.applied || s40_br50_anc_drc_needs_reopen()) { anc_open(target, now_ms, request, true); }
         else { s40_br50_anc_fade_begin(true, now_ms); }
         return;
     }
@@ -255,3 +269,41 @@ void s40_br50_anc_shutdown(void)
     if (remaining_ms > 0) { s40_hal_delay_ms((uint32_t)remaining_ms + 9u); }
     anc_close();
 }
+
+bool s40_br50_anc_is_transitioning(void);
+bool s40_br50_anc_is_transitioning(void)
+{
+    if (g_anc.settling || g_anc.fading_out) { return true; }
+    if (!s40_hal_anc_backend_ready() || g_anc.shut_down || g_anc.hfp_reserved) { return false; }
+    const uint32_t req = g_requested;
+    return ((uint8_t)req != g_anc.applied) && (req != g_anc.failed_request);
+}
+
+u8 is_lowpower_anc_active(void);
+AT_VOLATILE_RAM_CODE_ANC
+u8 is_lowpower_anc_active(void)
+{
+    if (g_anc.applied != ANC_OFF || g_anc.settling || g_anc.fading_out) {
+        return ANC_CLOCK_USE_PLL;
+    }
+    return ANC_CLOCK_USE_CLOSE;
+}
+
+static u8 s40_anc_lp_idle_query(void)
+{
+    return (s40_br50_anc_is_transitioning() || s40_br50_anc_dma_is_active()) ? 0u : 1u;
+}
+
+static enum LOW_POWER_LEVEL s40_anc_lp_level_query(void)
+{
+    if (g_anc.applied != ANC_OFF || g_anc.settling || g_anc.fading_out) {
+        return LOW_POWER_MODE_LIGHT_SLEEP;
+    }
+    return LOW_POWER_MODE_DEEP_SLEEP;
+}
+
+REGISTER_LP_TARGET(s40_anc_lp_target) = {
+    .name    = "s40_anc",
+    .level   = s40_anc_lp_level_query,
+    .is_idle = s40_anc_lp_idle_query,
+};

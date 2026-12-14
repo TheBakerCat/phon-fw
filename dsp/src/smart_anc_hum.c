@@ -119,8 +119,10 @@ static void run_hum_analysis(s40_smart_anc_hum_t *hum, const s40_smart_anc_cfg_t
     const float l_m1 = s40_dsp_log10f(mag[peak_k - 1u] + 1.0e-12f);
     const float l_0  = s40_dsp_log10f(mag[peak_k]      + 1.0e-12f);
     const float l_p1 = s40_dsp_log10f(mag[peak_k + 1u] + 1.0e-12f);
-    const float den  = l_m1 - (2.0f * l_0) + l_p1;
-    float delta = (den < -1.0e-6f) ? (0.5f * (l_m1 - l_p1) / den) : 0.0f;
+    const float den      = l_m1 - (2.0f * l_0) + l_p1;
+    float delta = (den < -1.0e-6f)
+                ? ((0.5f * (l_p1 - l_m1)) / (s40_dsp_fabsf(den) + 1.0e-12f))
+                : 0.0f;
     if (delta < -0.5f) delta = -0.5f;
     if (delta >  0.5f) delta =  0.5f;
 

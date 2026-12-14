@@ -1,30 +1,42 @@
 /* 4-ch 46.875 kHz ANC DMA SPSC ring, per-channel fade gains, and anti-shock DRC. */
 #include "anc_backend.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "system/includes.h"
+#include "system/malloc.h"
 #include "asm/audio_common.h"
 #include "clock_manager.h"
 #include "media/anc.h"
+#include "s40/dsp/smart_anc_dsp.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/types.h"
+#include "s40/services/anc_mgr.h"
+#include "s40/services/smart_anc.h"
 
 #define ANC_FULL_GAIN        16384u
 #define ANC_TRANS_MAX_GAIN   24576u
 #define ANC_FADE_ALL        (AUDIO_ANC_FADE_CH_LFF | AUDIO_ANC_FADE_CH_LFB | \
                              AUDIO_ANC_FADE_CH_RFF | AUDIO_ANC_FADE_CH_RFB)
 #define ANC_DMA_IRQ_POINTS   512u
+#define ANC_DMA_IRQ_WORDS    (ANC_DMA_IRQ_POINTS * 4u / 2u * 2u)
 #define ANC_DMA_CIC8_FRAMES  (ANC_DMA_IRQ_POINTS / 8u)
-#define ANC_DMA_RING_FRAMES  2048u
+#define ANC_DMA_RING_FRAMES  1024u
 #define ANC_DMA_RING_MASK    (ANC_DMA_RING_FRAMES - 1u)
 
 extern void icsd_common_ancdma_4ch_cic8(int *r_ptr, s16 *__wptr_dma1_h, s16 *__wptr_dma1_l,
                                          s16 *__wptr_dma2_h, s16 *__wptr_dma2_l, u16 inpoints);
 
-static int g_dma_irq_buf[ANC_DMA_IRQ_POINTS * 4u / 2u * 2u] __attribute__((aligned(4)));
+/* CPU-only SPSC ring (~21.85 ms @ 46.875 kHz = 8 KiB heap, >2x 10 ms app_core tick);
+ * DMA ping-pong buffer (8 KiB) is allocated separately in physical RAM0 via phy_malloc(). */
+typedef struct {
+    int16_t ring[4][ANC_DMA_RING_FRAMES];
+} s40_anc_ring_mem_t;
+
+static int *g_dma_irq_buf;
+static s40_anc_ring_mem_t *g_ring_mem;
 static int16_t g_isr_cic[4][ANC_DMA_CIC8_FRAMES];
-static int16_t g_ring[4][ANC_DMA_RING_FRAMES];
 /* C11 __atomic_* emits lockset on pi32v2 and faults inside anc_isr. */
 static volatile uint32_t g_ring_w;
 static volatile uint32_t g_ring_r;
@@ -63,8 +75,10 @@ static uint16_t scurve_q14(uint32_t dt, uint32_t dur)
 
 static void anc_dma_isr(void)
 {
-    if (!g_dma_active) { return; }
-    int *cur_ptr = g_dma_irq_buf + ((1 - anc_dma_done_ppflag()) * 2 * (int)ANC_DMA_IRQ_POINTS);
+    int *irq_buf = g_dma_irq_buf;
+    s40_anc_ring_mem_t *rmem = g_ring_mem;
+    if (!g_dma_active || irq_buf == NULL || rmem == NULL) { return; }
+    int *cur_ptr = irq_buf + ((1 - anc_dma_done_ppflag()) * 2 * (int)ANC_DMA_IRQ_POINTS);
     icsd_common_ancdma_4ch_cic8(cur_ptr, g_isr_cic[0], g_isr_cic[1],
                                 g_isr_cic[2], g_isr_cic[3], ANC_DMA_IRQ_POINTS);
     const uint32_t w = g_ring_w;
@@ -73,11 +87,46 @@ static void anc_dma_isr(void)
     for (uint32_t i = 0u; i < ANC_DMA_CIC8_FRAMES; ++i) {
         const uint32_t slot = (w + i) & ANC_DMA_RING_MASK;
         for (unsigned ch = 0u; ch < 4u; ++ch) {
-            g_ring[ch][slot] = g_isr_cic[ch][i];
+            rmem->ring[ch][slot] = g_isr_cic[ch][i];
         }
     }
     __asm__ volatile("csync" ::: "memory");
     g_ring_w = w + ANC_DMA_CIC8_FRAMES;
+}
+
+bool s40_br50_anc_dma_is_active(void)
+{
+    return g_dma_active;
+}
+
+/*
+ * E1 power gating: only run the 4-ch 46.875 kHz ANC DMA ISR + 128 MHz clock
+ * floor when a real adaptive/analysis consumer needs live mic frames.
+ * Plain fixed ANC and Transparency run purely in JL_ANC silicon hardware.
+ */
+static bool anc_dma_consumer_active(void)
+{
+    if (s40_fit_calib_is_running()) {
+        return true;
+    }
+    const s40_anc_mode_t mode = s40_anc_get_mode();
+    if (mode == S40_ANC_OFF) {
+        return false;
+    }
+    if (mode == S40_ANC_ADAPTIVE) {
+        return true;
+    }
+    s40_smart_anc_cfg_t cfg;
+    s40_smart_anc_get_cfg(&cfg);
+    if (mode == S40_ANC_TRANSPARENCY) {
+        return (cfg.speak_to_chat_en != 0u) ||
+               (cfg.wind_mode == S40_WIND_AUTO) ||
+               (cfg.hood_mode == S40_HOOD_AUTO);
+    }
+    return (cfg.wind_mode == S40_WIND_AUTO) ||
+           (cfg.hood_mode == S40_HOOD_AUTO) ||
+           (cfg.hum_en != 0u) ||
+           (cfg.speak_to_chat_en != 0u);
 }
 
 void anc_dma_force_stop_hw(void)
@@ -87,15 +136,31 @@ void anc_dma_force_stop_hw(void)
         __asm__ volatile("csync" ::: "memory");
         anc_dma_off();
     }
+    /* Keep g_dma_irq_buf (8 KiB RAM0) and g_ring_mem (8 KiB) allocated for
+     * instant reuse across ANC <-> Transparency Speak-to-Chat switches. */
     if (g_anc_clk_held) { clock_free("s40_anc"); g_anc_clk_held = false; }
 }
 
 int s40_hal_anc_dma_enable(bool enabled)
 {
-    if (!enabled) { anc_dma_force_stop_hw(); return S40_OK; }
+    if (!enabled || !anc_dma_consumer_active()) { anc_dma_force_stop_hw(); return S40_OK; }
     if (g_dma_active) { return S40_OK; }
     if (!s40_br50_anc_can_enable_dma()) { return S40_ERR_STATE; }
-    if (!g_anc_clk_held) { clock_alloc("s40_anc", 128000000u); g_anc_clk_held = true; }
+    if (g_dma_irq_buf == NULL) {
+        /* Ping-pong DMA buffer (8 KiB) must reside in physical RAM0 for JL_ANC AXI DMA */
+        g_dma_irq_buf = (int *)phy_malloc(ANC_DMA_IRQ_WORDS * sizeof(int));
+        if (g_dma_irq_buf == NULL) { return S40_ERR_IO; }
+    }
+    if (g_ring_mem == NULL) {
+        /* CPU-only 1024-frame SPSC ring (8 KiB) uses standard heap to conserve RAM0 */
+        g_ring_mem = (s40_anc_ring_mem_t *)calloc(1u, sizeof(*g_ring_mem));
+        if (g_ring_mem == NULL) {
+            return S40_ERR_IO;
+        }
+    }
+    memset(g_dma_irq_buf, 0, ANC_DMA_IRQ_WORDS * sizeof(int));
+    memset(g_ring_mem, 0, sizeof(*g_ring_mem));
+    if (!g_anc_clk_held) { clock_alloc("s40_anc", 64000000u); g_anc_clk_held = true; }
     g_ring_w = 0u;
     g_ring_r = 0u;
     __asm__ volatile("csync" ::: "memory");
@@ -113,7 +178,8 @@ int s40_hal_anc_dma_enable(bool enabled)
 size_t s40_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb,
                                 int16_t *rff, int16_t *rfb, size_t max_frames)
 {
-    if (max_frames == 0u || !g_dma_active) { return 0u; }
+    s40_anc_ring_mem_t *rmem = g_ring_mem;
+    if (max_frames == 0u || !g_dma_active || rmem == NULL) { return 0u; }
     const uint32_t w = g_ring_w;
     const uint32_t r = g_ring_r;
     __asm__ volatile("csync" ::: "memory");
@@ -124,7 +190,7 @@ size_t s40_hal_anc_dma_read_4ch(int16_t *lff, int16_t *lfb,
     for (size_t i = 0u; i < take; ++i) {
         const uint32_t slot = (r + (uint32_t)i) & ANC_DMA_RING_MASK;
         for (unsigned ch = 0u; ch < 4u; ++ch) {
-            if (dst[ch] != NULL) { dst[ch][i] = g_ring[ch][slot]; }
+            if (dst[ch] != NULL) { dst[ch][i] = rmem->ring[ch][slot]; }
         }
     }
     __asm__ volatile("csync" ::: "memory");
@@ -166,15 +232,15 @@ bool s40_br50_anc_fade_step(uint8_t applied_mode, uint16_t default_gain, uint32_
     if (g_curve_dir == 0u) { return false; }
     const uint32_t dt = now_ms - g_curve_ms;
     const uint16_t cap = (applied_mode == ANC_TRANSPARENCY) ? ANC_TRANS_MAX_GAIN : ANC_FULL_GAIN;
-    const uint32_t s = (g_curve_dir == 1u) ? ((dt >= 45u) ? 0u : (16384u - scurve_q14(dt, 45u)))
-                                           : scurve_q14(dt, 85u);
+    const uint32_t s = (g_curve_dir == 1u) ? ((dt >= 25u) ? 0u : (16384u - scurve_q14(dt, 25u)))
+                                           : scurve_q14(dt, 55u);
     for (unsigned i = 0u; i < 4u; ++i) {
         uint16_t base = (g_curve_dir == 1u) ? g_ch_start[i] : (g_ch_override ? g_ch_req[i] : default_gain);
         if (g_curve_dir == 2u && base > cap) { base = cap; }
         uint16_t g = (uint16_t)(((uint32_t)base * s) >> 14u);
         if (g != g_ch_applied[i]) { audio_anc_fade(g_fade_ch[i], g); g_ch_applied[i] = g; }
     }
-    if ((g_curve_dir == 1u && dt >= 60u) || (g_curve_dir == 2u && dt >= 85u)) {
+    if ((g_curve_dir == 1u && dt >= 30u) || (g_curve_dir == 2u && dt >= 55u)) {
         if (g_curve_dir == 2u) { audio_anc_fade_cfg_set(1u, 1u, 0u); }
         g_curve_dir = 0u;
         return false;
@@ -209,7 +275,9 @@ static void drc_fill(anc_core_drc_t *drc, const anc_drc_cfg_t *cfg)
 
 int s40_hal_anc_set_anti_shock_drc(bool enabled, uint16_t threshold_10b, uint8_t ratio)
 {
-    if (threshold_10b > 1023u) { threshold_10b = 1023u; } if (ratio < 4u) { ratio = 4u; }
+    if (threshold_10b < 660u) { threshold_10b = 660u; }
+    if (threshold_10b > 1023u) { threshold_10b = 1023u; }
+    if (ratio < 4u) { ratio = 4u; }
     g_drc_req = (anc_drc_cfg_t){ true, enabled, threshold_10b, ratio };
     return S40_OK;
 }
@@ -220,13 +288,15 @@ void s40_br50_anc_drc_apply(void *param_void)
     if (param == NULL || !g_drc_req.configured) { return; }
     param->drc_toggle = 1u;
     param->gains.drc_en = g_drc_req.enabled ? (ANC_DRC_FF_EN | ANC_DRC_TRANS_EN) : 0u;
+    /* Apply opt-in Anti-Shock limiter strictly to front-end drc_top_ff / drc_top_trans;
+     * keep post-IIR core DRCs bypassed so LF ANC cancellation is never crushed. */
     drc_fill(&param->gains.drc_top_ff, &g_drc_req);
-    drc_fill(&param->gains.drc_core_ff, &g_drc_req);
     drc_fill(&param->gains.drc_top_trans, &g_drc_req);
-    drc_fill(&param->gains.drc_core_trans, &g_drc_req);
-    param->gains.drc_top_fb.bypass = 1u;
-    param->gains.drc_core_fb.bypass = 1u;
-    param->gains.drc_dac_mux.bypass = 1u;
+    param->gains.drc_core_ff.bypass    = 1u;
+    param->gains.drc_core_trans.bypass = 1u;
+    param->gains.drc_top_fb.bypass     = 1u;
+    param->gains.drc_core_fb.bypass    = 1u;
+    param->gains.drc_dac_mux.bypass    = 1u;
     g_drc_applied = g_drc_req;
 }
 
@@ -248,10 +318,9 @@ void s40_hal_anc_set_dac_cmp_enabled(bool enabled)
         g_fit_clk_held = false;
     }
     audio_common_param_t *common = audio_common_get_param();
-    const audio_anc_t *param = (const audio_anc_t *)s40_br50_anc_param_ptr();
-    if (common == NULL || param == NULL) { return; }
+    if (common == NULL) { return; }
     audio_dac_cic_t cic = common->cic;
-    cic.en = (enabled && param->mode != ANC_OFF) ? 1u : 0u;
+    cic.en = enabled ? 1u : 0u;
     audio_common_dac_cic_set(&cic);
     audio_common_dac_cic_update();
 }

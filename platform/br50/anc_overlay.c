@@ -22,6 +22,23 @@ static bool g_ff_dirty;
 static bool g_fb_dirty;
 static bool g_trans_dirty;
 
+static void write_unity_biquad(double *dst)
+{
+    dst[0] = 1.0;
+    dst[1] = 0.0;
+    dst[2] = 0.0;
+    dst[3] = 0.0;
+    dst[4] = 0.0;
+}
+
+static unsigned padded_order_for_path(unsigned path, unsigned factory_order)
+{
+    unsigned min_order = factory_order;
+    if (path == 1u && min_order < 7u) { min_order = 7u; }
+    else if (path == 3u && min_order < 10u) { min_order = 10u; }
+    return (min_order > ANC_ORDER_MAX) ? ANC_ORDER_MAX : min_order;
+}
+
 int s40_br50_anc_overlay_load_factory(void *param_void, const uint8_t sample_rate[4],
                                       const s40_anc_coeff_layout_t *layout)
 {
@@ -60,8 +77,14 @@ int s40_br50_anc_overlay_load_factory(void *param_void, const uint8_t sample_rat
             g_factory_sr[path] = sample_rate[path];
             if (path == 0u) { memcpy(&g_factory_ff0[ear], filters, sizeof(anc_fr_t)); }
             audio_anc_biquad2ab_double(filters, g_coeff[ear][path], order, sample_rate[path]);
+            /* Pre-pad FB (to 7) and TRANS (to 10) with unity biquads so live online
+             * coeff updates toggle Hum/VoiceBoost immediately without changing HW yorder. */
+            const unsigned hw_order = padded_order_for_path(path, order);
+            for (unsigned i = order; i < hw_order; ++i) {
+                write_unity_biquad(&g_coeff[ear][path][i * 5u]);
+            }
             *coeff_addr[ear][path] = g_coeff[ear][path];
-            *order_addr[ear][path] = order;
+            *order_addr[ear][path] = (u8)hw_order;
             *gain_addr[ear][path] = gain < 0.0f ? -gain : gain;
             if (gain < 0.0f) { param->gains.gain_sign |= sign[ear][path]; }
         }
@@ -83,15 +106,6 @@ static bool spec_valid(const s40_anc_biquad_spec_t *spec)
 {
     return spec->enabled && spec->freq_hz > 0.0f && spec->q > 0.0f &&
            map_bq_type(spec->type) != 0xffu;
-}
-
-static void write_unity_biquad(double *dst)
-{
-    dst[0] = 1.0;
-    dst[1] = 0.0;
-    dst[2] = 0.0;
-    dst[3] = 0.0;
-    dst[4] = 0.0;
 }
 
 static void write_spec_biquad(const s40_anc_biquad_spec_t *spec, double *dst, uint8_t sr)
@@ -129,17 +143,21 @@ static void apply_extra_overlay(unsigned path, unsigned start_floor,
     for (unsigned ear = 0u; ear < 2u; ++ear) {
         double *coeff = g_coeff[ear][path];
         const unsigned base = (unsigned)g_factory_order[ear][path];
+        const unsigned hw_order = padded_order_for_path(path, base);
         unsigned start = base < start_floor ? start_floor : base;
         if (start > ANC_ORDER_MAX) { start = ANC_ORDER_MAX; }
         for (unsigned i = base; i < start; ++i) { write_unity_biquad(&coeff[i * 5u]); }
-        unsigned highest = base;
+        unsigned end_written = start;
         for (unsigned k = 0u; k < count && (start + k) < ANC_ORDER_MAX; ++k) {
             const unsigned idx = start + k;
             const s40_anc_biquad_spec_t *sp = &specs_lr[ear * stride + k];
             write_spec_biquad(sp, &coeff[idx * 5u], g_factory_sr[path]);
-            if (spec_valid(sp)) { highest = idx + 1u; }
+            end_written = idx + 1u;
         }
-        *orders[ear] = (uint8_t)highest;
+        for (unsigned i = end_written; i < hw_order; ++i) {
+            write_unity_biquad(&coeff[i * 5u]);
+        }
+        *orders[ear] = (uint8_t)hw_order;
     }
 }
 

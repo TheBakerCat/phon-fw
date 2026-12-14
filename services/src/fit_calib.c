@@ -19,24 +19,29 @@
 
 #define S40_FIT_PROBE_SR_HZ     48000u
 #define S40_FIT_PROBE_FRAMES    43200u /* 900 ms @ 48 kHz */
-#define S40_FIT_CHUNK_FRAMES    256u
+#define S40_FIT_CHUNK_FRAMES    64u
 #define S40_FIT_MIN_DMA_FRAMES  256u
-#define S40_FIT_PREFILL_FRAMES  1536u  /* Simulator pacing prefill (32 ms) */
-#define S40_FIT_QUEUE_TARGET    2560u  /* Target 53.3 ms queued in 75 ms DAC FIFO */
-#define S40_FIT_CAPT_DELAY_MS   160u   /* Wait for ANC fade=0 + DAC prefill/fade-in */
+#define S40_FIT_PREWARM_MS      30u    /* Quiet settle after DMA/fade=0/dac_cmp=0 before cue open */
+#define S40_FIT_PREPARE_MS      130u   /* Total PREPARE window (30 ms quiet + 100 ms warm silence) */
+#define S40_FIT_PREFILL_FRAMES  1536u  /* 32.0 ms host-sim prefill */
+#define S40_FIT_QUEUE_TARGET    3360u  /* 70.0 ms cushion (< 3840 80 ms cfifo cap) */
+#define S40_FIT_WARM_QUEUE_TGT  3360u  /* Top up cfifo to ~70 ms silence before sample 0 */
+#define S40_FIT_CAPT_DELAY_MS   160u   /* Wait for cfifo latency + 25 ms raised-cosine fade-in */
 #define S40_FIT_DONE_MS         960u
 
 typedef struct {
-    bool           initialized, active, capture_ref, cue_open, cmp_muted, comp_enabled;
+    bool           initialized, active, preparing, prep_started, prewarmed, capture_ref, cue_open, cmp_muted, comp_enabled;
     uint8_t        fit_state, max_boost_db_x10;
     s40_fit_dsp_t  dsp;
     s40_fit_ref_t  ref;
     s40_fit_eval_t last_eval;
+    uint32_t       prep_start_ms;
     uint32_t       start_ms;
     uint32_t       sent_frames;
 } s40_fit_calib_svc_t;
 
 static s40_fit_calib_svc_t g_fit;
+static int16_t s_fit_pcm_buf[S40_FIT_CHUNK_FRAMES * 2u];
 
 static void ensure_init(void)
 {
@@ -55,8 +60,11 @@ static void abort_probe(uint8_t next_state)
         if (g_fit.cmp_muted) { s40_hal_anc_set_dac_cmp_enabled(true); g_fit.cmp_muted = false; }
         s40_hal_audio_set_media_duck_pct(0u);
     }
-    g_fit.active = false;
-    g_fit.fit_state = next_state;
+    g_fit.preparing    = false;
+    g_fit.prep_started = false;
+    g_fit.prewarmed    = false;
+    g_fit.active       = false;
+    g_fit.fit_state    = next_state;
 }
 
 void s40_fit_calib_init(void)
@@ -95,7 +103,7 @@ bool s40_fit_calib_is_running(void)
 void s40_fit_calib_feed_dma_4ch(const int16_t *lff, const int16_t *lfb,
                                 const int16_t *rff, const int16_t *rfb, size_t frames)
 {
-    if (g_fit.initialized && g_fit.active && g_fit.cue_open &&
+    if (g_fit.initialized && g_fit.active && !g_fit.preparing && g_fit.cue_open &&
         (s40_hal_uptime_ms() - g_fit.start_ms) >= S40_FIT_CAPT_DELAY_MS) {
         s40_fit_dsp_feed_4ch(&g_fit.dsp, lff, lfb, rff, rfb, frames);
     }
@@ -167,14 +175,18 @@ int s40_fit_calib_cmd(uint8_t action, bool comp_enabled, uint8_t max_boost_db_x1
 
     s40_fit_dsp_init(&g_fit.dsp);
     (void)s40_hal_anc_set_channel_gains_q14(0u, 0u, 0u, 0u);
-    g_fit.cmp_muted = false;
+    g_fit.cmp_muted     = false;
     s40_hal_audio_set_media_duck_pct(90u);
-    g_fit.active      = true;
-    g_fit.capture_ref = (action == S40_FIT_CMD_CAPTURE_REF);
-    g_fit.cue_open    = false;
-    g_fit.sent_frames = 0u;
-    g_fit.start_ms    = 0u;
-    g_fit.fit_state   = g_fit.capture_ref ? S40_FIT_CAPTURING_REF : S40_FIT_CHECKING;
+    g_fit.active        = true;
+    g_fit.preparing     = true;
+    g_fit.prep_started  = false;
+    g_fit.prewarmed     = false;
+    g_fit.prep_start_ms = 0u; /* Latched in first post-settle tick, after A2DP hold finishes */
+    g_fit.capture_ref   = (action == S40_FIT_CMD_CAPTURE_REF);
+    g_fit.cue_open      = false;
+    g_fit.sent_frames   = 0u;
+    g_fit.start_ms      = 0u;
+    g_fit.fit_state     = g_fit.capture_ref ? S40_FIT_CAPTURING_REF : S40_FIT_CHECKING;
     s40_fit_calib_get_status(out_status);
     return S40_OK;
 }
@@ -189,6 +201,59 @@ void s40_fit_calib_tick(uint32_t now_ms)
         return;
     }
 
+    if (g_fit.preparing) {
+        if (!g_fit.prep_started) {
+            s40_anc_hw_diag_t diag;
+            s40_hal_anc_hw_diag(&diag);
+            if (diag.settling) { return; }
+            g_fit.prep_start_ms = now_ms;
+            g_fit.prep_started  = true;
+            /* Arm DMA, zero ANC fade, and mute dac_cmp in total silence BEFORE opening cue DAC */
+            (void)s40_hal_anc_dma_enable(true);
+            (void)s40_hal_anc_set_channel_gains_q14(0u, 0u, 0u, 0u);
+            s40_hal_anc_set_dac_cmp_enabled(false);
+            g_fit.cmp_muted = true;
+            return;
+        }
+        const uint32_t prep_ms = now_ms - g_fit.prep_start_ms;
+        if (prep_ms < S40_FIT_PREWARM_MS) {
+            return;
+        }
+        if (!g_fit.prewarmed) {
+            (void)s40_hal_anc_dma_enable(true);
+            if (s40_hal_audio_begin_cue(false) != S40_OK) {
+                abort_probe(S40_FIT_ERROR);
+                return;
+            }
+            g_fit.cue_open  = true;
+            g_fit.prewarmed = true;
+        }
+        if (prep_ms < S40_FIT_PREPARE_MS) {
+            memset(s_fit_pcm_buf, 0, sizeof(s_fit_pcm_buf));
+            /* Continuously top up cfifo with silence across the 100 ms warm-up so DAC analog
+             * volume ramp (50 ms) completes in total silence with ~70 ms cushion before sample 0. */
+            for (unsigned iter = 0u; iter < 32u; ++iter) {
+                int q = s40_hal_audio_cue_queued_frames();
+                size_t n = 0u;
+                if (q >= 0) {
+                    if ((uint32_t)q >= S40_FIT_WARM_QUEUE_TGT) { break; }
+                    uint32_t gap = S40_FIT_WARM_QUEUE_TGT - (uint32_t)q;
+                    n = (gap > S40_FIT_CHUNK_FRAMES) ? S40_FIT_CHUNK_FRAMES : (size_t)gap;
+                } else {
+                    if (iter >= 8u) { break; }
+                    n = S40_FIT_CHUNK_FRAMES;
+                }
+                if (s40_hal_audio_write_cue_pcm(s_fit_pcm_buf, n, S40_FIT_PROBE_SR_HZ, false) != S40_OK) {
+                    abort_probe(S40_FIT_ERROR);
+                    return;
+                }
+            }
+            return;
+        }
+        g_fit.preparing = false;
+        g_fit.start_ms  = now_ms;
+    }
+
     if (!g_fit.cue_open) {
         (void)s40_hal_anc_dma_enable(true);
         if (s40_hal_audio_begin_cue(false) != S40_OK) {
@@ -200,10 +265,6 @@ void s40_fit_calib_tick(uint32_t now_ms)
     }
 
     uint32_t elapsed_ms = now_ms - g_fit.start_ms;
-    if (!g_fit.cmp_muted && elapsed_ms >= 55u) {
-        s40_hal_anc_set_dac_cmp_enabled(false);
-        g_fit.cmp_muted = true;
-    }
     int queued = s40_hal_audio_cue_queued_frames();
     uint32_t target = g_fit.sent_frames;
     if (queued >= 0) {
@@ -214,11 +275,10 @@ void s40_fit_calib_tick(uint32_t now_ms)
     if (target > S40_FIT_PROBE_FRAMES) { target = S40_FIT_PROBE_FRAMES; }
 
     while (g_fit.sent_frames < target) {
-        int16_t pcm[S40_FIT_CHUNK_FRAMES * 2u];
         uint32_t rem = target - g_fit.sent_frames;
         size_t n = (rem > S40_FIT_CHUNK_FRAMES) ? S40_FIT_CHUNK_FRAMES : (size_t)rem;
-        s40_fit_dsp_synth_probe_stereo(g_fit.sent_frames, S40_FIT_PROBE_SR_HZ, pcm, n);
-        if (s40_hal_audio_write_cue_pcm(pcm, n, S40_FIT_PROBE_SR_HZ, false) != S40_OK) {
+        s40_fit_dsp_synth_probe_stereo(g_fit.sent_frames, S40_FIT_PROBE_SR_HZ, s_fit_pcm_buf, n);
+        if (s40_hal_audio_write_cue_pcm(s_fit_pcm_buf, n, S40_FIT_PROBE_SR_HZ, false) != S40_OK) {
             abort_probe(S40_FIT_ERROR);
             return;
         }
