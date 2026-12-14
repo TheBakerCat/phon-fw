@@ -41,17 +41,30 @@ toolchain:
 	bash "$(FW_DIR)/tools/setup_toolchain.sh"
 
 q32s-wom:
+	@TC_DIR="$(PHON_TOOLCHAIN_DIR)"; \
+	if [ -z "$$TC_DIR" ] && [ -x "$(WS_DIR)/.agent-tmp/toolchain/jieli/pi32v2/bin/clang" ]; then \
+		TC_DIR="$(WS_DIR)/.agent-tmp/toolchain/jieli/pi32v2"; \
+	fi; \
+	if [ -d "$$TC_DIR/../common" ]; then \
+		TC_MOUNT="$$(cd "$$TC_DIR/.." && pwd):/opt/jieli:ro"; \
+	else \
+		TC_MOUNT="$$TC_DIR:/opt/jieli/pi32v2:ro"; \
+	fi; \
 	docker run --rm --platform linux/amd64 \
-		-v "$(PHON_TOOLCHAIN_DIR):/opt/jieli/pi32v2:ro" \
+		-v "$$TC_MOUNT" \
 		-v "$(Q32S_WORK_DIR):/work" \
 		"$(DOCKER_IMAGE)" \
 		bash /work/build_q32s.sh
 
 fw:
 	@bash "$(FW_DIR)/tools/setup_toolchain.sh" --check >/dev/null || bash "$(FW_DIR)/tools/setup_toolchain.sh"
-	@if [ "$$(uname -s)" = "Linux" ] && [ "$$(uname -m)" = "x86_64" ]; then \
+	@TC_DIR="$(PHON_TOOLCHAIN_DIR)"; \
+	if [ -z "$$TC_DIR" ] && [ -x "$(WS_DIR)/.agent-tmp/toolchain/jieli/pi32v2/bin/clang" ]; then \
+		TC_DIR="$(WS_DIR)/.agent-tmp/toolchain/jieli/pi32v2"; \
+	fi; \
+	if [ "$$(uname -s)" = "Linux" ] && [ "$$(uname -m)" = "x86_64" ]; then \
 		ulimit -n 65536 2>/dev/null || true; \
-		PHON_TOOLCHAIN_DIR="$(PHON_TOOLCHAIN_DIR)" \
+		PHON_TOOLCHAIN_DIR="$$TC_DIR" \
 		PHON_BASE_UFW="$(PHON_BASE_UFW)" \
 		PHON_OTA_KEY_FILE="$(PHON_OTA_KEY_FILE)" \
 		JIELI_BR50_SDK_DIR="$(JIELI_BR50_SDK_DIR)" \
@@ -64,6 +77,11 @@ fw:
 		cmake --build "$(FW_DIR)/$(BR50_BUILD_DIR)"; \
 	else \
 		DOCKER_EXTRA_ARGS=(); \
+		if [ -d "$$TC_DIR/../common" ]; then \
+			DOCKER_EXTRA_ARGS+=(-v "$$(cd "$$TC_DIR/.." && pwd):/opt/jieli:ro"); \
+		else \
+			DOCKER_EXTRA_ARGS+=(-v "$$TC_DIR:/opt/jieli/pi32v2:ro"); \
+		fi; \
 		if [ -n "$(PHON_BASE_UFW)" ] && [ -f "$(PHON_BASE_UFW)" ]; then \
 			DOCKER_EXTRA_ARGS+=(-v "$(PHON_BASE_UFW):/ws/base.ufw:ro" -e PHON_BASE_UFW=/ws/base.ufw); \
 		fi; \
@@ -72,7 +90,6 @@ fw:
 		fi; \
 		docker run --rm --platform linux/amd64 \
 			--ulimit nofile=65536:65536 \
-			-v "$(PHON_TOOLCHAIN_DIR):/opt/jieli/pi32v2:ro" \
 			-v "$(JIELI_BR50_SDK_DIR):/sdk:ro" \
 			"$${DOCKER_EXTRA_ARGS[@]}" \
 			-v "$(FW_DIR):/ws/phon-fw" \
@@ -90,9 +107,13 @@ fw:
 
 fw-br28:
 	@bash "$(FW_DIR)/tools/setup_toolchain.sh" --check >/dev/null || bash "$(FW_DIR)/tools/setup_toolchain.sh"
-	@if [ "$$(uname -s)" = "Linux" ] && [ "$$(uname -m)" = "x86_64" ]; then \
+	@TC_DIR="$(PHON_TOOLCHAIN_DIR)"; \
+	if [ -z "$$TC_DIR" ] && [ -x "$(WS_DIR)/.agent-tmp/toolchain/jieli/pi32v2/bin/clang" ]; then \
+		TC_DIR="$(WS_DIR)/.agent-tmp/toolchain/jieli/pi32v2"; \
+	fi; \
+	if [ "$$(uname -s)" = "Linux" ] && [ "$$(uname -m)" = "x86_64" ]; then \
 		ulimit -n 65536 2>/dev/null || true; \
-		PHON_TOOLCHAIN_DIR="$(PHON_TOOLCHAIN_DIR)" \
+		PHON_TOOLCHAIN_DIR="$$TC_DIR" \
 		JIELI_BR28_SDK_DIR="$(JIELI_BR28_SDK_DIR)" \
 		cmake -S "$(FW_DIR)" -B "$(FW_DIR)/$(BR28_BUILD_DIR)" -GNinja \
 			-DS40_TARGET_BR28=ON \
@@ -101,12 +122,16 @@ fw-br28:
 		cmake --build "$(FW_DIR)/$(BR28_BUILD_DIR)"; \
 	else \
 		DOCKER_BR28_ARGS=(); \
+		if [ -d "$$TC_DIR/../common" ]; then \
+			DOCKER_BR28_ARGS+=(-v "$$(cd "$$TC_DIR/.." && pwd):/opt/jieli:ro"); \
+		else \
+			DOCKER_BR28_ARGS+=(-v "$$TC_DIR:/opt/jieli/pi32v2:ro"); \
+		fi; \
 		if [ -d "$(JIELI_BR28_SDK_DIR)" ]; then \
 			DOCKER_BR28_ARGS+=(-v "$(JIELI_BR28_SDK_DIR):/sdk-br28:ro"); \
 		fi; \
 		docker run --rm --platform linux/amd64 \
 			--ulimit nofile=65536:65536 \
-			-v "$(PHON_TOOLCHAIN_DIR):/opt/jieli/pi32v2:ro" \
 			"$${DOCKER_BR28_ARGS[@]}" \
 			-v "$(FW_DIR):/ws/phon-fw" \
 			-w /ws/phon-fw \
