@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Bi-Color Red/White LED Manager (F2)
+ * Phon S40 Firmware — Bi-Color Red/White LED Manager (F2)
  *
  * Drives PC03 (Red) and PB04 (White) with strict High-Z OFF in OFF_SILENT and
  * idle states, auto-heals zero color_mask when active, plays a crisp 320 ms

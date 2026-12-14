@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Developer USB-C Rescue, Live CDC Console, LED Probe, Cue Synth & Crash Decoder CLI.
 
-Target Hardware: Haylou S40 (`JL7083F6` / `br50`).
+Target Hardware: Phon S40 (`JL7083F6` / `br50`).
 
 Supported Operations:
 1. `console`               : Connect to background USB-C CDC ACM (`/dev/cu.usbmodem*` or
@@ -11,7 +11,7 @@ Supported Operations:
 3. `tone`                  : Audition any of the 16 zero-DC polyphonic audio cues (`1..16`,
                              symbolic name, or `all`) over USB-C CDC.
 4. `crash` / `crash-decode`: Parse & symbolicate `0x1F4000` 4 KB crash sector dumps or
-                             128-byte `s40_crash_record_t` frames against `s40_sdk.elf`/`.lst`.
+                             128-byte `phon_crash_record_t` frames against `phon-fw-jl708n.elf`/`.lst`.
 5. `dfu`                   : Trigger driverless jump into MaskROM USB ISP DFU
                              (`nvram_set_boot_state(2)`) via Custom Vendor HID (`53 34 30 DF`)
                              or CDC `dfu` fallback.
@@ -32,9 +32,9 @@ from pathlib import Path
 
 FW_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pack_s40_fw import crc16_xmodem, redact_pii  # noqa: E402
+from pack_phon_fw import crc16_xmodem, redact_pii  # noqa: E402
 
-S40_CRASH_MAGIC = 0x53343021  # "S40!"
+PHON_CRASH_MAGIC = 0x50484F4E  # "PHON"
 S40_CRASH_RECORD_SIZE = 128
 S40_CRASH_SECTOR_ADDR = 0x1F4000
 S40_CRASH_SECTOR_SIZE = 4096
@@ -93,11 +93,11 @@ class CrashRecord:
 
 
 def parse_crash_record(raw128: bytes, slot_index: int = 0) -> CrashRecord | None:
-    """Decode a 128-byte `s40_crash_record_t` slot (`None` if erased `0xFF`)."""
+    """Decode a 128-byte `phon_crash_record_t` slot (`None` if erased `0xFF`)."""
     if len(raw128) != S40_CRASH_RECORD_SIZE or raw128 == (b"\xff" * S40_CRASH_RECORD_SIZE):
         return None
     magic, version, crc16, active_bank, uptime_ms = struct.unpack_from("<IHHII", raw128, 0)
-    if magic != S40_CRASH_MAGIC:
+    if magic != PHON_CRASH_MAGIC:
         return None
     calc_crc = crc16_xmodem(raw128[0x08:0x80])
     regs = struct.unpack_from("<16I", raw128, 0x10)
@@ -500,7 +500,7 @@ def cmd_crash(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Haylou S40 USB-C Rescue, Live CDC Console, LED Probe, Cue Synth & Crash Decoder CLI."
+        description="Phon S40 USB-C Rescue, Live CDC Console, LED Probe, Cue Synth & Crash Decoder CLI."
     )
     sub = parser.add_subparsers(dest="subcmd", required=True)
 
@@ -554,8 +554,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Decode and symbolicate 0x1F4000 crash records",
     )
     p_crash.add_argument("file", type=Path, help="Path to 128 B record, 4 KB sector, or 2 MB NOR flash dump")
-    p_crash.add_argument("--elf", type=Path, default=None, help="Optional s40_sdk.elf for addr2line/llvm-symbolizer")
-    p_crash.add_argument("--lst", type=Path, default=None, help="Optional s40_sdk.lst disassembly for symbol lookup")
+    p_crash.add_argument("--elf", type=Path, default=None, help="Optional phon-fw-jl708n.elf for addr2line/llvm-symbolizer")
+    p_crash.add_argument("--lst", type=Path, default=None, help="Optional phon-fw-jl708n.lst disassembly for symbol lookup")
 
     p_dfu = sub.add_parser("dfu", help="Reboot S40 into MaskROM USB ISP DFU via Custom HID or CDC")
     p_dfu.add_argument("--vid", type=lambda x: int(x, 0), default=DEFAULT_USB_VID, help="USB Vendor ID")

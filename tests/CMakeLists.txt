@@ -36,7 +36,7 @@ s40_add_host_c_test(test_limiter_plc            "${CMAKE_CURRENT_SOURCE_DIR}/uni
 s40_add_host_c_test(test_ldac_dec               "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ldac_dec.c")
 s40_add_host_c_test(test_lc3_dec                "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_lc3_dec.c")
 s40_add_host_c_test(test_src_polyphase          "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_src_polyphase.c")
-s40_add_host_c_test(test_ofw_audio_graph        "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ofw_audio_graph.c")
+s40_add_host_c_test(test_phon_audio_graph        "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_phon_audio_graph.c")
 s40_add_host_c_test(test_crypto                 "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_crypto.c")
 s40_add_host_c_test(test_r0b_r5b_bridges        "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_r0b_r5b_bridges.c")
 s40_add_host_c_test(test_r0c_r5c_bridges        "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_r0c_r5c_bridges.c")

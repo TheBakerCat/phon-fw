@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — USB-C Ring Logger & Custom HID Rescue
+ * Phon S40 Firmware — USB-C Ring Logger & Custom HID Rescue
  *
  * Implements lockless 2 KB ring logger (s40_log), Custom HID 0x53 0x34 0x30 0xDF
  * MaskROM DFU escape + 0xC0/0xC1 crash dump readout, and non-blocking CDC RX poll.
@@ -158,7 +158,7 @@ void s40_usb_console_rx_bytes(const uint8_t *data, size_t len)
 
 int s40_usb_custom_hid_rx(const uint8_t *report, size_t len, uint8_t *tx_resp, size_t tx_max)
 {
-    static s40_crash_record_t s_hid_rec;
+    static phon_crash_record_t s_hid_rec;
     if (tx_resp != NULL && tx_max > 0u) { memset(tx_resp, 0, tx_max); }
     if (report == NULL || len < 4u) { return S40_ERR_ARG; }
 

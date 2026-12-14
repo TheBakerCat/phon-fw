@@ -36,7 +36,7 @@ static void test_ascii_and_hash(void)
 
     CHECK_TRUE(s40_r0b_ascii_strcmp_nocase("HeLLo?", "hello!", 8) == 0, "StrCmpNoCase '?'");
     CHECK_TRUE(s40_r0b_ascii_strcmp_nocase_all("HeLLo?", "hello!", 8) == 6, "StrCmpNoCaseAll no wildcard");
-    CHECK_TRUE(s40_r0b_ascii_strcmp_nocase_all("OpenFW", "openfw", 10) == 0, "StrCmpNoCaseAll exact");
+    CHECK_TRUE(s40_r0b_ascii_strcmp_nocase_all("PhonFW", "phonfw", 10) == 0, "StrCmpNoCaseAll exact");
 
     uint32_t v = 999u;
     CHECK_TRUE(s40_r0b_ascii_str_to_int("00425", &v, 5u) == 0u && v == 425u, "StrToInt valid");

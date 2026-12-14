@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — USB-C CDC CLI & Custom HID Rescue
+ * Phon S40 Firmware — USB-C CDC CLI & Custom HID Rescue
  *
  * SPDX-License-Identifier: Apache-2.0
  */

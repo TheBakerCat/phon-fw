@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "phon/proto/gatt_wire.h"
 #include "s40/hal/types.h"
 #include "s40/hal/bt_radio.h"
 #include "s40/hal/pm.h"
@@ -70,7 +71,7 @@ static const struct lp_ws_t k_s40_lp_winsize = {400u, 400u, 400u, 400u, 1u};
 const u8 *bt_get_mac_addr(void)     { return g_s40_edr_mac; }
 void bt_update_mac_addr(u8 *addr)   { if (addr != NULL) { memcpy(g_s40_edr_mac, addr, 6u); } }
 const u8 *s40_br50_bt_get_lea_mac(void) { return g_s40_lea_mac; }
-const char *bt_get_local_name(void) { return "S40-OpenFW"; }
+const char *bt_get_local_name(void) { return PHON_BLE_NAME_CLASSIC; }
 const char *bt_get_pin_code(void)   { return "0000"; }
 
 static s40_hal_bt_event_cb_t g_bt_evt_cb = NULL;
@@ -503,7 +504,7 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
         switch (event) {
         case BT_STATUS_INIT_OK:
             g_bt_classic_ready = true;
-            lmp_hci_write_local_name("S40-OpenFW");
+            lmp_hci_write_local_name(PHON_BLE_NAME_CLASSIC);
             if (s40_br50_ble_start_stack(g_s40_ble_mac) == S40_OK) {
                 s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_READY);
             } else {

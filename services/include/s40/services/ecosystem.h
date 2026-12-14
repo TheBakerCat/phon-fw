@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Open Firmware — Bluetooth Ecosystem Service (Wave 3: D1, D2, D3)
+ * Phon S40 Firmware — Bluetooth Ecosystem Service (Wave 3: D1, D2, D3)
  *
  * D1: Dual-Mode Multipoint (1T2) host registry, source switch & call priority
  * D2: Developer Google Fast Pair (0xFE2C) & Microsoft Swift Pair (0xFF 0x06 0x00)

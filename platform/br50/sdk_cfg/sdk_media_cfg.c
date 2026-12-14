@@ -178,7 +178,7 @@ int audio_general_init(void)
     return 0;
 }
 
-/* Exact Haylou S40 5-Differential-Mic Platform Configuration (ADC0..ADC4) */
+/* Exact Phon S40 5-Differential-Mic Platform Configuration (ADC0..ADC4) */
 struct audio_adc_private_param adc_private_param = {
     .performance_mode = ADC_MODE_HIGH_PERFORMANCE, /* Full analog bias headroom for ADC2 talk mic & ANC */
     .mic_ldo_vsel     = 0,   /* 1.5 V base / factory trim on PD09 per S40 v1.0.3.0 */

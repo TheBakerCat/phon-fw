@@ -22,7 +22,7 @@ set(_S40_DSP_SRCS
     src/lc3_tables.c
     src/lc3_dec.c
     src/src_polyphase.c
-    src/ofw_audio_graph.c
+    src/phon_audio_graph.c
     src/head_gestures.c
     src/smart_anc_cfg.c
     src/smart_anc_env.c

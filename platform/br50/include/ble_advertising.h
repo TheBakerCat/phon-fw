@@ -2,11 +2,7 @@
 #define S40_BR50_BLE_ADVERTISING_H
 
 #include "s40/hal/bt_radio.h"
-
-#define S40_OF_BEACON_FLAG_CONNECTABLE  (1u << 0)
-#define S40_OF_BEACON_FLAG_TENTATIVE    (1u << 1)
-#define S40_OF_BEACON_FLAG_CHARGING     (1u << 2)
-#define S40_OF_BEACON_FLAG_TWS_DUAL_BAT (1u << 3)
+#include "phon/proto/beacon_wire.h"
 
 typedef void (*s40_br50_remote_name_cb_t)(const uint8_t mac[6], const char *name);
 

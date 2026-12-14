@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — OTA Checksum, Cipher & Crypto Helpers
+ * Phon S40 Firmware — OTA Checksum, Cipher & Crypto Helpers
  *
  * Implements CRC16-XMODEM, JieLi LFSR jl_crypt(0xFFFF), streaming FIPS 180-4
  * SHA-256, and pinned NIST P-256 ECDSA verification over s40_hal_ecdsa_p256_verify.
@@ -8,6 +8,7 @@
  */
 
 #include "s40/services/ota_dualbank.h"
+#include "phon/proto/gatt_wire.h"
 #include "s40/hal/flash.h"
 #include "s40/hal/types.h"
 
@@ -40,23 +41,12 @@ static const uint32_t k_sha256_rc[64] = {
 
 uint16_t s40_crc16_xmodem_update(uint16_t crc, const uint8_t *data, size_t len)
 {
-    if (data == NULL && len > 0u) {
-        return crc;
-    }
-    for (size_t i = 0u; i < len; i++) {
-        crc ^= (uint16_t)((uint16_t)data[i] << 8);
-        for (unsigned bit = 0u; bit < 8u; bit++) {
-            crc = ((crc & 0x8000u) != 0u)
-                      ? (uint16_t)(((uint32_t)crc << 1) ^ 0x1021u)
-                      : (uint16_t)((uint32_t)crc << 1);
-        }
-    }
-    return crc;
+    return phon_crc16_xmodem_update(crc, data, len);
 }
 
 uint16_t s40_crc16_xmodem(const uint8_t *data, size_t len)
 {
-    return s40_crc16_xmodem_update(0x0000u, data, len);
+    return phon_crc16_xmodem(data, len);
 }
 
 void s40_jl_crypt(uint8_t *out, const uint8_t *in, size_t len, uint16_t key)

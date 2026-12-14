@@ -53,9 +53,9 @@ private struct Image {
 
     init(path: String, publicHeader: String) throws {
         let bytes = [UInt8](try Data(contentsOf: URL(fileURLWithPath: path)))
-        guard bytes.count > 128, Array(bytes[0..<8]) == [0x53, 0x34, 0x30, 0x4f, 0x54, 0x41, 0x01, 0x00],
+        guard bytes.count > 128, Array(bytes[0..<8]) == [0x50, 0x48, 0x4f, 0x4e, 0x4f, 0x54, 0x41, 0x01],
               Array(bytes[8..<16]) == [0x4e, 0x38, 0x30, 0x37, 0x4c, 0x4a, 0, 0] else {
-            throw ToolError.invalid("Invalid S40OTA magic or hardware ID")
+            throw ToolError.invalid("Invalid PHONOTA magic or hardware ID")
         }
         let length = Int(read32(bytes, 20))
         guard length <= 0x0f7000, length == bytes.count - 128 else {
@@ -123,11 +123,11 @@ private struct Image {
     }
 }
 
-private let serviceUUID = CBUUID(string: "4855594C-4F53-3430-0001-000000000000")
-private let commandUUID = CBUUID(string: "4855594C-4F53-3430-0002-000000000000")
+private let serviceUUID = CBUUID(string: "50484F4E-5334-3000-0001-000000000000")
+private let commandUUID = CBUUID(string: "50484F4E-5334-3000-0002-000000000000")
 
 private func frame(sequence: UInt8, opcode: UInt8, payload: [UInt8]) -> Data {
-    var result: [UInt8] = [0x53, 0x34, 1, sequence, opcode]
+    var result: [UInt8] = [0x50, 0x48, 1, sequence, opcode]
     append16(UInt16(payload.count), to: &result)
     result += payload
     append16(crc16(result, initial: 0xffff), to: &result)
@@ -184,12 +184,12 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
         switch central.state {
         case .poweredOn:
             if let connected = central.retrieveConnectedPeripherals(withServices: [serviceUUID]).first {
-                print("Found connected OpenFW service UUID, connectability already connected")
+                print("Found connected Phon service UUID, connectability already connected")
                 connect(connected)
             } else {
-                print("Searching for OpenFW service UUID")
+                print("Searching for Phon service UUID")
                 central.scanForPeripherals(withServices: nil)
-                armTimeout(seconds: 30, stage: "searching for S40 OpenFW")
+                armTimeout(seconds: 30, stage: "searching for Phon S40")
             }
         case .unauthorized: fail("Bluetooth permission is required")
         case .poweredOff, .unsupported: fail("Bluetooth is unavailable")
@@ -205,7 +205,7 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
         guard advertisedServices.contains(serviceUUID) || overflowServices.contains(serviceUUID) else { return }
         let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue
         guard connectable != false else { return }
-        print("Matched OpenFW service UUID, connectability \(connectable == true ? "yes" : "unknown")")
+        print("Matched Phon service UUID, connectability \(connectable == true ? "yes" : "unknown")")
         connect(peripheral)
     }
 
@@ -214,12 +214,12 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
         manager.stopScan()
         peripheral.delegate = self
         manager.connect(peripheral)
-        armTimeout(seconds: 30, stage: "connecting to S40 OpenFW")
+        armTimeout(seconds: 30, stage: "connecting to Phon S40")
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         peripheral.discoverServices([serviceUUID])
-        armTimeout(seconds: 30, stage: "discovering the OpenFW service")
+        armTimeout(seconds: 30, stage: "discovering the Phon service")
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -236,7 +236,7 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == serviceUUID }) else {
-            fail("OpenFW service unavailable")
+            fail("Phon service unavailable")
         }
         peripheral.discoverCharacteristics([commandUUID], for: service)
         armTimeout(seconds: 30, stage: "discovering the command characteristic")
@@ -245,7 +245,7 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard error == nil, let cmd = service.characteristics?.first(where: { $0.uuid == commandUUID }),
               cmd.properties.contains(.write), cmd.properties.contains(.notify) else {
-            fail("OpenFW command characteristic unavailable")
+            fail("Phon command characteristic unavailable")
         }
         command = cmd
         peripheral.setNotifyValue(true, for: cmd)
@@ -305,7 +305,7 @@ private final class Uploader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
         guard characteristic.uuid == commandUUID, let expected = pendingOpcode else { return }
         guard error == nil, let value = characteristic.value else { fail("Command response failed") }
         let bytes = [UInt8](value)
-        guard bytes.count >= 10, bytes[0] == 0x53, bytes[1] == 0x34, bytes[2] == 1,
+        guard bytes.count >= 10, bytes[0] == 0x50, bytes[1] == 0x48, bytes[2] == 1,
               Int(read16(bytes, 5)) + 9 == bytes.count,
               crc16(bytes.dropLast(2), initial: 0xffff) == read16(bytes, bytes.count - 2) else {
             fail("Invalid command response")
@@ -882,7 +882,7 @@ private final class GfpVerifier: NSObject, CBCentralManagerDelegate, CBPeriphera
 
         if providerAddrBE == nil {
             print("[GFP] Resolving headset BR/EDR MAC via IOBluetooth for KBP verification...")
-            providerAddrBE = ClassicInquiryHelper(targetName: p.name ?? "S40-OpenFW").resolve(timeoutSeconds: 3.0)
+            providerAddrBE = ClassicInquiryHelper(targetName: p.name ?? "Phon-S40").resolve(timeoutSeconds: 3.0)
         }
         guard let targetAddr = providerAddrBE else {
             fail("Could not auto-resolve Provider BR/EDR MAC via IOBluetooth (macOS CoreBluetooth redacts BLE RPAs); re-run with --provider-addr AA:BB:CC:DD:EE:FF")
@@ -1057,7 +1057,7 @@ private func run() throws {
             guard let value = args.next() else { throw ToolError.invalid("Missing public key header path") }
             keyPath = value
         case "--help":
-            print("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify [--model HEX] [--fp-key KEY] [--provider-addr MAC]] [--public-key HEADER] [IMAGE.s40ota]")
+            print("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify [--model HEX] [--fp-key KEY] [--provider-addr MAC]] [--public-key HEADER] [IMAGE.phonota]")
             return
         default:
             guard !arg.hasPrefix("-"), imagePath == nil else { throw ToolError.invalid("Unexpected argument: \(arg)") }
@@ -1090,7 +1090,7 @@ private func run() throws {
         return
     }
     guard !(upload && verifyOnly), let imagePath else {
-        throw ToolError.invalid("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify] [--public-key HEADER] [IMAGE.s40ota]")
+        throw ToolError.invalid("Usage: ble_ota [--verify | --upload | --smart-anc-check | --gfp-verify] [--public-key HEADER] [IMAGE.phonota]")
     }
     let image = try Image(path: imagePath, publicHeader: keyPath)
     if verifyOnly { return }

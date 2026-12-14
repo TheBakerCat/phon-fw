@@ -12,10 +12,10 @@ FW_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 WS_ROOT="$(cd "${FW_ROOT}/.." && pwd)"
 TOOLCHAIN_ROOT="${PI32V2_CACHE_DIR:-${WS_ROOT}/.agent-tmp/toolchain}"
 JIELI_DIR="${TOOLCHAIN_ROOT}/jieli"
-PI32V2_DIR="${JIELI_DIR}/pi32v2"
+PI32V2_DIR="${PHON_TOOLCHAIN_DIR:-${JIELI_DIR}/pi32v2}"
 ARCHIVE_PATH="${TOOLCHAIN_ROOT}/jieli-linux-toolchains.tar.xz"
 TOOLCHAIN_URL="https://pkgman.jieliapp.com/s/linux-toolchain"
-DOCKER_IMAGE="${S40_BUILDER_IMAGE:-s40-pi32v2-builder:latest}"
+DOCKER_IMAGE="${PHON_BUILDER_IMAGE:-${S40_BUILDER_IMAGE:-phon-pi32v2-builder:latest}}"
 
 check_only=0
 skip_docker=0
@@ -40,8 +40,14 @@ verify_extracted_files() {
 }
 
 if [[ "${check_only}" -eq 1 ]]; then
-    if [[ -x "/opt/jieli/pi32v2/bin/clang" ]]; then
+    if [[ -n "${PHON_TOOLCHAIN_DIR:-}" && -x "${PHON_TOOLCHAIN_DIR}/bin/clang" ]]; then
+        echo "OK: pi32v2 toolchain found at PHON_TOOLCHAIN_DIR"
+        exit 0
+    elif [[ -x "/opt/jieli/pi32v2/bin/clang" ]]; then
         echo "OK: Native Linux pi32v2 toolchain found at /opt/jieli/pi32v2"
+        exit 0
+    elif [[ -x "${WS_ROOT}/_archive/toolchain/jieli/pi32v2/bin/clang" ]]; then
+        echo "OK: Cached pi32v2 toolchain verified in _archive/toolchain/jieli/pi32v2"
         exit 0
     elif verify_extracted_files; then
         echo "OK: Cached pi32v2 toolchain verified in .agent-tmp/toolchain/jieli/pi32v2"
@@ -50,6 +56,10 @@ if [[ "${check_only}" -eq 1 ]]; then
         echo "MISSING: pi32v2 toolchain not yet extracted in .agent-tmp/toolchain/jieli/pi32v2" >&2
         exit 1
     fi
+fi
+
+if [[ -z "${PHON_TOOLCHAIN_DIR:-}" && -x "${WS_ROOT}/_archive/toolchain/jieli/pi32v2/bin/clang" ]]; then
+    PI32V2_DIR="${WS_ROOT}/_archive/toolchain/jieli/pi32v2"
 fi
 
 mkdir -p "${JIELI_DIR}"

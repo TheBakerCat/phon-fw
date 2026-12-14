@@ -12,6 +12,7 @@
 #include "a2dp_player.h"
 #include "s40/hal/bt_radio.h"
 #include "s40/hal/pm.h"
+#include "phon/proto/gatt_wire.h"
 #include "s40/hal/types.h"
 #include <string.h>
 #include "app_config.h"
@@ -615,7 +616,7 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
     }
     if (packet[2] == 0x1au && size >= 8u && packet[1] >= 7u && g_cis_en) {
         /* HCI_LE_CIS_REQUEST (btstack le_hci_emit_event passes packet[1] + 1 = 8 at s40_sdk.lst:4058bca):
-         * OpenFW does not open btstack.a(cig_peripheral), so hci_run_iso_tasks() skips 0x2066; accept here. */
+         * Phon does not open btstack.a(cig_peripheral), so hci_run_iso_tasks() skips 0x2066; accept here. */
         const u16 acl_hdl = (u16)((u16)packet[3] | ((u16)packet[4] << 8));
         const u16 cis_hdl = (u16)((u16)packet[5] | ((u16)packet[6] << 8));
         g_lea_diag.cis_req_n++;
@@ -1218,7 +1219,7 @@ void s40_br50_lea_gatt_register(const uint8_t *user_profile_db)
 {
     if (g_lea_gatt_ready) { return; }
     g_lea_gatt_ready = true;
-    static const char k_lea_name[] = "S40-OpenFW LE";
+    static const char k_lea_name[] = PHON_BLE_NAME_LE;
     le_audio_name_reset((u8 *)(uintptr_t)k_lea_name, (u8)(sizeof(k_lea_name) - 1u));
     if (!g_lea_hci_cb_reg) {
         g_lea_hci_cb_reg = true;

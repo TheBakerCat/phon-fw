@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Top-Level Headset Application
+ * Phon S40 Firmware — Top-Level Headset Application
  *
  * Orchestrates early rescue checks, subsystem bring-up (BSP, USB-C CLI,
  * 24-bit Audio/DAC/ANC/PEQ/Cues, ICM-42607-P/Gestures/P11 Sleep, BT/GATT),
@@ -11,7 +11,7 @@
 #include "s40/app/headset_app.h"
 #include "s40/bsp/board.h"
 #include "s40/proto/gatt_router.h"
-#include "s40/proto/smart_anc_wire.h"
+#include "phon/proto/smart_anc_wire.h"
 #include "s40/services/anc_mgr.h"
 #include "s40/services/audio_router.h"
 #include "s40/services/battery.h"
@@ -49,12 +49,12 @@ static void sync_ble_beacon_status(void)
 {
     bool is_charging = false;
     uint8_t bat_pct = s40_battery_get_percent_1pct(NULL, &is_charging);
-    uint8_t flags = S40_BEACON_FLAG_CONNECTABLE;
+    uint8_t flags = PHON_BEACON_FLAG_CONNECTABLE;
     if (is_charging) {
-        flags |= S40_BEACON_FLAG_CHARGING;
+        flags |= PHON_BEACON_FLAG_CHARGING;
     }
     if (s40_tentative_is_pending()) {
-        flags |= S40_BEACON_FLAG_TENTATIVE;
+        flags |= PHON_BEACON_FLAG_TENTATIVE;
     }
     s40_hal_bt_update_beacon_status(bat_pct, flags);
 }
@@ -62,7 +62,7 @@ static void sync_ble_beacon_status(void)
 static void notify_smart_anc_state(void)
 {
     s40_smart_anc_telem_t t;
-    uint8_t pl[S40_SMART_ANC_TELEM_WIRE_BYTES];
+    uint8_t pl[PHON_SMART_ANC_TELEM_WIRE_BYTES];
     s40_smart_anc_get_telem(&t);
     s40_wire_wr_le16(&pl[0], t.eff_ff_q14);
     s40_wire_wr_le16(&pl[2], t.eff_fb_q14);
@@ -80,7 +80,7 @@ static void notify_smart_anc_state(void)
     pl[18] = t.fit_comp_l_db_x10;
     pl[19] = t.fit_comp_r_db_x10;
     s40_wire_wr_le32(&pl[20], t.dma_frames);
-    s40_gatt_notify_event((uint8_t)S40_EVT_SMART_ANC_STATE, pl, sizeof(pl));
+    s40_gatt_notify_event((uint8_t)PHON_EVT_SMART_ANC_STATE, pl, sizeof(pl));
 }
 
 static void on_head_gesture(s40_gesture_t gesture)
@@ -88,7 +88,7 @@ static void on_head_gesture(s40_gesture_t gesture)
     if (gesture == S40_GESTURE_NONE) { return; }
     (void)s40_cues_play(S40_CUE_GESTURE_TICK, false);
     uint8_t payload[1] = { (uint8_t)gesture };
-    s40_gatt_notify_event((uint8_t)S40_EVT_GESTURE_DETECTED, payload, 1u);
+    s40_gatt_notify_event((uint8_t)PHON_EVT_GESTURE_DETECTED, payload, 1u);
     s40_log("[APP] Head gesture=%u\n", (unsigned)gesture);
 }
 
@@ -128,7 +128,7 @@ static void cycle_anc_with_cue(void)
     if (s40_anc_set_mode(next, depth, wind) == 0) {
         (void)s40_cues_play(cue, false);
         uint8_t evt[3] = {(uint8_t)next, (uint8_t)depth, wind ? 1u : 0u};
-        s40_gatt_notify_event((uint8_t)S40_EVT_ANC_MODE_CHANGED, evt, sizeof(evt));
+        s40_gatt_notify_event((uint8_t)PHON_EVT_ANC_MODE_CHANGED, evt, sizeof(evt));
         notify_smart_anc_state();
         s40_log("[APP] ANC mode=%u\n", (unsigned)next);
     }
@@ -219,9 +219,9 @@ int s40_app_init(void)
     if (!s40_ecosystem_findmy_is_burst_active()) {
         s40_led_mgr_trigger_fx(S40_LED_FX_POWER_ON);
         (void)s40_cues_play(S40_CUE_POWER_ON, false);
-        s40_log("[APP] Haylou S40 OpenFW ready\n");
+        s40_log("[APP] Phon S40 ready\n");
     } else {
-        s40_log("[APP] Haylou S40 OpenFW silent Find-My wake\n");
+        s40_log("[APP] Phon S40 silent Find-My wake\n");
     }
     return S40_OK;
 }

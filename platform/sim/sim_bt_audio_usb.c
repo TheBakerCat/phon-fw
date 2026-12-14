@@ -95,7 +95,7 @@ static struct {
 void s40_sim_bt_audio_usb_reset(void)
 {
     memset(&g_io, 0, sizeof(g_io));
-    g_io.last_beacon_flags = S40_BEACON_FLAG_CONNECTABLE;
+    g_io.last_beacon_flags = PHON_BEACON_FLAG_CONNECTABLE;
     g_io.mp_enabled = true;
     g_io.mp_active_slot = 0xFFu;
     s40_sim_smart_anc_reset();
@@ -460,7 +460,7 @@ void s40_hal_bt_notify_battery_1pct(uint8_t pct) { g_io.last_bat_pct = pct; }
 void s40_hal_bt_update_beacon_status(uint8_t pct, uint8_t beacon_flags)
 {
     g_io.last_bat_pct = pct;
-    g_io.last_beacon_flags = (uint8_t)(beacon_flags | S40_BEACON_FLAG_CONNECTABLE);
+    g_io.last_beacon_flags = (uint8_t)(beacon_flags | PHON_BEACON_FLAG_CONNECTABLE);
 }
 
 int s40_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint16_t len)

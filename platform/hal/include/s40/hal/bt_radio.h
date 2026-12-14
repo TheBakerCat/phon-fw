@@ -194,10 +194,7 @@ int s40_hal_bt_set_lea_cis_enabled(bool en);
 int s40_hal_bt_auracast_scan(bool en);
 int s40_hal_bt_auracast_join(uint32_t broadcast_id, const uint8_t code16[16], bool encrypted);
 int s40_hal_bt_auracast_leave(void);
-#define S40_BEACON_FLAG_CONNECTABLE  (1u << 0)
-#define S40_BEACON_FLAG_TENTATIVE    (1u << 1)
-#define S40_BEACON_FLAG_CHARGING     (1u << 2)
-#define S40_BEACON_FLAG_TWS_DUAL_BAT (1u << 3)
+#include "phon/proto/beacon_wire.h"
 
 void s40_hal_bt_notify_battery_1pct(uint8_t pct);
 void s40_hal_bt_update_beacon_status(uint8_t pct, uint8_t beacon_flags);

@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Factory Hybrid ANC & Transparency Mgr
+ * Phon S40 Firmware — Factory Hybrid ANC & Transparency Mgr
  *
  * SPDX-License-Identifier: Apache-2.0
  */

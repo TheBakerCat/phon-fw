@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""End-to-end verification suite for `pack_s40_fw.py`, `usb_rescue_cli.py`, and `stream.bin`.
+"""End-to-end verification suite for `pack_phon_fw.py`, `usb_rescue_cli.py`, and `stream.bin`.
 
 Tests:
-1. Bit-exact 1:1 SHA-256 round-trip against stock `update_s40_1030.ufw` + external `verify_s40_ufw.py`.
-2. Custom variable-length `app.bin` + `stream.bin` packing into `.ufw` (`ANCIF` preserved) & `.s40ota`.
+1. Bit-exact 1:1 SHA-256 round-trip against stock `update_s40_1030.ufw`.
+2. Custom variable-length `app.bin` + `stream.bin` packing into `.ufw` (`ANCIF` preserved) & `.phonota`.
 3. `h1000` `jl_crypt(0xFFFF)` round-trip and XIP-safe `0x00*32 -> eh=0xdfff != 0xac87` proof.
-4. NIST P-256 ECDSA signature verification and tamper rejection on `.s40ota`.
+4. NIST P-256 ECDSA signature verification and tamper rejection on `.phonota`.
 5. `--from-flash-dump` 2 MB NOR dump `chip_key` recovery, Bank 1/2 merge, calibration/MAC
    preservation (`0x1F5000..0x200000`), and strict Zero-PII log redaction.
-6. `usb_rescue_cli.py` `0x1F4000` `s40_crash_record_t` decoding, `.lst` symbolication, & HID DFU frame.
+6. `usb_rescue_cli.py` `0x1F4000` `phon_crash_record_t` decoding, `.lst` symbolication, & HID DFU frame.
 7. `compile_stream_bin.py --verify` integration check (when `compile_stream_bin.py` is present).
 """
 
@@ -27,10 +27,13 @@ FW_ROOT = Path(__file__).resolve().parent.parent
 TOOLS_DIR = FW_ROOT / "tools"
 sys.path.insert(0, str(TOOLS_DIR))
 
-import pack_s40_fw as pack  # noqa: E402
+import pack_phon_fw as pack  # noqa: E402
 import usb_rescue_cli as rescue  # noqa: E402
 
-STOCK_UFW = FW_ROOT.parent / "firmware/S40/v1.0.3.0/update_s40_1030.ufw"
+STOCK_UFW = Path(
+    os.environ.get("PHON_BASE_UFW")
+    or str(FW_ROOT.parent / "_archive/firmware/S40/v1.0.3.0/update_s40_1030.ufw")
+)
 EXPECTED_STOCK_SHA256 = "af3d0f9e6abe6c05d72fdf1bc2e6c3175ee607bd07311ceaaeca88da2a59b92c"
 
 
@@ -62,15 +65,6 @@ class TestPackAndStream(unittest.TestCase):
 
         stats = pack.verify_ufw_container(rebuilt, expected_preserve_ancif=False)
         self.assertEqual(stats["bank_el"], pack.STOCK_BANK_EL)
-        if pack.EXTERNAL_VERIFY_SCRIPT.is_file():
-            import verify_s40_ufw as ext_v  # type: ignore[import-not-found]
-
-            raw1 = rebuilt[0x02EDE0 : 0x02EDE0 + 0x0ED000]
-            ext_v.verify_block_xref_hygiene(
-                "flash.bin",
-                pack.jl_sector_crypt(raw1[0x1020:], pack.S40_CHIP_KEY, base_addr=0),
-                is_patched=False,
-            )
 
     def test_02_h1000_roundtrip_and_xip_zero_rollback(self) -> None:
         pack.verify_xip_zero_rollback_invariant()
@@ -85,7 +79,7 @@ class TestPackAndStream(unittest.TestCase):
         self.assertEqual(seq, 42)
         self.assertEqual(el, len(sample_plain))
 
-    def test_03_custom_variable_bank_and_ecdsa_s40ota(self) -> None:
+    def test_03_custom_variable_bank_and_ecdsa_phonota(self) -> None:
         # Build a compact synthetic clean-slate app.bin (e.g., 128 KB + non-aligned tail)
         synthetic_app = os.urandom(131070)
         stream_path = FW_ROOT / "assets/stream.bin"
@@ -121,32 +115,32 @@ class TestPackAndStream(unittest.TestCase):
             stats_352 = pack.verify_ufw_container(ufw_352, expected_preserve_ancif=True)
             self.assertEqual(stats_352["p11_bytes"], 10244)
 
-        ota_bytes = pack.build_s40ota_image(
+        ota_bytes = pack.build_phonota_image(
             plain_bank=plain_bank,
             enc_bank=enc_bank,
             priv_scalar=self.priv_key,
             fw_version=0x00010203,
         )
-        info = pack.verify_s40ota_image(ota_bytes, self.pub_key)
+        info = pack.verify_phonota_image(ota_bytes, self.pub_key)
         self.assertEqual(info["fw_version"], 0x00010203)
         self.assertEqual(info["image_size"], len(enc_bank))
 
         # Verify 1-bit tamper in ciphertext is rejected
         tampered_payload = bytearray(ota_bytes)
-        tampered_payload[pack.S40OTA_HEADER_SIZE + 17] ^= 0x01
+        tampered_payload[pack.PHONOTA_HEADER_SIZE + 17] ^= 0x01
         with self.assertRaises(ValueError):
-            pack.verify_s40ota_image(bytes(tampered_payload), self.pub_key)
+            pack.verify_phonota_image(bytes(tampered_payload), self.pub_key)
 
         # Verify 1-bit tamper in ECDSA signature is rejected
         tampered_sig = bytearray(ota_bytes)
         tampered_sig[0x45] ^= 0x80
         with self.assertRaises(ValueError):
-            pack.verify_s40ota_image(bytes(tampered_sig), self.pub_key)
+            pack.verify_phonota_image(bytes(tampered_sig), self.pub_key)
 
         # Verify wrong public key is rejected
         wrong_pub = pack.p256_public_key_xy(pack.derive_dev_private_key(b"different-key"))
         with self.assertRaises(ValueError):
-            pack.verify_s40ota_image(ota_bytes, wrong_pub)
+            pack.verify_phonota_image(ota_bytes, wrong_pub)
 
     def test_04_flash_dump_2mb_merge_and_zero_pii(self) -> None:
         # Build a synthetic 2 MB hardware NOR flash dump with Bank 1 (seq=2) & Bank 2 (seq=7)
@@ -191,7 +185,7 @@ class TestPackAndStream(unittest.TestCase):
             proc = subprocess.run(
                 [
                     sys.executable,
-                    str(TOOLS_DIR / "pack_s40_fw.py"),
+                    str(TOOLS_DIR / "pack_phon_fw.py"),
                     "--app-bin",
                     str(app_in),
                     "--from-flash-dump",
@@ -246,7 +240,7 @@ class TestPackAndStream(unittest.TestCase):
         log_msg = f"bt init fault at {synthetic_mac_upper}".encode("ascii") + b"\x00"
         rec[0x5C : 0x5C + len(log_msg)] = log_msg
         crc = pack.crc16_xmodem(bytes(rec[0x08:0x80]))
-        struct.pack_into("<IHH", rec, 0x00, rescue.S40_CRASH_MAGIC, 1, crc)
+        struct.pack_into("<IHH", rec, 0x00, rescue.PHON_CRASH_MAGIC, 1, crc)
 
         sector = bytearray(b"\xff" * 4096)
         sector[0:128] = rec
@@ -269,8 +263,8 @@ class TestPackAndStream(unittest.TestCase):
             self.assertIn("XX:XX:XX:XX:XX:XX", rendered_gnu)
             self.assertNotIn(synthetic_mac_upper, rendered_gnu)
 
-            # 2. JieLi LLVM pi32v2 objdump (`symbol:\n 40020f0: ...`) format (`s40_sdk.lst`)
-            jieli_lst = Path(tmp) / "s40_sdk.lst"
+            # 2. JieLi LLVM pi32v2 objdump (`symbol:\n 40020f0: ...`) format (`phon-fw-jl708n.lst`)
+            jieli_lst = Path(tmp) / "phon-fw-jl708n.lst"
             jieli_lst.write_text(
                 "Disassembly of section .text:\n\n"
                 "s40_bt_gatt_init:\n"

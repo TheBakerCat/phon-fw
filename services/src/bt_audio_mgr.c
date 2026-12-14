@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Bluetooth Audio Transport Manager
+ * Phon S40 Firmware — Bluetooth Audio Transport Manager
  *
  * Implements zero-reboot runtime mode switching (CLASSIC_LDAC, CLASSIC_AAC_SBC,
  * LE_UNICAST_CIS, AURACAST_BIS), clean Classic <-> CIS/BIS handover, BT/mode
@@ -21,10 +21,10 @@
 
 #include <string.h>
 
-#define S40_CODEC_ID_LC3_CIS  4u
-#define S40_CODEC_ID_LC3_BIS  5u
-#define S40_CODEC_ID_UAC_PCM  7u
-#define S40_EVT_ID_AUDIO_MODE 0x04u
+#define PHON_CODEC_ID_LC3_CIS  4u
+#define PHON_CODEC_ID_LC3_BIS  5u
+#define PHON_CODEC_ID_UAC_PCM  7u
+#define PHON_EVT_ID_AUDIO_MODE 0x04u
 
 extern void s40_auracast_mgr_reset(bool initialized);
 
@@ -61,7 +61,7 @@ static void emit_audio_mode_notify(void)
         (uint8_t)((rate >> 16u) & 0xFFu),
         (uint8_t)((rate >> 24u) & 0xFFu)
     };
-    (void)s40_hal_gatt_notify_telemetry(S40_EVT_ID_AUDIO_MODE, evt, sizeof(evt));
+    (void)s40_hal_gatt_notify_telemetry(PHON_EVT_ID_AUDIO_MODE, evt, sizeof(evt));
 }
 
 static void s40_bt_on_hal_event(s40_bt_event_id_t evt, uint32_t arg)
@@ -132,7 +132,7 @@ void s40_bt_lea_on_unicast_event(uint8_t unicast_evt, uint32_t sample_rate_hz, u
             if (g_bt.mode == S40_BT_MODE_AURACAST_BIS) { (void)s40_bt_auracast_stop(false); }
             else { s40_hal_bt_pause_a2dp(); }
             g_bt.mode           = S40_BT_MODE_LE_UNICAST_CIS;
-            g_bt.codec          = S40_CODEC_ID_LC3_CIS;
+            g_bt.codec          = PHON_CODEC_ID_LC3_CIS;
             g_bt.sample_rate_hz = rate;
             (void)s40_audio_router_open_stream(S40_STREAM_LE_CIS, rate, 24u);
             emit_audio_mode_notify();
@@ -211,12 +211,12 @@ int s40_bt_audio_restore_boot_mode(uint8_t mode)
         (void)s40_audio_router_open_stream(S40_STREAM_A2DP, 48000u, 24u);
     } else if (mode == S40_BT_MODE_LE_UNICAST_CIS) {
         (void)s40_hal_bt_set_lea_cis_enabled(true);
-        g_bt.codec          = S40_CODEC_ID_LC3_CIS;
+        g_bt.codec          = PHON_CODEC_ID_LC3_CIS;
         g_bt.sample_rate_hz = 48000u;
         (void)s40_audio_router_open_stream(S40_STREAM_LE_CIS, 48000u, 24u);
     } else {
         (void)s40_hal_bt_set_lea_cis_enabled(false);
-        g_bt.codec          = S40_CODEC_ID_LC3_BIS;
+        g_bt.codec          = PHON_CODEC_ID_LC3_BIS;
         g_bt.sample_rate_hz = 48000u;
         (void)s40_audio_router_open_stream(S40_STREAM_AURACAST_BIS, 48000u, 24u);
     }
@@ -259,14 +259,14 @@ int s40_bt_audio_set_mode(uint8_t mode)
     } else if (mode == S40_BT_MODE_LE_UNICAST_CIS) {
         s40_hal_bt_disconnect_classic_all();
         (void)s40_hal_bt_set_lea_cis_enabled(true);
-        g_bt.codec          = S40_CODEC_ID_LC3_CIS;
+        g_bt.codec          = PHON_CODEC_ID_LC3_CIS;
         g_bt.sample_rate_hz = 48000u;
         (void)s40_audio_router_open_stream(S40_STREAM_LE_CIS, 48000u, 24u);
         (void)s40_cues_play(S40_CUE_MODE_LE_AUDIO, false);
     } else {
         s40_hal_bt_pause_a2dp();
         if (!leaving_lea) { (void)s40_hal_bt_set_lea_cis_enabled(false); }
-        g_bt.codec          = S40_CODEC_ID_LC3_BIS;
+        g_bt.codec          = PHON_CODEC_ID_LC3_BIS;
         g_bt.sample_rate_hz = 48000u;
         (void)s40_audio_router_open_stream(S40_STREAM_AURACAST_BIS, 48000u, 24u);
         (void)s40_cues_play(S40_CUE_MODE_AURACAST, false);
@@ -279,7 +279,7 @@ int s40_bt_audio_set_mode(uint8_t mode)
 }
 
 uint8_t s40_bt_audio_get_mode(void)           { return g_bt.mode; }
-uint8_t s40_bt_audio_get_active_codec(void)   { return g_bt.uac_active ? S40_CODEC_ID_UAC_PCM : g_bt.codec; }
+uint8_t s40_bt_audio_get_active_codec(void)   { return g_bt.uac_active ? PHON_CODEC_ID_UAC_PCM : g_bt.codec; }
 uint32_t s40_bt_audio_get_sample_rate_hz(void){ return g_bt.uac_active ? g_bt.uac_rate_hz : g_bt.sample_rate_hz; }
 bool s40_bt_audio_is_ota_confirmed(void)      { return g_bt.ota_confirmed; }
 bool s40_bt_audio_is_in_call(void)            { return g_bt.in_call; }

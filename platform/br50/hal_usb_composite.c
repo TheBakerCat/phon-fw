@@ -3,7 +3,7 @@
  *
  * Drives the real JieLi USB device stack (usb_config.c / usb_device.c / cdc.c /
  * custom_hid.c) with IAD composite descriptor (0xEF/0x02/0x01) so macOS enumerates
- * /dev/cu.usbmodem* + Custom HID ("Haylou S40 OpenFW") with zero PII in serials.
+ * /dev/cu.usbmodem* + Custom HID ("Phon S40") with zero PII in serials.
  */
 
 #include <stdbool.h>
@@ -49,10 +49,10 @@ static const u8 k_s40_usb_cfg_desc[USB_DT_CONFIG_SIZE] = {
 };
 static const u8 k_s40_lang_str[] = { 0x04, 0x03, 0x09, 0x04 };
 static const u8 k_s40_mfg_str[] = {
-    32, 0x03, 'H',0,'u',0,'y',0,'l',0,'o',0,' ',0,'O',0,'p',0,'e',0,'n',0,'A',0,'u',0,'d',0,'i',0,'o',0
+    22, 0x03, 'P',0,'h',0,'o',0,'n',0,' ',0,'A',0,'u',0,'d',0,'i',0,'o',0
 };
 static const u8 k_s40_prod_str[] = {
-    36, 0x03, 'H',0,'a',0,'y',0,'l',0,'o',0,'u',0,' ',0,'S',0,'4',0,'0',0,' ',0,'O',0,'p',0,'e',0,'n',0,'F',0,'W',0
+    18, 0x03, 'P',0,'h',0,'o',0,'n',0,' ',0,'S',0,'4',0,'0',0
 };
 static const u8 k_s40_serial_str[] = {
     26, 0x03, 'S',0,'4',0,'0',0,'-',0,'0',0,'0',0,'0',0,'0',0,'0',0,'0',0,'0',0,'1',0

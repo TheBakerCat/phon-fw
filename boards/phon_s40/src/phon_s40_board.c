@@ -1,8 +1,8 @@
 /*
- * Haylou S40 Board Descriptor Data (Pinout, PB01 ADKEY Table, 12-Point LiPo Curve)
+ * Phon S40 Board Descriptor Data (Pinout, PB01 ADKEY Table, 12-Point LiPo Curve)
  */
 
-#include "s40/boards/haylou_s40.h"
+#include "s40/boards/phon_s40.h"
 
 /* 12-point calibrated LiPo curve (v1.0.3.0 @ 0x040AD800: 3100..4120 mV) */
 const uint16_t k_s40_battery_curve_mv[S40_BATTERY_CURVE_POINTS] = {
@@ -14,7 +14,7 @@ const uint8_t k_s40_battery_curve_pct[S40_BATTERY_CURVE_POINTS] = {
     0u, 5u, 10u, 20u, 30u, 40u, 50u, 60u, 70u, 80u, 90u, 100u
 };
 
-static const s40_adkey_window_t k_haylou_s40_adkey_windows[] = {
+static const s40_adkey_window_t k_phon_s40_adkey_windows[] = {
     { 0u,                             S40_ADKEY_ADC_KEY0_MAX,          S40_KEY_POWER_PLAY         },
     { S40_ADKEY_ADC_CHORD_ANC_VOLM_LO, S40_ADKEY_ADC_CHORD_ANC_VOLM_HI, S40_CHORD_ANC_PLUS_VOLDOWN },
     { S40_ADKEY_ADC_KEY1_VOLP_LO,      S40_ADKEY_ADC_KEY1_VOLP_HI,      S40_KEY_VOL_UP             },
@@ -22,7 +22,7 @@ static const s40_adkey_window_t k_haylou_s40_adkey_windows[] = {
     { S40_ADKEY_ADC_KEY3_ANC_LO,       S40_ADKEY_ADC_KEY3_ANC_HI,       S40_KEY_ANC                },
 };
 
-const s40_board_descriptor_t k_s40_board_haylou_s40 = {
+const s40_board_descriptor_t k_s40_board_phon_s40 = {
     .board_name              = S40_BOARD_NAME,
     .soc_part_number         = S40_SOC_PART_NUMBER,
     .soc_series              = S40_SOC_SERIES,
@@ -50,8 +50,8 @@ const s40_board_descriptor_t k_s40_board_haylou_s40 = {
     .charger_full_v_enum     = S40_CHARGER_FULL_V_ENUM,
     .dac_vcm_cap_en          = S40_DAC_VCM_CAP_EN,
 
-    .adkey_windows           = k_haylou_s40_adkey_windows,
-    .adkey_window_count      = sizeof(k_haylou_s40_adkey_windows) / sizeof(k_haylou_s40_adkey_windows[0]),
+    .adkey_windows           = k_phon_s40_adkey_windows,
+    .adkey_window_count      = sizeof(k_phon_s40_adkey_windows) / sizeof(k_phon_s40_adkey_windows[0]),
     .adkey_power_long_ms     = S40_ADKEY_POWER_LONG_MS,
     .adkey_volume_long_ms    = S40_ADKEY_VOLUME_LONG_MS,
     .adkey_rescue_chord_mask = S40_CHORD_ANC_PLUS_VOLDOWN,
@@ -66,5 +66,5 @@ const s40_board_descriptor_t k_s40_board_haylou_s40 = {
 
 const s40_board_descriptor_t *s40_board_descriptor(void)
 {
-    return &k_s40_board_haylou_s40;
+    return &k_s40_board_phon_s40;
 }

@@ -39,10 +39,10 @@ static void on_touch_evt(s40_touch_evt_t evt)
 }
 
 static int send_gatt_cmd(uint8_t seq, uint8_t op, const uint8_t *pl, uint16_t plen,
-                         uint8_t *rsp_pl, uint16_t *out_plen, s40_gatt_status_t *out_status)
+                         uint8_t *rsp_pl, uint16_t *out_plen, phon_gatt_status_t *out_status)
 {
-    uint8_t req[S40_GATT_MAX_FRAME_SIZE];
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t req[PHON_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     int flen = s40_gatt_build_frame(seq, op, pl, plen, req, sizeof(req));
     if (flen <= 0) { return -1; }
     uint16_t rlen = sizeof(rsp);
@@ -50,10 +50,10 @@ static int send_gatt_cmd(uint8_t seq, uint8_t op, const uint8_t *pl, uint16_t pl
         return -1;
     }
     s40_gatt_parsed_frame_t parsed;
-    if (s40_gatt_parse_frame(rsp, rlen, &parsed) != S40_GATT_STATUS_OK || parsed.payload_len < 1u) {
+    if (s40_gatt_parse_frame(rsp, rlen, &parsed) != PHON_GATT_STATUS_OK || parsed.payload_len < 1u) {
         return -1;
     }
-    if (out_status != NULL) { *out_status = (s40_gatt_status_t)parsed.payload[0]; }
+    if (out_status != NULL) { *out_status = (phon_gatt_status_t)parsed.payload[0]; }
     uint16_t body_len = (uint16_t)(parsed.payload_len - 1u);
     if (out_plen != NULL) { *out_plen = body_len; }
     if (rsp_pl != NULL && body_len > 0u) {
@@ -182,9 +182,9 @@ static void test_led_color_mask_auto_heal_and_preview_blink(void)
     };
     uint8_t rsp[32];
     uint16_t rlen = 0u;
-    s40_gatt_status_t st = S40_GATT_STATUS_ERR_STATE;
-    CHECK_TRUE(send_gatt_cmd(1u, S40_OP_SLEEP_AND_GESTURE_CFG, p20, 16u, rsp, &rlen, &st) == 0 &&
-               st == S40_GATT_STATUS_OK && rlen == 16u, "GATT 0x20 SET OK");
+    phon_gatt_status_t st = PHON_GATT_STATUS_ERR_STATE;
+    CHECK_TRUE(send_gatt_cmd(1u, PHON_OP_SLEEP_AND_GESTURE_CFG, p20, 16u, rsp, &rlen, &st) == 0 &&
+               st == PHON_GATT_STATUS_OK && rlen == 16u, "GATT 0x20 SET OK");
     CHECK_TRUE(rsp[11] == S40_LED_COLOR_BOTH, "GATT 0x20 response healed color_mask to 0x03");
 
     /* 4. KV boot restore heals legacy saved 0x00 color_mask without blinking */
@@ -313,19 +313,19 @@ static void test_led_standard_connected_pulse_vs_minimal_stealth_and_findmy(void
 
     /* 4. GATT 0x27 Find-My SET_SIREN drives and stops Find-Me LEDs */
     CHECK_TRUE(s40_led_mgr_restore_cfg(&min_cfg) == 0, "restore MINIMAL for Find-My");
-    uint8_t siren_on[4]  = { S40_FINDMY_ACT_SET_SIREN, 1u, 80u, 15u };
-    uint8_t siren_off[4] = { S40_FINDMY_ACT_SET_SIREN, 0u, 80u, 15u };
+    uint8_t siren_on[4]  = { PHON_FINDMY_ACT_SET_SIREN, 1u, 80u, 15u };
+    uint8_t siren_off[4] = { PHON_FINDMY_ACT_SET_SIREN, 0u, 80u, 15u };
     uint8_t rsp[24];
     uint16_t rlen = 0u;
-    s40_gatt_status_t st = S40_GATT_STATUS_ERR_STATE;
-    CHECK_TRUE(send_gatt_cmd(2u, S40_OP_FIND_MY_CMD, siren_on, 4u, rsp, &rlen, &st) == 0 &&
-               st == S40_GATT_STATUS_OK, "0x27 SET_SIREN ON");
+    phon_gatt_status_t st = PHON_GATT_STATUS_ERR_STATE;
+    CHECK_TRUE(send_gatt_cmd(2u, PHON_OP_FIND_MY_CMD, siren_on, 4u, rsp, &rlen, &st) == 0 &&
+               st == PHON_GATT_STATUS_OK, "0x27 SET_SIREN ON");
     s40_led_mgr_tick(s40_hal_uptime_ms() + 20u);
     CHECK_TRUE(s40_led_mgr_get_active_pattern() == S40_LED_PAT_FIND_ME,
                "0x27 SET_SIREN ON activates Find-Me LED pattern");
 
-    CHECK_TRUE(send_gatt_cmd(3u, S40_OP_FIND_MY_CMD, siren_off, 4u, rsp, &rlen, &st) == 0 &&
-               st == S40_GATT_STATUS_OK, "0x27 SET_SIREN OFF");
+    CHECK_TRUE(send_gatt_cmd(3u, PHON_OP_FIND_MY_CMD, siren_off, 4u, rsp, &rlen, &st) == 0 &&
+               st == PHON_GATT_STATUS_OK, "0x27 SET_SIREN OFF");
     s40_led_mgr_tick(s40_hal_uptime_ms() + 40u);
     s40_sim_led_get_raw(&red, &white);
     CHECK_TRUE(s40_led_mgr_get_active_pattern() != S40_LED_PAT_FIND_ME && !red && !white,
@@ -360,20 +360,20 @@ static void test_convolver_upload_clears_prior_ir(void)
     s40_proto_register_audio_fx_ops(&ops);
 
     /* Upload 4-tap mono PCM16 IR: begin -> chunk -> commit */
-    uint8_t begin_pl[9] = { S40_CONV_ACT_UPLOAD_BEGIN, 1u, 4u, 0u, 0x80u, 0xBBu, 0x00u, 0x00u, 0u };
+    uint8_t begin_pl[9] = { PHON_CONV_ACT_UPLOAD_BEGIN, 1u, 4u, 0u, 0x80u, 0xBBu, 0x00u, 0x00u, 0u };
     uint8_t rsp[24];
     uint16_t rlen = 0u;
-    s40_gatt_status_t st = S40_GATT_STATUS_ERR_STATE;
-    CHECK_TRUE(send_gatt_cmd(10u, S40_OP_CONVOLVER_CMD, begin_pl, 9u, rsp, &rlen, &st) == 0 &&
-               st == S40_GATT_STATUS_OK, "0x16 UPLOAD_BEGIN OK");
+    phon_gatt_status_t st = PHON_GATT_STATUS_ERR_STATE;
+    CHECK_TRUE(send_gatt_cmd(10u, PHON_OP_CONVOLVER_CMD, begin_pl, 9u, rsp, &rlen, &st) == 0 &&
+               st == PHON_GATT_STATUS_OK, "0x16 UPLOAD_BEGIN OK");
     CHECK_TRUE(g_mock_conv_clears >= 1u, "UPLOAD_BEGIN cleared existing convolver before staging");
 
     uint8_t chunk_pl[5 + 8] = {
-        S40_CONV_ACT_UPLOAD_CHUNK, 0u, 0u, 8u, 0u,
+        PHON_CONV_ACT_UPLOAD_CHUNK, 0u, 0u, 8u, 0u,
         0x00u, 0x40u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
     };
-    CHECK_TRUE(send_gatt_cmd(11u, S40_OP_CONVOLVER_CMD, chunk_pl, sizeof(chunk_pl), rsp, &rlen, &st) == 0 &&
-               st == S40_GATT_STATUS_OK, "0x16 UPLOAD_CHUNK OK");
+    CHECK_TRUE(send_gatt_cmd(11u, PHON_OP_CONVOLVER_CMD, chunk_pl, sizeof(chunk_pl), rsp, &rlen, &st) == 0 &&
+               st == PHON_GATT_STATUS_OK, "0x16 UPLOAD_CHUNK OK");
 
     /* Compute XMODEM CRC16 over the 8 PCM bytes */
     uint16_t crc = 0u;
@@ -383,9 +383,9 @@ static void test_convolver_upload_clears_prior_ir(void)
             crc = ((crc & 0x8000u) != 0u) ? (uint16_t)((crc << 1u) ^ 0x1021u) : (uint16_t)(crc << 1u);
         }
     }
-    uint8_t commit_pl[3] = { S40_CONV_ACT_UPLOAD_COMMIT, (uint8_t)(crc & 0xFFu), (uint8_t)(crc >> 8u) };
-    CHECK_TRUE(send_gatt_cmd(12u, S40_OP_CONVOLVER_CMD, commit_pl, 3u, rsp, &rlen, &st) == 0 &&
-               st == S40_GATT_STATUS_OK, "0x16 UPLOAD_COMMIT OK");
+    uint8_t commit_pl[3] = { PHON_CONV_ACT_UPLOAD_COMMIT, (uint8_t)(crc & 0xFFu), (uint8_t)(crc >> 8u) };
+    CHECK_TRUE(send_gatt_cmd(12u, PHON_OP_CONVOLVER_CMD, commit_pl, 3u, rsp, &rlen, &st) == 0 &&
+               st == PHON_GATT_STATUS_OK, "0x16 UPLOAD_COMMIT OK");
     CHECK_TRUE(g_mock_clear_before_load && g_mock_conv_loads == 1u,
                "UPLOAD_COMMIT cleared old IR before loading new IR");
 

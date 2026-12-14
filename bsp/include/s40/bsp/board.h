@@ -2,7 +2,7 @@
 #define S40_BSP_BOARD_H
 
 /*
- * Haylou S40 Board Initialization & Pre-OS Anti-Brick Escape Check
+ * Phon S40 Board Initialization & Pre-OS Anti-Brick Escape Check
  */
 
 #include "s40/bsp/adkey.h"

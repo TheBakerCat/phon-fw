@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add per-call flash policy to the br50 SFC object used by OpenFW."""
+"""Add per-call flash policy to the br50 SFC object used by Phon."""
 
 from pathlib import Path
 import subprocess
@@ -78,11 +78,11 @@ def add_per_call_policy(ir: str, name: str, replacement: str, condition: str, br
     if body.count("@check_flash_region_w_able(") != 1 or body.count(branch) != 1:
         raise ValueError(f"Unexpected software write check in SDK {name}")
     args_end = body.index(") ", len(signature_marker))
-    body = body[:args_end] + ", i1 %s40_openfw_range" + body[args_end:]
+    body = body[:args_end] + ", i1 %s40_phon_range" + body[args_end:]
     body = body.replace(signature_marker, f"define internal i32 @{replacement}(", 1)
     body = body.replace(
         branch,
-        "  %s40_check_required = xor i1 %s40_openfw_range, true\n"
+        "  %s40_check_required = xor i1 %s40_phon_range, true\n"
         f"  %s40_reject = and i1 {condition}, %s40_check_required\n"
         + branch.replace(condition, "%s40_reject", 1),
         1,
@@ -94,7 +94,7 @@ def add_per_call_policy(ir: str, name: str, replacement: str, condition: str, br
             raise ValueError("Unexpected NULL-device capacity error in SDK norflash_write")
         label_end = body.index("\n", body.index("if.then11:")) + 1
         body = (body[:label_end]
-                + "  %s40_range_error = select i1 %s40_openfw_range, i32 -1, i32 66\n"
+                + "  %s40_range_error = select i1 %s40_phon_range, i32 -1, i32 66\n"
                 + body[label_end:])
         body = body.replace(error_slot, "[ %s40_range_error, %if.then11 ]", 1)
     return ir[:start] + body + ir[end:]

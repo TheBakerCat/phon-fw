@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Auracast, BASS & LE Unicast Service API
+ * Phon S40 Firmware — Auracast, BASS & LE Unicast Service API
  *
  * Pure C11 interface (no br50 SDK or host-test conditionals) coordinating
  * BASS 0x184F control-point writes, BIG_SYNCED stream gating, and Classic <->

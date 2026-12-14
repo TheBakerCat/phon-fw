@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Top-Level Headset Application
+ * Phon S40 Firmware — Top-Level Headset Application
  *
  * SPDX-License-Identifier: Apache-2.0
  */

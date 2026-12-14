@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — 24-Bit Audio Router & Cue Player
+ * Phon S40 Firmware — 24-Bit Audio Router & Cue Player
  *
  * Coordinates 24-bit stream scenes (A2DP, LE_CIS, AURACAST_BIS, USB_UAC, HFP),
  * syncs 64-band peq_engine SOS slots -> s40_hal_eq_push_slots(), and streams
@@ -42,7 +42,7 @@ static s40_audio_router_state_t g_audio = {
     .bit_depth      = 24u,
     .pipeline_uuid  = 0u,
     .cues_enabled   = true,
-    .cues_vol_pct   = S40_CUE_DEFAULT_VOL_PCT,
+    .cues_vol_pct   = PHON_CUE_DEFAULT_VOL_PCT,
     .cues_mask      = S40_CUE_ALL_ENABLED_MASK,
     .last_cue_id    = S40_CUE_NONE
 };
@@ -129,7 +129,7 @@ int s40_audio_router_init(void)
     g_audio.bit_depth         = 24u;
     g_audio.pipeline_uuid     = 0u;
     g_audio.cues_enabled      = true;
-    g_audio.cues_vol_pct      = S40_CUE_DEFAULT_VOL_PCT;
+    g_audio.cues_vol_pct      = PHON_CUE_DEFAULT_VOL_PCT;
     g_audio.cues_mask         = S40_CUE_ALL_ENABLED_MASK;
     g_audio.cues_played_count = 0u;
     g_audio.last_cue_id       = S40_CUE_NONE;

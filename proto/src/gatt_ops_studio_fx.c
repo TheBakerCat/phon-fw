@@ -1,12 +1,12 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Wave 2 GATT Studio, Psychoacoustics,
+ * Phon S40 Firmware — Wave 2 GATT Studio, Psychoacoustics,
  * 48 kHz Convolver & Extended Peripheral Config Handlers
  *
  * Implements opcodes:
- *   - 0x14 S40_OP_PEQ_STUDIO_CMD  (Fast 1-packet delta/flags + KV Save/Revert/Reset)
- *   - 0x15 S40_OP_PSYCHO_CFG      (C1 Loudness, C2 BS2B+M/S, C3 Tube/Psycho-Bass)
- *   - 0x16 S40_OP_CONVOLVER_CMD   (C4 48 kHz UPOLS Convolver, 0 B static .bss)
- *   - 0x20 S40_OP_SLEEP_AND_GESTURE_CFG (Legacy 6 B + Extended 0 B GET / 16 B SET)
+ *   - 0x14 PHON_OP_PEQ_STUDIO_CMD  (Fast 1-packet delta/flags + KV Save/Revert/Reset)
+ *   - 0x15 PHON_OP_PSYCHO_CFG      (C1 Loudness, C2 BS2B+M/S, C3 Tube/Psycho-Bass)
+ *   - 0x16 PHON_OP_CONVOLVER_CMD   (C4 48 kHz UPOLS Convolver, 0 B static .bss)
+ *   - 0x20 PHON_OP_SLEEP_AND_GESTURE_CFG (Legacy 6 B + Extended 0 B GET / 16 B SET)
  *
  * Pure C11 with zero HAL/target #ifdefs (passes strict check_hal_isolation).
  *
@@ -96,9 +96,9 @@ static volatile uint32_t g_kv_dirty_since_ms = 0u;
 static volatile bool     g_kv_flush_urgent = false;
 static bool              g_saved_bt_mode_valid = false;
 static uint8_t           g_saved_bt_mode = S40_BT_MODE_CLASSIC_LDAC;
-static uint8_t           g_psycho_kv_shadow[S40_PSYCHO_CFG_WIRE_BYTES];
-static uint8_t           g_periph_kv_shadow[S40_PERIPH_CFG_EXT_WIRE_BYTES];
-static uint8_t           g_smart_anc_kv_shadow[S40_SMART_ANC_CFG_WIRE_BYTES];
+static uint8_t           g_psycho_kv_shadow[PHON_PSYCHO_CFG_WIRE_BYTES];
+static uint8_t           g_periph_kv_shadow[PHON_PERIPH_CFG_EXT_WIRE_BYTES];
+static uint8_t           g_smart_anc_kv_shadow[PHON_SMART_ANC_CFG_WIRE_BYTES];
 
 static void kv_mark_dirty(uint32_t bit, bool urgent)
 {
@@ -111,7 +111,7 @@ static void kv_mark_dirty(uint32_t bit, bool urgent)
     s40_hal_proto_unlock();
 }
 
-void s40_proto_kv_stage_smart_anc(const uint8_t wire_cfg[S40_SMART_ANC_CFG_WIRE_BYTES])
+void s40_proto_kv_stage_smart_anc(const uint8_t wire_cfg[PHON_SMART_ANC_CFG_WIRE_BYTES])
 {
     if (wire_cfg == NULL) {
         return;
@@ -303,11 +303,11 @@ static uint32_t studio_target_sr(void)
 static uint8_t studio_status_flags(void)
 {
     uint8_t f = 0u;
-    if (s40_peq_studio_get_bypass(&g_studio)) { f |= S40_PEQ_STUDIO_RSP_BYPASS; }
-    if (s40_peq_studio_get_auto_preamp_enabled(&g_studio)) { f |= S40_PEQ_STUDIO_RSP_AUTO_PREAMP; }
-    if (s40_peq_studio_is_dirty(&g_studio)) { f |= S40_PEQ_STUDIO_RSP_DIRTY; }
+    if (s40_peq_studio_get_bypass(&g_studio)) { f |= PHON_PEQ_STUDIO_RSP_BYPASS; }
+    if (s40_peq_studio_get_auto_preamp_enabled(&g_studio)) { f |= PHON_PEQ_STUDIO_RSP_AUTO_PREAMP; }
+    if (s40_peq_studio_is_dirty(&g_studio)) { f |= PHON_PEQ_STUDIO_RSP_DIRTY; }
     if (s40_peq_studio_get_layer_enabled(&g_studio, S40_PEQ_LAYER_BASE)) {
-        f |= S40_PEQ_STUDIO_RSP_FACTORY_COMP;
+        f |= PHON_PEQ_STUDIO_RSP_FACTORY_COMP;
     }
     return f;
 }
@@ -319,12 +319,12 @@ static uint8_t studio_active_count(void)
     return (cl > cr) ? cl : cr;
 }
 
-static s40_gatt_status_t studio_apply_to_hw(uint32_t *out_sr)
+static phon_gatt_status_t studio_apply_to_hw(uint32_t *out_sr)
 {
     const uint32_t sr = studio_target_sr();
     if (out_sr != NULL) { *out_sr = sr; }
     if (s40_peq_studio_apply_to_engine(&g_studio, sr) != 0) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     float pre_l = 0.0f, pre_r = 0.0f;
     (void)s40_peq_get_preamp(&pre_l, &pre_r);
@@ -337,10 +337,10 @@ static s40_gatt_status_t studio_apply_to_hw(uint32_t *out_sr)
                                             s40_peq_get_driver_slots(),
                                             s40_peq_get_driver_slots_r(),
                                             S40_DRIVER_COMP_BANDS);
-    if (rc == S40_ERR_BUSY) { return S40_GATT_STATUS_ERR_STATE; }
-    if (rc == S40_ERR_ARG) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
-    if (rc != S40_OK && rc != S40_ERR_NOSUP) { return S40_GATT_STATUS_ERR_HW_FAIL; }
-    return S40_GATT_STATUS_OK;
+    if (rc == S40_ERR_BUSY) { return PHON_GATT_STATUS_ERR_STATE; }
+    if (rc == S40_ERR_ARG) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+    if (rc != S40_OK && rc != S40_ERR_NOSUP) { return PHON_GATT_STATUS_ERR_HW_FAIL; }
+    return PHON_GATT_STATUS_OK;
 }
 
 static void studio_write_ack(uint8_t applied, uint32_t sr, uint8_t *r, uint16_t *rl)
@@ -425,17 +425,17 @@ static void studio_get_user_preamp(uint32_t sr, float *out_l, float *out_r)
     *out_r = pre_r;
 }
 
-s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
                                         uint8_t *r, uint16_t *rl)
 {
     studio_ensure_init();
     if (plen < 1u) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     const uint8_t act = p[0];
 
-    if (act == S40_PEQ_STUDIO_ACT_GET_STATE) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_PEQ_STUDIO_ACT_GET_STATE) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         uint8_t solo_slot = 0u;
         s40_peq_solo_mode_t solo_mode = S40_PEQ_SOLO_OFF;
         s40_peq_studio_get_solo(&g_studio, &solo_slot, &solo_mode);
@@ -449,32 +449,32 @@ s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
         wire_wr_f32(&r[*rl], pre_l); *rl += 4u;
         wire_wr_f32(&r[*rl], pre_r); *rl += 4u;
         s40_wire_wr_le32(&r[*rl], sr); *rl += 4u;
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY) {
-        if (plen < 13u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY) {
+        if (plen < 13u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         const uint8_t req_flags = p[1];
         const uint8_t solo_mode = p[2];
         const uint8_t solo_slot = p[3];
         const uint8_t n = p[12];
         if (solo_mode > (uint8_t)S40_PEQ_SOLO_ISOLATE ||
             solo_slot >= S40_PEQ_MAX_BANDS ||
-            n > S40_PEQ_STUDIO_MAX_DELTA_BANDS ||
-            plen != (uint16_t)(13u + (uint16_t)n * S40_GATT_PEQ_WIRE_BAND_BYTES)) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            n > PHON_PEQ_STUDIO_MAX_DELTA_BANDS ||
+            plen != (uint16_t)(13u + (uint16_t)n * PHON_GATT_PEQ_WIRE_BAND_BYTES)) {
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         bool pl_ok = false, pr_ok = false;
         const float pre_l = wire_rd_f32(&p[4], &pl_ok);
         const float pre_r = wire_rd_f32(&p[8], &pr_ok);
-        if ((req_flags & S40_PEQ_STUDIO_REQ_APPLY_PREAMP) != 0u &&
+        if ((req_flags & PHON_PEQ_STUDIO_REQ_APPLY_PREAMP) != 0u &&
             (!pl_ok || !pr_ok || pre_l < -36.0f || pre_l > 18.0f ||
              pre_r < -36.0f || pre_r > 18.0f)) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         /* Validate every band before mutating working state */
         for (uint8_t i = 0u; i < n; i++) {
-            const uint8_t *b = &p[13u + (uint16_t)i * S40_GATT_PEQ_WIRE_BAND_BYTES];
+            const uint8_t *b = &p[13u + (uint16_t)i * PHON_GATT_PEQ_WIRE_BAND_BYTES];
             bool f1 = false, f2 = false, f3 = false;
             const float fc = wire_rd_f32(&b[4], &f1);
             const float q  = wire_rd_f32(&b[8], &f2);
@@ -482,35 +482,35 @@ s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
             if (b[0] >= S40_PEQ_MAX_BANDS || b[1] < 1u || b[1] > 3u || b[3] > 7u ||
                 !f1 || !f2 || !f3 || fc < 5.0f || fc > 48000.0f ||
                 q <= 0.02f || q > 40.0f || g < -40.0f || g > 40.0f) {
-                return S40_GATT_STATUS_ERR_INVALID_ARG;
+                return PHON_GATT_STATUS_ERR_INVALID_ARG;
             }
             if (b[0] >= S40_STUDIO_BASE_START_SLOT &&
                 g_studio.working.nodes[b[0]].used != 0u &&
                 g_studio.working.nodes[b[0]].layer == (uint8_t)S40_PEQ_LAYER_BASE &&
                 g_studio.working.layer_enabled[S40_PEQ_LAYER_BASE] != 0u) {
-                return S40_GATT_STATUS_ERR_INVALID_ARG;
+                return PHON_GATT_STATUS_ERR_INVALID_ARG;
             }
         }
         studio_save_rollback();
-        if ((req_flags & S40_PEQ_STUDIO_REQ_REPLACE_ALL) != 0u) {
+        if ((req_flags & PHON_PEQ_STUDIO_REQ_REPLACE_ALL) != 0u) {
             (void)s40_peq_studio_clear_layer(&g_studio, S40_PEQ_LAYER_USER);
             (void)s40_peq_studio_clear_layer(&g_studio, S40_PEQ_LAYER_AUTOEQ);
         }
         for (uint8_t i = 0u; i < n; i++) {
-            const uint8_t *b = &p[13u + (uint16_t)i * S40_GATT_PEQ_WIRE_BAND_BYTES];
+            const uint8_t *b = &p[13u + (uint16_t)i * PHON_GATT_PEQ_WIRE_BAND_BYTES];
             bool f1 = false, f2 = false, f3 = false;
-            const uint8_t layer_tag = (uint8_t)((b[2] >> S40_PEQ_STUDIO_LAYER_TAG_SHIFT) &
-                                                S40_PEQ_STUDIO_LAYER_TAG_MASK);
+            const uint8_t layer_tag = (uint8_t)((b[2] >> PHON_PEQ_STUDIO_LAYER_TAG_SHIFT) &
+                                                PHON_PEQ_STUDIO_LAYER_TAG_MASK);
             s40_peq_layer_t layer = S40_PEQ_LAYER_USER;
             uint8_t flags = S40_PEQ_NODE_FLAG_NONE;
-            if (layer_tag == S40_PEQ_STUDIO_LAYER_TAG_AUTOEQ) {
+            if (layer_tag == PHON_PEQ_STUDIO_LAYER_TAG_AUTOEQ) {
                 layer = S40_PEQ_LAYER_AUTOEQ;
-            } else if (layer_tag == S40_PEQ_STUDIO_LAYER_TAG_EMULATION) {
+            } else if (layer_tag == PHON_PEQ_STUDIO_LAYER_TAG_EMULATION) {
                 layer = S40_PEQ_LAYER_AUTOEQ;
                 flags = S40_PEQ_NODE_FLAG_EMULATION;
             }
             s40_peq_band_t band = {
-                ((b[2] & S40_PEQ_STUDIO_BAND_EN_MASK) != 0u) ? 1u : 0u,
+                ((b[2] & PHON_PEQ_STUDIO_BAND_EN_MASK) != 0u) ? 1u : 0u,
                 b[3],
                 wire_rd_f32(&b[4], &f1),
                 wire_rd_f32(&b[8], &f2),
@@ -521,14 +521,14 @@ s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
                 g_studio.working.nodes[b[0]].flags |= S40_PEQ_NODE_FLAG_EMULATION;
             }
         }
-        const bool auto_pre = (req_flags & S40_PEQ_STUDIO_REQ_AUTO_PREAMP) != 0u;
-        s40_peq_studio_set_bypass(&g_studio, (req_flags & S40_PEQ_STUDIO_REQ_BYPASS) != 0u);
+        const bool auto_pre = (req_flags & PHON_PEQ_STUDIO_REQ_AUTO_PREAMP) != 0u;
+        s40_peq_studio_set_bypass(&g_studio, (req_flags & PHON_PEQ_STUDIO_REQ_BYPASS) != 0u);
         (void)s40_peq_studio_set_auto_preamp(&g_studio, auto_pre, 0.0f);
         if (auto_pre) {
             /* Auto-preamp owns headroom attenuation; clear manual preamp so
              * manual + auto_db never double-count when clients echo GET_STATE preamp. */
             (void)s40_peq_studio_set_manual_preamp(&g_studio, 0.0f, 0.0f);
-        } else if ((req_flags & S40_PEQ_STUDIO_REQ_APPLY_PREAMP) != 0u) {
+        } else if ((req_flags & PHON_PEQ_STUDIO_REQ_APPLY_PREAMP) != 0u) {
             (void)s40_peq_studio_set_manual_preamp(&g_studio, pre_l, pre_r);
         }
         if (solo_mode == (uint8_t)S40_PEQ_SOLO_OFF) {
@@ -540,39 +540,39 @@ s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
         }
 
         uint32_t sr = 48000u;
-        const s40_gatt_status_t st = studio_apply_to_hw(&sr);
-        if (st != S40_GATT_STATUS_OK) {
+        const phon_gatt_status_t st = studio_apply_to_hw(&sr);
+        if (st != PHON_GATT_STATUS_OK) {
             studio_restore_rollback();
             return st;
         }
         studio_write_ack(n, sr, r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_PEQ_STUDIO_ACT_SAVE_TO_FLASH) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_PEQ_STUDIO_ACT_SAVE_TO_FLASH) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         s40_peq_studio_commit_save(&g_studio);
         kv_mark_dirty(S40_KV_DIRTY_PEQ, true);
         studio_write_ack(studio_active_count(), studio_target_sr(), r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_PEQ_STUDIO_ACT_REVERT_SAVED) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_PEQ_STUDIO_ACT_REVERT_SAVED) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         studio_save_rollback();
         s40_peq_studio_revert(&g_studio);
         uint32_t sr = 48000u;
-        const s40_gatt_status_t st = studio_apply_to_hw(&sr);
-        if (st != S40_GATT_STATUS_OK) {
+        const phon_gatt_status_t st = studio_apply_to_hw(&sr);
+        if (st != PHON_GATT_STATUS_OK) {
             studio_restore_rollback();
             return st;
         }
         studio_write_ack(studio_active_count(), sr, r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_PEQ_STUDIO_ACT_RESET_FLAT) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_PEQ_STUDIO_ACT_RESET_FLAT) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         studio_save_rollback();
         const bool keep_base = s40_peq_studio_get_layer_enabled(&g_studio, S40_PEQ_LAYER_BASE);
         (void)s40_peq_studio_clear_layer(&g_studio, S40_PEQ_LAYER_USER);
@@ -583,19 +583,19 @@ s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
         (void)s40_peq_studio_set_manual_preamp(&g_studio, 0.0f, 0.0f);
         (void)s40_peq_studio_set_auto_preamp(&g_studio, true, 0.0f);
         uint32_t sr = 48000u;
-        const s40_gatt_status_t st = studio_apply_to_hw(&sr);
-        if (st != S40_GATT_STATUS_OK) {
+        const phon_gatt_status_t st = studio_apply_to_hw(&sr);
+        if (st != PHON_GATT_STATUS_OK) {
             studio_restore_rollback();
             return st;
         }
         s40_peq_studio_commit_save(&g_studio);
         kv_mark_dirty(S40_KV_DIRTY_PEQ, true);
         studio_write_ack(studio_active_count(), sr, r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_PEQ_STUDIO_ACT_GET_BANDS) {
-        if (plen != 2u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_PEQ_STUDIO_ACT_GET_BANDS) {
+        if (plen != 2u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         const uint8_t start_index = p[1];
         uint8_t slots[S40_PEQ_MAX_BANDS];
         uint8_t total = 0u;
@@ -608,8 +608,8 @@ s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
         uint8_t chunk = 0u;
         if (start_index < total) {
             const uint8_t rem = (uint8_t)(total - start_index);
-            chunk = (rem > S40_PEQ_STUDIO_MAX_READ_BANDS)
-                        ? S40_PEQ_STUDIO_MAX_READ_BANDS
+            chunk = (rem > PHON_PEQ_STUDIO_MAX_READ_BANDS)
+                        ? PHON_PEQ_STUDIO_MAX_READ_BANDS
                         : rem;
         }
         r[(*rl)++] = total;
@@ -619,15 +619,15 @@ s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
         for (uint8_t i = 0u; i < chunk; i++) {
             const uint8_t s = slots[start_index + i];
             const s40_peq_studio_node_t *nd = &g_studio.working.nodes[s];
-            uint8_t layer_tag = S40_PEQ_STUDIO_LAYER_TAG_USER;
+            uint8_t layer_tag = PHON_PEQ_STUDIO_LAYER_TAG_USER;
             if (nd->layer == (uint8_t)S40_PEQ_LAYER_AUTOEQ) {
                 layer_tag = ((nd->flags & S40_PEQ_NODE_FLAG_EMULATION) != 0u)
-                                ? S40_PEQ_STUDIO_LAYER_TAG_EMULATION
-                                : S40_PEQ_STUDIO_LAYER_TAG_AUTOEQ;
+                                ? PHON_PEQ_STUDIO_LAYER_TAG_EMULATION
+                                : PHON_PEQ_STUDIO_LAYER_TAG_AUTOEQ;
             }
             const uint8_t en_byte = (uint8_t)(((nd->band.enabled != 0u) ? 0x01u : 0x00u) |
-                                              ((layer_tag & S40_PEQ_STUDIO_LAYER_TAG_MASK)
-                                               << S40_PEQ_STUDIO_LAYER_TAG_SHIFT));
+                                              ((layer_tag & PHON_PEQ_STUDIO_LAYER_TAG_MASK)
+                                               << PHON_PEQ_STUDIO_LAYER_TAG_SHIFT));
             uint8_t *dst = &r[*rl];
             dst[0] = s;
             dst[1] = nd->channel_mask;
@@ -636,18 +636,18 @@ s40_gatt_status_t s40_op_peq_studio_cmd(const uint8_t *p, uint16_t plen,
             wire_wr_f32(&dst[4], nd->band.freq_hz);
             wire_wr_f32(&dst[8], nd->band.q);
             wire_wr_f32(&dst[12], nd->band.gain_db);
-            *rl += S40_GATT_PEQ_WIRE_BAND_BYTES;
+            *rl += PHON_GATT_PEQ_WIRE_BAND_BYTES;
         }
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    return S40_GATT_STATUS_ERR_INVALID_ARG;
+    return PHON_GATT_STATUS_ERR_INVALID_ARG;
 }
 
 /* --- C1-C3: Live Psychoacoustics Config (0x15) --- */
 
 static s40_psycho_wire_cfg_t g_psycho = {
-    .flags                 = S40_PSYCHO_FLAG_LOUD_HEADROOM | S40_PSYCHO_FLAG_MS_CLIP_PROTECT,
+    .flags                 = PHON_PSYCHO_FLAG_LOUD_HEADROOM | PHON_PSYCHO_FLAG_MS_CLIP_PROTECT,
     .loud_ref_spl          = 80u,
     .loud_strength_pct     = 100u,
     .bs2b_preset           = 0u,
@@ -660,12 +660,12 @@ static s40_psycho_wire_cfg_t g_psycho = {
     .pbass_cutoff_hz       = 85u,
     .pbass_blend_pct       = 35u,
     .pbass_drive_x10       = 10u,
-    .loud_vol_override_pct = S40_PSYCHO_VOL_FOLLOW_A2DP,
+    .loud_vol_override_pct = PHON_PSYCHO_VOL_FOLLOW_A2DP,
 };
 
-static void psycho_pack(const s40_psycho_wire_cfg_t *c, uint8_t out[S40_PSYCHO_CFG_WIRE_BYTES])
+static void psycho_pack(const s40_psycho_wire_cfg_t *c, uint8_t out[PHON_PSYCHO_CFG_WIRE_BYTES])
 {
-    memset(out, 0, S40_PSYCHO_CFG_WIRE_BYTES);
+    memset(out, 0, PHON_PSYCHO_CFG_WIRE_BYTES);
     out[0]  = c->flags;
     out[1]  = c->loud_ref_spl;
     out[2]  = c->loud_strength_pct;
@@ -682,7 +682,7 @@ static void psycho_pack(const s40_psycho_wire_cfg_t *c, uint8_t out[S40_PSYCHO_C
     out[14] = c->loud_vol_override_pct;
 }
 
-static bool psycho_unpack_validate(const uint8_t p[S40_PSYCHO_CFG_WIRE_BYTES],
+static bool psycho_unpack_validate(const uint8_t p[PHON_PSYCHO_CFG_WIRE_BYTES],
                                    s40_psycho_wire_cfg_t *out)
 {
     const uint16_t fcut = s40_wire_rd_le16(&p[4]);
@@ -697,7 +697,7 @@ static bool psycho_unpack_validate(const uint8_t p[S40_PSYCHO_CFG_WIRE_BYTES],
         p[11] < 40u || p[11] > 160u ||
         p[12] > 100u ||
         p[13] < 5u || p[13] > 20u ||
-        (p[14] > 100u && p[14] != S40_PSYCHO_VOL_FOLLOW_A2DP)) {
+        (p[14] > 100u && p[14] != PHON_PSYCHO_VOL_FOLLOW_A2DP)) {
         return false;
     }
     out->flags                 = p[0];
@@ -717,32 +717,32 @@ static bool psycho_unpack_validate(const uint8_t p[S40_PSYCHO_CFG_WIRE_BYTES],
     return true;
 }
 
-s40_gatt_status_t s40_op_psycho_cfg(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_psycho_cfg(const uint8_t *p, uint16_t plen,
                                     uint8_t *r, uint16_t *rl)
 {
     if (plen == 0u) {
         psycho_pack(&g_psycho, &r[*rl]);
-        *rl += S40_PSYCHO_CFG_WIRE_BYTES;
-        return S40_GATT_STATUS_OK;
+        *rl += PHON_PSYCHO_CFG_WIRE_BYTES;
+        return PHON_GATT_STATUS_OK;
     }
-    if (plen != S40_PSYCHO_CFG_WIRE_BYTES) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    if (plen != PHON_PSYCHO_CFG_WIRE_BYTES) {
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     s40_psycho_wire_cfg_t next;
     if (!psycho_unpack_validate(p, &next)) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     if (g_fx_ops_registered && g_fx_ops.apply_psycho != NULL) {
         if (g_fx_ops.apply_psycho(&next) != 0) {
-            return S40_GATT_STATUS_ERR_HW_FAIL;
+            return PHON_GATT_STATUS_ERR_HW_FAIL;
         }
     }
     g_psycho = next;
     psycho_pack(&g_psycho, g_psycho_kv_shadow);
     kv_mark_dirty(S40_KV_DIRTY_PSYCHO, false);
     memcpy(&r[*rl], g_psycho_kv_shadow, sizeof(g_psycho_kv_shadow));
-    *rl += S40_PSYCHO_CFG_WIRE_BYTES;
-    return S40_GATT_STATUS_OK;
+    *rl += PHON_PSYCHO_CFG_WIRE_BYTES;
+    return PHON_GATT_STATUS_OK;
 }
 
 /* --- C4: 48 kHz Stereo Convolver (0x16, zero-heap via fdl[0..1] scratch hook) --- */
@@ -849,29 +849,29 @@ static void conv_write_status(uint8_t *r, uint16_t *rl)
     s40_wire_wr_le32(&r[*rl], st.sample_rate_hz); *rl += 4u;
 }
 
-s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
                                        uint8_t *r, uint16_t *rl)
 {
-    if (plen < 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen < 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     const uint8_t act = p[0];
 
-    if (act == S40_CONV_ACT_GET_STATUS) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_CONV_ACT_GET_STATUS) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         conv_write_status(r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_CONV_ACT_SET_PARAMS) {
-        if (plen != 4u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_CONV_ACT_SET_PARAMS) {
+        if (plen != 4u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         const bool en = (p[1] != 0u);
         const uint8_t wet = p[2];
         const int8_t gain = (int8_t)p[3];
         if (wet > 100u || gain > 120) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         if (g_fx_ops_registered && g_fx_ops.conv_set_params != NULL) {
             if (g_fx_ops.conv_set_params(en, wet, gain) != 0) {
-                return S40_GATT_STATUS_ERR_STATE;
+                return PHON_GATT_STATUS_ERR_STATE;
             }
         } else {
             if (en && g_conv_fallback.loaded_taps == 0u) {
@@ -884,19 +884,19 @@ s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
             g_conv_fallback.gain_db_x10 = gain;
         }
         conv_write_status(r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_CONV_ACT_UPLOAD_BEGIN) {
-        if (plen != 9u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_CONV_ACT_UPLOAD_BEGIN) {
+        if (plen != 9u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         const uint8_t ch = p[1];
         const uint16_t taps = s40_wire_rd_le16(&p[2]);
         const uint32_t sr = s40_wire_rd_le32(&p[4]);
         const uint8_t fmt = p[8];
-        if (sr != 48000u || fmt > S40_CONV_FMT_WAV_IRS || ch < 1u || ch > 2u ||
+        if (sr != 48000u || fmt > PHON_CONV_FMT_WAV_IRS || ch < 1u || ch > 2u ||
             taps > S40_IR_MAX_TAPS ||
-            (fmt == S40_CONV_FMT_PCM16_LE && taps == 0u)) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            (fmt == PHON_CONV_FMT_PCM16_LE && taps == 0u)) {
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         conv_upload_abort();
         memset(&g_conv_up_buf, 0, sizeof(g_conv_up_buf));
@@ -909,7 +909,7 @@ s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
             uint16_t cap = 0u;
             if (g_fx_ops.conv_get_upload_buf(&g_conv_up_buf.ir_l, &g_conv_up_buf.ir_r, &cap) != 0 ||
                 g_conv_up_buf.ir_l == NULL || g_conv_up_buf.ir_r == NULL || cap < max_taps) {
-                return S40_GATT_STATUS_ERR_HW_FAIL;
+                return PHON_GATT_STATUS_ERR_HW_FAIL;
             }
             g_conv_up_buf.heap_owned = false;
         } else {
@@ -918,7 +918,7 @@ s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
             }
             float *buf = (float *)calloc((size_t)max_taps * 2u, sizeof(float));
             if (buf == NULL) {
-                return S40_GATT_STATUS_ERR_HW_FAIL;
+                return PHON_GATT_STATUS_ERR_HW_FAIL;
             }
             g_conv_up_buf.ir_l = buf;
             g_conv_up_buf.ir_r = buf + max_taps;
@@ -930,7 +930,7 @@ s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
         g_conv_up_buf.fmt = fmt;
         g_conv_up_buf.channels = ch;
         int rc = 0;
-        if (fmt == S40_CONV_FMT_PCM16_LE) {
+        if (fmt == PHON_CONV_FMT_PCM16_LE) {
             g_conv_up_buf.expected_bytes = (uint16_t)(taps * (uint16_t)ch * 2u);
             rc = s40_ir_loader_init_pcm(&g_conv_up_buf.ld, S40_IR_SAMPLE_PCM16, ch, sr,
                                         g_conv_up_buf.ir_l, g_conv_up_buf.ir_r, max_taps);
@@ -941,37 +941,37 @@ s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
         }
         if (rc != 0) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         conv_write_status(r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_CONV_ACT_UPLOAD_CHUNK) {
-        if (!g_conv_up_active) { return S40_GATT_STATUS_ERR_STATE; }
+    if (act == PHON_CONV_ACT_UPLOAD_CHUNK) {
+        if (!g_conv_up_active) { return PHON_GATT_STATUS_ERR_STATE; }
         if (plen < 5u) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         const uint16_t off = s40_wire_rd_le16(&p[1]);
         const uint16_t len = s40_wire_rd_le16(&p[3]);
-        if (len == 0u || len > S40_CONV_MAX_CHUNK_BYTES || plen != (uint16_t)(5u + len)) {
+        if (len == 0u || len > PHON_CONV_MAX_CHUNK_BYTES || plen != (uint16_t)(5u + len)) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         if (off != g_conv_up_buf.rx_bytes) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_STATE;
+            return PHON_GATT_STATUS_ERR_STATE;
         }
         const uint32_t next_off = (uint32_t)off + (uint32_t)len;
-        if ((g_conv_up_buf.fmt == S40_CONV_FMT_PCM16_LE && next_off > g_conv_up_buf.expected_bytes) ||
-            (g_conv_up_buf.fmt == S40_CONV_FMT_WAV_IRS && next_off > S40_CONV_MAX_WAV_BYTES)) {
+        if ((g_conv_up_buf.fmt == PHON_CONV_FMT_PCM16_LE && next_off > g_conv_up_buf.expected_bytes) ||
+            (g_conv_up_buf.fmt == PHON_CONV_FMT_WAV_IRS && next_off > S40_CONV_MAX_WAV_BYTES)) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         if (s40_ir_loader_feed(&g_conv_up_buf.ld, &p[5], len) != 0) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         g_conv_up_buf.crc16 = crc16_xmodem_update(g_conv_up_buf.crc16, &p[5], len);
         g_conv_up_buf.rx_bytes = (uint16_t)next_off;
@@ -979,31 +979,31 @@ s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
                                                                     : g_conv_up_buf.rx_bytes;
         s40_wire_wr_le16(&r[*rl], g_conv_up_buf.rx_bytes); *rl += 2u;
         s40_wire_wr_le16(&r[*rl], total); *rl += 2u;
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_CONV_ACT_UPLOAD_COMMIT) {
-        if (!g_conv_up_active) { return S40_GATT_STATUS_ERR_STATE; }
+    if (act == PHON_CONV_ACT_UPLOAD_COMMIT) {
+        if (!g_conv_up_active) { return PHON_GATT_STATUS_ERR_STATE; }
         if (plen != 3u) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         const uint16_t want_crc = s40_wire_rd_le16(&p[1]);
-        if ((g_conv_up_buf.fmt == S40_CONV_FMT_PCM16_LE &&
+        if ((g_conv_up_buf.fmt == PHON_CONV_FMT_PCM16_LE &&
              g_conv_up_buf.rx_bytes != g_conv_up_buf.expected_bytes) ||
             g_conv_up_buf.rx_bytes == 0u) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_STATE;
+            return PHON_GATT_STATUS_ERR_STATE;
         }
         if (want_crc != g_conv_up_buf.crc16) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_BAD_CRC;
+            return PHON_GATT_STATUS_ERR_BAD_CRC;
         }
         s40_ir_info_t info;
         if (s40_ir_loader_finish(&g_conv_up_buf.ld, true, 0.0f, &info) != 0 ||
             info.loaded_taps == 0u) {
             conv_upload_abort();
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         int load_rc = 0;
         if (g_fx_ops_registered && g_fx_ops.conv_load_ir != NULL) {
@@ -1018,24 +1018,24 @@ s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
         }
         conv_upload_abort();
         if (load_rc != 0) {
-            return S40_GATT_STATUS_ERR_HW_FAIL;
+            return PHON_GATT_STATUS_ERR_HW_FAIL;
         }
         conv_write_status(r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
     /* Subcmd 0x05 len=1 -> CLEAR_IR; Subcmd 0x05 len=2 (or 0x06 len=2) -> LOAD_PRESET (0..2) */
-    if ((act == S40_CONV_ACT_CLEAR_IR && plen == 2u) || act == 0x06u) {
-        if (plen != 2u || p[1] > 2u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if ((act == PHON_CONV_ACT_CLEAR_IR && plen == 2u) || act == 0x06u) {
+        if (plen != 2u || p[1] > 2u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         if (conv_load_builtin_preset_impl(p[1]) != 0) {
-            return S40_GATT_STATUS_ERR_HW_FAIL;
+            return PHON_GATT_STATUS_ERR_HW_FAIL;
         }
         conv_write_status(r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_CONV_ACT_CLEAR_IR) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_CONV_ACT_CLEAR_IR) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         conv_upload_abort();
         if (g_fx_ops_registered && g_fx_ops.conv_clear != NULL) {
             g_fx_ops.conv_clear();
@@ -1044,15 +1044,15 @@ s40_gatt_status_t s40_op_convolver_cmd(const uint8_t *p, uint16_t plen,
         g_conv_fallback.channels = 0u;
         g_conv_fallback.loaded_taps = 0u;
         conv_write_status(r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    return S40_GATT_STATUS_ERR_INVALID_ARG;
+    return PHON_GATT_STATUS_ERR_INVALID_ARG;
 }
 
 /* --- Extended Peripheral Config (0x20: Sleep + Touch/Palm + Dual-LED + IMU) --- */
 
-static void periph_pack_ext(uint8_t out[S40_PERIPH_CFG_EXT_WIRE_BYTES])
+static void periph_pack_ext(uint8_t out[PHON_PERIPH_CFG_EXT_WIRE_BYTES])
 {
     uint16_t idle_s = 0u, deep_s = 0u;
     uint8_t wom_mg = 0u, gest_mask = 0u;
@@ -1063,7 +1063,7 @@ static void periph_pack_ext(uint8_t out[S40_PERIPH_CFG_EXT_WIRE_BYTES])
     s40_led_cfg_t lcfg;
     s40_led_mgr_get_cfg(&lcfg);
 
-    memset(out, 0, S40_PERIPH_CFG_EXT_WIRE_BYTES);
+    memset(out, 0, PHON_PERIPH_CFG_EXT_WIRE_BYTES);
     s40_wire_wr_le16(&out[0], idle_s);
     s40_wire_wr_le16(&out[2], deep_s);
     out[4]  = wom_mg;
@@ -1078,7 +1078,7 @@ static void periph_pack_ext(uint8_t out[S40_PERIPH_CFG_EXT_WIRE_BYTES])
     out[13] = s40_smart_sleep_get_auto_off_min();
 }
 
-static bool periph_apply_ext_impl(const uint8_t p[S40_PERIPH_CFG_EXT_WIRE_BYTES], bool boot_restore)
+static bool periph_apply_ext_impl(const uint8_t p[PHON_PERIPH_CFG_EXT_WIRE_BYTES], bool boot_restore)
 {
     const uint16_t idle_s = s40_wire_rd_le16(&p[0]);
     const uint16_t deep_s = s40_wire_rd_le16(&p[2]);
@@ -1120,101 +1120,101 @@ static bool periph_apply_ext_impl(const uint8_t p[S40_PERIPH_CFG_EXT_WIRE_BYTES]
     return true;
 }
 
-static bool periph_apply_ext(const uint8_t p[S40_PERIPH_CFG_EXT_WIRE_BYTES])
+static bool periph_apply_ext(const uint8_t p[PHON_PERIPH_CFG_EXT_WIRE_BYTES])
 {
     return periph_apply_ext_impl(p, false);
 }
 
-s40_gatt_status_t s40_op_sleep_and_periph_cfg(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_sleep_and_periph_cfg(const uint8_t *p, uint16_t plen,
                                               uint8_t *r, uint16_t *rl)
 {
     if (plen == 6u) {
         if (s40_smart_sleep_set_config(s40_wire_rd_le16(&p[0]),
                                        s40_wire_rd_le16(&p[2]), p[4], p[5]) != 0) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
     if (plen == 0u) {
         periph_pack_ext(&r[*rl]);
-        *rl += S40_PERIPH_CFG_EXT_WIRE_BYTES;
-        return S40_GATT_STATUS_OK;
+        *rl += PHON_PERIPH_CFG_EXT_WIRE_BYTES;
+        return PHON_GATT_STATUS_OK;
     }
-    if (plen == S40_PERIPH_CFG_EXT_WIRE_BYTES) {
+    if (plen == PHON_PERIPH_CFG_EXT_WIRE_BYTES) {
         if (!periph_apply_ext(p)) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         periph_pack_ext(g_periph_kv_shadow);
         kv_mark_dirty(S40_KV_DIRTY_PERIPH, false);
         memcpy(&r[*rl], g_periph_kv_shadow, sizeof(g_periph_kv_shadow));
-        *rl += S40_PERIPH_CFG_EXT_WIRE_BYTES;
-        return S40_GATT_STATUS_OK;
+        *rl += PHON_PERIPH_CFG_EXT_WIRE_BYTES;
+        return PHON_GATT_STATUS_OK;
     }
-    return S40_GATT_STATUS_ERR_INVALID_ARG;
+    return PHON_GATT_STATUS_ERR_INVALID_ARG;
 }
 
 /* --- Wave 3 Ecosystem: 0x25 Multipoint, 0x26 Fast/Swift Pair, 0x27 Find-My --- */
 
-static s40_gatt_status_t eco_rc_to_gatt(int rc)
+static phon_gatt_status_t eco_rc_to_gatt(int rc)
 {
-    if (rc == S40_OK) { return S40_GATT_STATUS_OK; }
-    if (rc == S40_ERR_ARG) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
-    if (rc == S40_ERR_STATE || rc == S40_ERR_BUSY) { return S40_GATT_STATUS_ERR_STATE; }
-    return S40_GATT_STATUS_ERR_HW_FAIL;
+    if (rc == S40_OK) { return PHON_GATT_STATUS_OK; }
+    if (rc == S40_ERR_ARG) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+    if (rc == S40_ERR_STATE || rc == S40_ERR_BUSY) { return PHON_GATT_STATUS_ERR_STATE; }
+    return PHON_GATT_STATUS_ERR_HW_FAIL;
 }
 
-s40_gatt_status_t s40_op_multipoint_cmd(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_multipoint_cmd(const uint8_t *p, uint16_t plen,
                                         uint8_t *r, uint16_t *rl)
 {
-    if (plen < 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen < 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     const uint8_t act = p[0];
     bool notify_change = false;
 
-    if (act == S40_MP_ACT_GET_STATE) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
-    } else if (act == S40_MP_ACT_SET_CFG) {
-        if (plen != 3u || p[2] > S40_MP_POLICY_MANUAL_LOCK) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+    if (act == PHON_MP_ACT_GET_STATE) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+    } else if (act == PHON_MP_ACT_SET_CFG) {
+        if (plen != 3u || p[2] > PHON_MP_POLICY_MANUAL_LOCK) {
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         const int rc = s40_ecosystem_mp_set_cfg(p[1] != 0u, (s40_bt_multipoint_policy_t)p[2]);
         if (rc != S40_OK) { return eco_rc_to_gatt(rc); }
         kv_mark_dirty(S40_KV_DIRTY_ECO, false);
         notify_change = true;
-    } else if (act == S40_MP_ACT_SWITCH_ACTIVE) {
-        if (plen != 2u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    } else if (act == PHON_MP_ACT_SWITCH_ACTIVE) {
+        if (plen != 2u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         const int rc = s40_ecosystem_mp_switch_active(p[1]);
         if (rc != S40_OK) { return eco_rc_to_gatt(rc); }
         notify_change = true;
-    } else if (act == S40_MP_ACT_DISCONNECT_HOST) {
-        if (plen != 2u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    } else if (act == PHON_MP_ACT_DISCONNECT_HOST) {
+        if (plen != 2u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         const int rc = s40_ecosystem_mp_disconnect_host(p[1]);
         if (rc != S40_OK) { return eco_rc_to_gatt(rc); }
         notify_change = true;
     } else {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
 
     const uint16_t start = *rl;
     const uint16_t enc = s40_ecosystem_mp_encode_state(&r[start], S40_ECO_MP_MAX_WIRE_LEN);
-    if (enc < 4u) { return S40_GATT_STATUS_ERR_HW_FAIL; }
+    if (enc < 4u) { return PHON_GATT_STATUS_ERR_HW_FAIL; }
     *rl = (uint16_t)(start + enc);
     if (notify_change) {
-        s40_gatt_notify_event(S40_EVT_MULTIPOINT_CHANGED, &r[start], enc);
+        s40_gatt_notify_event(PHON_EVT_MULTIPOINT_CHANGED, &r[start], enc);
     }
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_pairing_proto_cmd(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_pairing_proto_cmd(const uint8_t *p, uint16_t plen,
                                            uint8_t *r, uint16_t *rl)
 {
-    if (plen < 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen < 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     const uint8_t act = p[0];
 
-    if (act == S40_PAIR_ACT_GET_CFG) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
-    } else if (act == S40_PAIR_ACT_SET_CFG) {
-        if (plen != (1u + S40_PAIR_CFG_WIRE_BYTES)) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+    if (act == PHON_PAIR_ACT_GET_CFG) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+    } else if (act == PHON_PAIR_ACT_SET_CFG) {
+        if (plen != (1u + PHON_PAIR_CFG_WIRE_BYTES)) {
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         s40_eco_pairing_cfg_t cfg;
         memset(&cfg, 0, sizeof(cfg));
@@ -1229,33 +1229,33 @@ s40_gatt_status_t s40_op_pairing_proto_cmd(const uint8_t *p, uint16_t plen,
         const int rc = s40_ecosystem_pairing_set_cfg(&cfg);
         if (rc != S40_OK) { return eco_rc_to_gatt(rc); }
         kv_mark_dirty(S40_KV_DIRTY_ECO, false);
-    } else if (act == S40_PAIR_ACT_SET_FP_KEY) {
-        if (plen != (1u + S40_PAIR_FP_KEY_BYTES)) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+    } else if (act == PHON_PAIR_ACT_SET_FP_KEY) {
+        if (plen != (1u + PHON_PAIR_FP_KEY_BYTES)) {
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         const int rc = s40_ecosystem_pairing_set_fp_key(&p[1]);
         if (rc != S40_OK) { return eco_rc_to_gatt(rc); }
         kv_mark_dirty(S40_KV_DIRTY_ECO, true);
     } else {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
 
-    const uint16_t enc = s40_ecosystem_pairing_encode_cfg(&r[*rl], S40_PAIR_CFG_WIRE_BYTES);
-    if (enc != S40_PAIR_CFG_WIRE_BYTES) { return S40_GATT_STATUS_ERR_HW_FAIL; }
+    const uint16_t enc = s40_ecosystem_pairing_encode_cfg(&r[*rl], PHON_PAIR_CFG_WIRE_BYTES);
+    if (enc != PHON_PAIR_CFG_WIRE_BYTES) { return PHON_GATT_STATUS_ERR_HW_FAIL; }
     *rl = (uint16_t)(*rl + enc);
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_find_my_cmd(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_find_my_cmd(const uint8_t *p, uint16_t plen,
                                      uint8_t *r, uint16_t *rl)
 {
-    if (plen < 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen < 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     const uint8_t act = p[0];
 
-    if (act == S40_FINDMY_ACT_GET_STATE) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
-    } else if (act == S40_FINDMY_ACT_SET_SIREN) {
-        if (plen != 4u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_FINDMY_ACT_GET_STATE) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+    } else if (act == PHON_FINDMY_ACT_SET_SIREN) {
+        if (plen != 4u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         const bool siren_on = (p[1] != 0u);
         const int rc = s40_ecosystem_findmy_set_siren(siren_on, p[2], p[3]);
         if (rc != S40_OK) { return eco_rc_to_gatt(rc); }
@@ -1265,27 +1265,27 @@ s40_gatt_status_t s40_op_find_my_cmd(const uint8_t *p, uint16_t plen,
         } else {
             s40_led_mgr_stop_find_me();
         }
-    } else if (act == S40_FINDMY_ACT_SET_BEACON_CFG) {
-        if (plen != 8u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    } else if (act == PHON_FINDMY_ACT_SET_BEACON_CFG) {
+        if (plen != 8u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         const int rc = s40_ecosystem_findmy_set_beacon_cfg(
             p[1], s40_wire_rd_le16(&p[2]), p[4], (int8_t)p[5], p[6]);
         if (rc != S40_OK) { return eco_rc_to_gatt(rc); }
         kv_mark_dirty(S40_KV_DIRTY_ECO, false);
-    } else if (act == S40_FINDMY_ACT_SET_BEACON_KEY) {
+    } else if (act == PHON_FINDMY_ACT_SET_BEACON_KEY) {
         if (plen < 3u || plen != (uint16_t)(3u + p[2])) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         const int rc = s40_ecosystem_findmy_set_key(p[1], (p[2] > 0u) ? &p[3] : NULL, p[2]);
         if (rc != S40_OK) { return eco_rc_to_gatt(rc); }
         kv_mark_dirty(S40_KV_DIRTY_ECO, false);
     } else {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
 
-    const uint16_t enc = s40_ecosystem_findmy_encode_state(&r[*rl], S40_FINDMY_STATE_WIRE_BYTES);
-    if (enc != S40_FINDMY_STATE_WIRE_BYTES) { return S40_GATT_STATUS_ERR_HW_FAIL; }
+    const uint16_t enc = s40_ecosystem_findmy_encode_state(&r[*rl], PHON_FINDMY_STATE_WIRE_BYTES);
+    if (enc != PHON_FINDMY_STATE_WIRE_BYTES) { return PHON_GATT_STATUS_ERR_HW_FAIL; }
     *rl = (uint16_t)(*rl + enc);
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
 /* --- Lifecycle: Reset & Boot KV Restore --- */
@@ -1301,7 +1301,7 @@ void s40_studio_fx_reset(void)
     s40_peq_set_studio_mode_active(false);
     s40_peq_set_studio_sync_cb(NULL);
     g_psycho = (s40_psycho_wire_cfg_t){
-        .flags                 = S40_PSYCHO_FLAG_LOUD_HEADROOM | S40_PSYCHO_FLAG_MS_CLIP_PROTECT,
+        .flags                 = PHON_PSYCHO_FLAG_LOUD_HEADROOM | PHON_PSYCHO_FLAG_MS_CLIP_PROTECT,
         .loud_ref_spl          = 80u,
         .loud_strength_pct     = 100u,
         .bs2b_preset           = 0u,
@@ -1314,7 +1314,7 @@ void s40_studio_fx_reset(void)
         .pbass_cutoff_hz       = 85u,
         .pbass_blend_pct       = 35u,
         .pbass_drive_x10       = 10u,
-        .loud_vol_override_pct = S40_PSYCHO_VOL_FOLLOW_A2DP,
+        .loud_vol_override_pct = PHON_PSYCHO_VOL_FOLLOW_A2DP,
     };
     g_conv_fallback = (s40_convolver_status_t){
         .enabled = 0u, .channels = 0u, .wet_pct = 100u, .gain_db_x10 = 0,
@@ -1343,7 +1343,7 @@ void s40_proto_restore_saved_configs(void)
         (void)studio_apply_to_hw(NULL);
     }
     /* 2. Restore saved Psychoacoustics config if present */
-    uint8_t pbuf[S40_PSYCHO_CFG_WIRE_BYTES];
+    uint8_t pbuf[PHON_PSYCHO_CFG_WIRE_BYTES];
     if (s40_kv_get(&g_kv, S40_KV_KEY_PSYCHO_CFG, pbuf, sizeof(pbuf), &len) == S40_KV_OK &&
         len == sizeof(pbuf)) {
         s40_psycho_wire_cfg_t next;
@@ -1355,7 +1355,7 @@ void s40_proto_restore_saved_configs(void)
         }
     }
     /* 3. Restore saved Peripheral (Touch/Palm/LED/IMU/Sleep) config if present */
-    uint8_t ebuf[S40_PERIPH_CFG_EXT_WIRE_BYTES];
+    uint8_t ebuf[PHON_PERIPH_CFG_EXT_WIRE_BYTES];
     if (s40_kv_get(&g_kv, S40_KV_KEY_PERIPH_CFG, ebuf, sizeof(ebuf), &len) == S40_KV_OK &&
         len == sizeof(ebuf)) {
         const bool need_heal = (ebuf[9] != (uint8_t)S40_LED_MODE_OFF_SILENT &&
@@ -1377,7 +1377,7 @@ void s40_proto_restore_saved_configs(void)
         (void)s40_ecosystem_import_persist(&eco_blob);
     }
     /* 5. Restore saved Smart ANC (Speak-to-Chat / Wind / Anti-Shock / QuietRoom) config */
-    uint8_t sbuf[S40_SMART_ANC_CFG_WIRE_BYTES];
+    uint8_t sbuf[PHON_SMART_ANC_CFG_WIRE_BYTES];
     if (s40_kv_get(&g_kv, S40_KV_KEY_SMART_ANC, sbuf, sizeof(sbuf), &len) == S40_KV_OK &&
         len == sizeof(sbuf)) {
         if (s40_smart_anc_apply_wire_cfg(sbuf)) {
@@ -1390,7 +1390,7 @@ void s40_proto_restore_saved_configs(void)
         len == sizeof(abuf) && abuf[0] <= 3u && abuf[1] >= 1u && abuf[1] <= 3u) {
         (void)s40_anc_set_mode((s40_anc_mode_t)abuf[0], (s40_anc_depth_t)abuf[1], abuf[2] != 0u);
     }
-    uint8_t cbuf[S40_CUE_CONFIG_WIRE_BYTES];
+    uint8_t cbuf[PHON_CUE_CONFIG_WIRE_BYTES];
     if (s40_kv_get(&g_kv, S40_KV_KEY_CUE_CFG, cbuf, sizeof(cbuf), &len) == S40_KV_OK &&
         len == sizeof(cbuf)) {
         (void)s40_cues_set_config(cbuf[0] != 0u, cbuf[1], s40_wire_rd_le32(&cbuf[2]));
@@ -1418,12 +1418,12 @@ static bool kv_flush_one_dirty(void)
         (void)s40_kv_put(&g_kv, S40_KV_KEY_PEQ_STUDIO,
                          &g_studio.saved, sizeof(g_studio.saved));
     } else if ((mask & S40_KV_DIRTY_PSYCHO) != 0u) {
-        uint8_t snap[S40_PSYCHO_CFG_WIRE_BYTES];
+        uint8_t snap[PHON_PSYCHO_CFG_WIRE_BYTES];
         memcpy(snap, g_psycho_kv_shadow, sizeof(snap));
         g_kv_dirty_mask &= ~S40_KV_DIRTY_PSYCHO;
         (void)s40_kv_put(&g_kv, S40_KV_KEY_PSYCHO_CFG, snap, sizeof(snap));
     } else if ((mask & S40_KV_DIRTY_PERIPH) != 0u) {
-        uint8_t snap[S40_PERIPH_CFG_EXT_WIRE_BYTES];
+        uint8_t snap[PHON_PERIPH_CFG_EXT_WIRE_BYTES];
         memcpy(snap, g_periph_kv_shadow, sizeof(snap));
         g_kv_dirty_mask &= ~S40_KV_DIRTY_PERIPH;
         (void)s40_kv_put(&g_kv, S40_KV_KEY_PERIPH_CFG, snap, sizeof(snap));
@@ -1433,7 +1433,7 @@ static bool kv_flush_one_dirty(void)
         g_kv_dirty_mask &= ~S40_KV_DIRTY_ECO;
         (void)s40_kv_put(&g_kv, S40_KV_KEY_ECOSYSTEM, &eco_blob, sizeof(eco_blob));
     } else if ((mask & S40_KV_DIRTY_SMART_ANC) != 0u) {
-        uint8_t snap[S40_SMART_ANC_CFG_WIRE_BYTES];
+        uint8_t snap[PHON_SMART_ANC_CFG_WIRE_BYTES];
         memcpy(snap, g_smart_anc_kv_shadow, sizeof(snap));
         g_kv_dirty_mask &= ~S40_KV_DIRTY_SMART_ANC;
         (void)s40_kv_put(&g_kv, S40_KV_KEY_SMART_ANC, snap, sizeof(snap));
@@ -1450,7 +1450,7 @@ static bool kv_flush_one_dirty(void)
         uint8_t vol = 0u;
         uint32_t cues_mask = 0u;
         s40_cues_get_config(&en, &vol, &cues_mask);
-        uint8_t snap[S40_CUE_CONFIG_WIRE_BYTES];
+        uint8_t snap[PHON_CUE_CONFIG_WIRE_BYTES];
         snap[0] = en ? 1u : 0u;
         snap[1] = vol;
         s40_wire_wr_le32(&snap[2], cues_mask);

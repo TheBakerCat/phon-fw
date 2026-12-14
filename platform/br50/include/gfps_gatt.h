@@ -1,5 +1,5 @@
 /*
- * Haylou S40 (br50) — Google Fast Pair Service v2 (0xFE2C) GATT Server &
+ * Phon S40 (br50) — Google Fast Pair Service v2 (0xFE2C) GATT Server &
  * Primary/Secondary BLE Advertising Coordination
  *
  * Implements GFPS v2 Characteristics under Primary Service 0xFE2C:

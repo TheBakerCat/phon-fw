@@ -6,18 +6,23 @@
 # All SDK files are accessed read-only; nothing is written to JIELI_SDK_ROOT.
 #
 # Outputs (all in CMAKE_BINARY_DIR / build-br50/):
-#   s40_sdk.elf     — linked firmware ELF (pi32v2 / br50)
-#   s40_sdk.lst     — full disassembly listing
-#   s40_sdk.map     — linker map
-#   app.bin         — raw binary sections assembled
-#   s40_custom.ufw  — Haylou / JieLi JLFS update firmware package
-#   s40_custom.s40ota — OTA delta image (P-256 verified)
+#   phon-fw-jl708n.elf  — linked firmware ELF (pi32v2 / br50)
+#   phon-fw-jl708n.lst  — full disassembly listing
+#   phon-fw-jl708n.map  — linker map
+#   app.bin             — raw binary sections assembled
+#   phon_s40.ufw        — Phon / JieLi JLFS update firmware package
+#   phon_s40.phonota    — OTA delta image (P-256 verified)
 
 # ---------------------------------------------------------------------------
-# Validate JIELI_SDK_ROOT
+# Validate JIELI_BR50_SDK_DIR / JIELI_SDK_ROOT
 # ---------------------------------------------------------------------------
+if((NOT DEFINED JIELI_SDK_ROOT OR "${JIELI_SDK_ROOT}" STREQUAL "") AND DEFINED JIELI_BR50_SDK_DIR AND NOT "${JIELI_BR50_SDK_DIR}" STREQUAL "")
+    set(JIELI_SDK_ROOT "${JIELI_BR50_SDK_DIR}")
+endif()
 if(NOT DEFINED JIELI_SDK_ROOT OR "${JIELI_SDK_ROOT}" STREQUAL "")
-    if(DEFINED ENV{JIELI_SDK_ROOT} AND NOT "$ENV{JIELI_SDK_ROOT}" STREQUAL "")
+    if(DEFINED ENV{JIELI_BR50_SDK_DIR} AND NOT "$ENV{JIELI_BR50_SDK_DIR}" STREQUAL "")
+        set(JIELI_SDK_ROOT "$ENV{JIELI_BR50_SDK_DIR}")
+    elseif(DEFINED ENV{JIELI_SDK_ROOT} AND NOT "$ENV{JIELI_SDK_ROOT}" STREQUAL "")
         set(JIELI_SDK_ROOT "$ENV{JIELI_SDK_ROOT}")
     elseif(EXISTS "/sdk/cpu/br50/sdk_ld.c")
         set(JIELI_SDK_ROOT "/sdk")
@@ -31,11 +36,11 @@ endif()
 
 if(NOT EXISTS "${JIELI_SDK_ROOT}/cpu/br50/sdk_ld.c")
     message(FATAL_ERROR
-        "JieLi JL708N SDK not found at JIELI_SDK_ROOT='${JIELI_SDK_ROOT}'. "
-        "Pass -DJIELI_SDK_ROOT=<path/to/ai_test/jl708n/SDK>.")
+        "JieLi JL708N SDK not found at JIELI_BR50_SDK_DIR='${JIELI_SDK_ROOT}'. "
+        "Pass -DJIELI_BR50_SDK_DIR=<path/to/jl708n/SDK>.")
 endif()
 
-message(STATUS "Building Haylou S40 JL7083F6 (br50 / pi32v2) firmware")
+message(STATUS "Building Phon S40 JL7083F6 (br50 / pi32v2) firmware")
 message(STATUS "  Read-only SDK : ${JIELI_SDK_ROOT}")
 message(STATUS "  Toolchain     : ${PI32V2_TOOLCHAIN_DIR}")
 message(STATUS "  Audio trace   : ${S40_AUDIO_TRACE}")
@@ -243,7 +248,7 @@ set(S40_LC3_SDK_LIB "")
 if(NOT S40_OPEN_LC3_DEC)
     set(S40_LC3_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_lc3_codec.a")
 endif()
-option(S40_OPEN_AUDIO_GRAPH "Enable opt-in OpenFW audio graph scaffolding alongside jlstream" OFF)
+option(S40_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongside jlstream" OFF)
 
 #   Replaced in R2 by open C11 s40_dsp (limiter_plc.c + open_limiter_plc_bridge.c):
 #     - lib_limiter.a        (2,782 B ROM) -> s40_limiter_t (32-bit Q23 brickwall lookahead)
@@ -277,12 +282,12 @@ set(S40_PRUNED_SDK_LIBS
 
 set(S40_GEN_USED "${CMAKE_CURRENT_BINARY_DIR}/s40_used_list.used")
 set(S40_GEN_LD   "${CMAKE_CURRENT_BINARY_DIR}/s40_sdk.ld")
-set(S40_OUT_ELF  "${CMAKE_CURRENT_BINARY_DIR}/s40_sdk.elf")
-set(S40_OUT_MAP  "${CMAKE_CURRENT_BINARY_DIR}/s40_sdk.map")
-set(S40_OUT_LST  "${CMAKE_CURRENT_BINARY_DIR}/s40_sdk.lst")
+set(S40_OUT_ELF  "${CMAKE_CURRENT_BINARY_DIR}/phon-fw-jl708n.elf")
+set(S40_OUT_MAP  "${CMAKE_CURRENT_BINARY_DIR}/phon-fw-jl708n.map")
+set(S40_OUT_LST  "${CMAKE_CURRENT_BINARY_DIR}/phon-fw-jl708n.lst")
 set(S40_APP_BIN  "${CMAKE_CURRENT_BINARY_DIR}/app.bin")
-set(S40_OUT_UFW  "${CMAKE_CURRENT_BINARY_DIR}/s40_custom.ufw")
-set(S40_OUT_OTA  "${CMAKE_CURRENT_BINARY_DIR}/s40_custom.s40ota")
+set(S40_OUT_UFW  "${CMAKE_CURRENT_BINARY_DIR}/phon_s40.ufw")
+set(S40_OUT_OTA  "${CMAKE_CURRENT_BINARY_DIR}/phon_s40.phonota")
 set(S40_SFC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/s40_vm_sfc.o")
 set(S40_LEA_ISO_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/s40_lea_iso.o")
 set(S40_AUDIO_PATCH_MODE lean)
@@ -381,7 +386,8 @@ set(S40_INC_ARGS "")
 foreach(_inc IN LISTS S40_BR50_SDK_INCLUDES)
     list(APPEND S40_INC_ARGS "-I${_inc}")
 endforeach()
-# Also include each package's public headers (platform / board / core)
+# Also include each package's public headers (platform / board / core / deps)
+list(APPEND S40_INC_ARGS "-I${CMAKE_CURRENT_SOURCE_DIR}/deps/phon-proto/include")
 foreach(_pkg platform/hal platform/common_util platform/br50 boards "boards/${S40_BOARD}" bsp drivers dsp services proto app)
     list(APPEND S40_INC_ARGS "-I${CMAKE_CURRENT_SOURCE_DIR}/${_pkg}/include")
 endforeach()
@@ -415,6 +421,7 @@ add_library(s40_open_crypto_bridge OBJECT
 )
 target_include_directories(s40_open_crypto_bridge PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/platform/common_util/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/deps/phon-proto/include"
 )
 target_compile_definitions(s40_open_crypto_bridge PRIVATE ${S40_BR50_DEFINES})
 
@@ -424,6 +431,7 @@ add_library(s40_open_r0b_util_bridge OBJECT
 target_include_directories(s40_open_r0b_util_bridge PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/platform/common_util/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/deps/phon-proto/include"
 )
 target_include_directories(s40_open_r0b_util_bridge SYSTEM PRIVATE ${S40_BR50_SDK_INCLUDES})
 target_compile_definitions(s40_open_r0b_util_bridge PRIVATE ${S40_BR50_DEFINES})
@@ -523,31 +531,58 @@ add_custom_command(
         "${S40_GEN_USED}" "${S40_GEN_LD}" "${S40_SFC_OBJECT}" "${S40_LEA_ISO_OBJECT}"
         ${S40_OPTIONAL_AUDIO_OBJECTS} ${S40_GRAPH_OBJECTS} ${S40_LDAC_OBJECT}
     COMMAND_EXPAND_LISTS
-    COMMENT "Linking JL7083F6 (br50 / pi32v2 r3 +fprev1) s40_sdk.elf"
+    COMMENT "Linking JL7083F6 (br50 / pi32v2 r3 +fprev1) phon-fw-jl708n.elf"
     VERBATIM
 )
 
-# Provision the optional local test key and sign the OTA with its matching scalar.
-set(S40_OTA_TEST_KEY "${CMAKE_CURRENT_SOURCE_DIR}/.agent-tmp/ota-test.key")
-if(EXISTS "${S40_OTA_TEST_KEY}")
-    set(S40_OTA_SIGNING_ARGS --signing-key-file "${S40_OTA_TEST_KEY}")
-    set(S40_OTA_SIGNING_DEPS "${S40_OTA_TEST_KEY}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${S40_OTA_TEST_KEY}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_s40_fw.py")
-    execute_process(
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_s40_fw.py"
-                ${S40_OTA_SIGNING_ARGS}
-                --write-public-key-header "${CMAKE_CURRENT_BINARY_DIR}/s40_ota_trusted_key.h"
-        RESULT_VARIABLE S40_OTA_KEY_RESULT
-    )
-    if(NOT S40_OTA_KEY_RESULT STREQUAL "0")
-        message(FATAL_ERROR "Could not provision the local OTA test key")
+# Provision OTA signing key from PHON_OTA_KEY_FILE, local archive, or ephemeral build key.
+set(S40_OTA_TEST_KEY "")
+if(DEFINED PHON_OTA_KEY_FILE AND EXISTS "${PHON_OTA_KEY_FILE}")
+    set(S40_OTA_TEST_KEY "${PHON_OTA_KEY_FILE}")
+elseif(DEFINED ENV{PHON_OTA_KEY_FILE} AND EXISTS "$ENV{PHON_OTA_KEY_FILE}")
+    set(S40_OTA_TEST_KEY "$ENV{PHON_OTA_KEY_FILE}")
+elseif(EXISTS "/ws/ota.key")
+    set(S40_OTA_TEST_KEY "/ws/ota.key")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../_archive/ota-keys/ota-test.key")
+    set(S40_OTA_TEST_KEY "${CMAKE_CURRENT_SOURCE_DIR}/../_archive/ota-keys/ota-test.key")
+else()
+    set(S40_OTA_TEST_KEY "${CMAKE_CURRENT_BINARY_DIR}/ota-dev-ephemeral.key")
+    if(NOT EXISTS "${S40_OTA_TEST_KEY}")
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" -c
+                "import secrets, pathlib; pathlib.Path('${S40_OTA_TEST_KEY}').write_bytes(secrets.token_bytes(32))"
+            RESULT_VARIABLE _GEN_KEY_RC
+        )
+        if(NOT _GEN_KEY_RC STREQUAL "0")
+            message(FATAL_ERROR "Failed to generate ephemeral OTA dev key")
+        endif()
     endif()
-    target_compile_definitions(s40_platform_br50 PRIVATE S40_OTA_HAS_TRUSTED_KEY=1)
-    target_include_directories(s40_platform_br50 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
+set(S40_OTA_SIGNING_ARGS --signing-key-file "${S40_OTA_TEST_KEY}")
+set(S40_OTA_SIGNING_DEPS "${S40_OTA_TEST_KEY}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${S40_OTA_TEST_KEY}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_phon_fw.py")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_phon_fw.py"
+            ${S40_OTA_SIGNING_ARGS}
+            --write-public-key-header "${CMAKE_CURRENT_BINARY_DIR}/s40_ota_trusted_key.h"
+    RESULT_VARIABLE S40_OTA_KEY_RESULT
+)
+if(NOT S40_OTA_KEY_RESULT STREQUAL "0")
+    message(FATAL_ERROR "Could not provision the OTA signing public key")
+endif()
+target_compile_definitions(s40_platform_br50 PRIVATE S40_OTA_HAS_TRUSTED_KEY=1)
+target_include_directories(s40_platform_br50 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
-# 3. Extract sections, run lz4_packet, and pack s40_custom.ufw + s40_custom.s40ota
+# 3. Extract sections, run lz4_packet, and pack phon_s40.ufw + phon_s40.phonota
+set(S40_BASE_UFW_ARGS "")
+if(DEFINED PHON_BASE_UFW AND EXISTS "${PHON_BASE_UFW}")
+    set(S40_BASE_UFW_ARGS --base-ufw "${PHON_BASE_UFW}")
+elseif(DEFINED ENV{PHON_BASE_UFW} AND EXISTS "$ENV{PHON_BASE_UFW}")
+    set(S40_BASE_UFW_ARGS --base-ufw "$ENV{PHON_BASE_UFW}")
+elseif(EXISTS "/ws/base.ufw")
+    set(S40_BASE_UFW_ARGS --base-ufw "/ws/base.ufw")
+endif()
 set(S40_LZ4_PACKET_SRC "${JIELI_SDK_ROOT}/cpu/br50/tools/lz4_packet")
 set(S40_LZ4_PACKET_BIN "${CMAKE_CURRENT_BINARY_DIR}/lz4_packet")
 add_custom_command(
@@ -573,7 +608,8 @@ add_custom_command(
             -o "${CMAKE_CURRENT_BINARY_DIR}/compress.bin"
     COMMAND "${Python3_EXECUTABLE}" -c
             "from pathlib import Path; d=Path('${CMAKE_CURRENT_BINARY_DIR}'); (d/'app.bin').write_bytes(b''.join((d/f).read_bytes() for f in ('text.bin','data.bin','data_code.bin','os_data_code.bin','compress.bin')))"
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_s40_fw.py"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_phon_fw.py"
+            ${S40_BASE_UFW_ARGS}
             --app-bin "${S40_APP_BIN}"
             --p11-bin "${JIELI_SDK_ROOT}/cpu/br50/tools/p11_code.bin"
             --stream-bin "${CMAKE_CURRENT_SOURCE_DIR}/assets/stream.bin"
@@ -584,10 +620,11 @@ add_custom_command(
     DEPENDS "${S40_OUT_ELF}"
             "${JIELI_SDK_ROOT}/cpu/br50/tools/p11_code.bin"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/stream.bin"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_s40_fw.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_phon_fw.py"
             ${S40_OTA_SIGNING_DEPS}
-    COMMENT "Extracting app.bin and packing s40_custom.ufw + s40_custom.s40ota"
+    COMMENT "Extracting app.bin and packing phon_s40.ufw + phon_s40.phonota"
     VERBATIM
 )
 
-add_custom_target(s40_fw ALL DEPENDS "${S40_OUT_UFW}" "${S40_OUT_OTA}")
+add_custom_target(phon-fw-s40 ALL DEPENDS "${S40_OUT_UFW}" "${S40_OUT_OTA}")
+add_custom_target(phon-fw-jl708n DEPENDS phon-fw-s40)

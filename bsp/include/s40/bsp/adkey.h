@@ -9,7 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "s40/boards/haylou_s40.h"
+#include "s40/boards/phon_s40.h"
 
 #ifdef __cplusplus
 extern "C" {

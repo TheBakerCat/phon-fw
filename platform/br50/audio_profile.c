@@ -4,7 +4,7 @@
 #include "asm/gptimer_hw.h"
 #include "s40/hal/types.h"
 
-/* TIMER2 has no linked owner on OpenFW BR50. Arm only for the diagnostic session. */
+/* TIMER2 has no linked owner on Phon BR50. Arm only for the diagnostic session. */
 #define S40_PROFILE_TIMER GPTIMER2
 #define S40_PROFILE_TIMER_CONFIG (GPTIMER_CLK_SRC_STD12M | GPTIMER_CLK_DIV_4 | GPTIMER_TIMER_MODE)
 #define S40_PROFILE_TIMER_MASK ((0x0fu << 10u) | (0x0fu << 4u) | 3u)

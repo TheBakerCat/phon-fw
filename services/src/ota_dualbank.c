@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Deblobbed Dual-Bank NOR OTA Engine
+ * Phon S40 Firmware — Deblobbed Dual-Bank NOR OTA Engine
  *
  * Streams ciphertext into passive bank (+32B past h1000), performs incremental
  * and full TOCTOU-free NOR readback CRC16-XMODEM + SHA-256 + ECDSA P-256
@@ -58,7 +58,7 @@ static struct {
     uint16_t raw_crc;
     uint16_t plain_crc;
     uint16_t active_crc;
-    s40_h1000_hdr_t active_header;
+    phon_h1000_hdr_t active_header;
     s40_sha256_ctx_t sha;
 } g_verify;
 #define S40_OTA_VERIFY_CHUNK_BYTES 2048u
@@ -116,7 +116,7 @@ static bool s40_first_sector_is_erased(uint32_t addr)
     return true;
 }
 
-int s40_ota_read_h1000_header(uint32_t bank_base, s40_h1000_hdr_t *hdr)
+int s40_ota_read_h1000_header(uint32_t bank_base, phon_h1000_hdr_t *hdr)
 {
     if (hdr == NULL) { return S40_ERR_ARG; }
     uint8_t enc_raw[32];
@@ -124,14 +124,14 @@ int s40_ota_read_h1000_header(uint32_t bank_base, s40_h1000_hdr_t *hdr)
         return S40_ERR_IO;
     }
     uint8_t *plain = (uint8_t *)hdr;
-    s40_jl_crypt(plain, enc_raw, sizeof(enc_raw), S40_H1000_JL_CRYPT_KEY);
+    s40_jl_crypt(plain, enc_raw, sizeof(enc_raw), PHON_H1000_JL_CRYPT_KEY);
     return hdr->eh == s40_crc16_xmodem(&plain[2], 30u) &&
            hdr->el != 0u && hdr->el <= S40_FLASH_BANK_MAX_PAYLOAD ? S40_OK : S40_ERR_CRC;
 }
 
-static bool s40_ota_validate_bank(uint32_t bank_base, s40_h1000_hdr_t *out_dec_hdr, bool paced)
+static bool s40_ota_validate_bank(uint32_t bank_base, phon_h1000_hdr_t *out_dec_hdr, bool paced)
 {
-    s40_h1000_hdr_t hdr;
+    phon_h1000_hdr_t hdr;
     const int rc = s40_ota_read_h1000_header(bank_base, &hdr);
     if (rc == S40_ERR_IO) { return false; }
     if (out_dec_hdr != NULL) {
@@ -169,7 +169,7 @@ static bool s40_ota_validate_bank(uint32_t bank_base, s40_h1000_hdr_t *out_dec_h
     return crc == hdr.ecrc;
 }
 
-bool s40_ota_read_and_validate_h1000(uint32_t bank_base, s40_h1000_hdr_t *out_dec_hdr)
+bool s40_ota_read_and_validate_h1000(uint32_t bank_base, phon_h1000_hdr_t *out_dec_hdr)
 {
     return s40_ota_validate_bank(bank_base, out_dec_hdr, false);
 }
@@ -508,7 +508,7 @@ static int s40_ota_commit_verified_bank(void)
         return rc;
     }
 
-    s40_h1000_hdr_t new_hdr;
+    phon_h1000_hdr_t new_hdr;
     memset(&new_hdr, 0xFF, sizeof(new_hdr));
     new_hdr.ecrc = g_ota.expected_crc16;
     new_hdr.seq = next_seq;
@@ -519,7 +519,7 @@ static int s40_ota_commit_verified_bank(void)
 
     uint8_t enc_h1000[32];
     uint8_t read_h1000[32];
-    s40_jl_crypt(enc_h1000, plain, sizeof(enc_h1000), S40_H1000_JL_CRYPT_KEY);
+    s40_jl_crypt(enc_h1000, plain, sizeof(enc_h1000), PHON_H1000_JL_CRYPT_KEY);
     if (s40_hal_flash_write(g_ota.passive_bank_base, enc_h1000, sizeof(enc_h1000)) != S40_OK ||
         s40_hal_flash_read(g_ota.passive_bank_base, read_h1000, sizeof(read_h1000)) != S40_OK ||
         memcmp(enc_h1000, read_h1000, sizeof(enc_h1000)) != 0) {

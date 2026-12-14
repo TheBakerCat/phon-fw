@@ -1,7 +1,7 @@
 #ifndef S40_HAL_FLASH_LAYOUT_H
 #define S40_HAL_FLASH_LAYOUT_H
 
-/* Haylou S40 2 MiB NOR layout shared by the target HAL and portable OTA. */
+/* Phon S40 2 MiB NOR layout shared by the target HAL and portable OTA. */
 #define S40_FLASH_SIZE_BYTES            0x00200000u
 #define S40_FLASH_SECTOR_SIZE           0x00001000u
 #define S40_CHIP_KEY                    0x3496u

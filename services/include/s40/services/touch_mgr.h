@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Right-Cup Capacitive Touch Manager (E2)
+ * Phon S40 Firmware — Right-Cup Capacitive Touch Manager (E2)
  *
  * Polls confirmed right-cup touch channel PB00 (P11_LPCTM0 ch 0), maintains
  * adaptive drift/moisture baseline with hysteresis, detects short tap / hold,

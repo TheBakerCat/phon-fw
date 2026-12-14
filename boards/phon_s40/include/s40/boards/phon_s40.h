@@ -1,8 +1,8 @@
-#ifndef S40_BOARDS_HAYLOU_S40_H
-#define S40_BOARDS_HAYLOU_S40_H
+#ifndef S40_BOARDS_PHON_S40_H
+#define S40_BOARDS_PHON_S40_H
 
 /*
- * Haylou S40 Board Descriptor: Pin Map, PB01 ADKEY Table, Electrical Safety
+ * Phon S40 Board Descriptor: Pin Map, PB01 ADKEY Table, Electrical Safety
  * Invariants, and 12-Point Calibrated LiPo Voltage Curve.
  *
  * Primary SoC: JieLi JL7083F6 (JL708N / br50, dual-core q32DSP + P11)
@@ -22,12 +22,12 @@ extern "C" {
 /* ==========================================================================
  * 1. Silicon & Board Identity Constants
  * ========================================================================== */
-#define S40_BOARD_NAME                  "haylou_s40"
+#define S40_BOARD_NAME                  "phon_s40"
 #define S40_SOC_PART_NUMBER             "JL7083F6"
 #define S40_SOC_SERIES                  "JL708N"
 
 /* ==========================================================================
- * 2. Exact Haylou S40 GPIO Pin Numbering (Port Stride = 16)
+ * 2. Exact Phon S40 GPIO Pin Numbering (Port Stride = 16)
  * ========================================================================== */
 #define S40_IO_GROUP_STRIDE             16u
 #define S40_IO_PORTA(n)                 ((uint8_t)(0u * S40_IO_GROUP_STRIDE + (n)))
@@ -143,10 +143,10 @@ typedef enum {
 /* SOC knots (%): {0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100} */
 extern const uint16_t k_s40_battery_curve_mv[S40_BATTERY_CURVE_POINTS];
 extern const uint8_t  k_s40_battery_curve_pct[S40_BATTERY_CURVE_POINTS];
-extern const s40_board_descriptor_t k_s40_board_haylou_s40;
+extern const s40_board_descriptor_t k_s40_board_phon_s40;
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* S40_BOARDS_HAYLOU_S40_H */
+#endif /* S40_BOARDS_PHON_S40_H */

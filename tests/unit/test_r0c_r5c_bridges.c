@@ -187,9 +187,9 @@ static void test_fmt_printf(void)
     /* Truncation safety */
     char tiny[6];
     memset(tiny, 0x5Au, sizeof(tiny));
-    int m = s40_snprintf(tiny, sizeof(tiny), "OpenFW-%d", 12345);
+    int m = s40_snprintf(tiny, sizeof(tiny), "PhonFW-%d", 12345);
     CHECK_TRUE(m == 12, "s40_snprintf truncation returns full length");
-    CHECK_TRUE(strcmp(tiny, "OpenF") == 0, "s40_snprintf NUL-terminates inside bounds");
+    CHECK_TRUE(strcmp(tiny, "PhonF") == 0, "s40_snprintf NUL-terminates inside bounds");
 
     /* Zero-size dry-run */
     int z = s40_snprintf(NULL, 0u, "%s-%d", "anc", 99);

@@ -248,9 +248,9 @@ static void test_lea_classic_teardown_reconnect_and_kv_boot_restore(void)
     s40_sim_reset_all();
     s40_sim_flash_reset_with_bank1(1u);
     CHECK(s40_app_init() == S40_OK, "App init #1");
-    uint8_t req[S40_GATT_MAX_FRAME_SIZE], rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t req[PHON_GATT_MAX_FRAME_SIZE], rsp[PHON_GATT_MAX_FRAME_SIZE];
     const uint8_t pl[1] = { (uint8_t)S40_BT_MODE_LE_UNICAST_CIS };
-    int flen = s40_gatt_build_frame(1u, S40_OP_SET_AUDIO_MODE, pl, sizeof(pl), req, sizeof(req));
+    int flen = s40_gatt_build_frame(1u, PHON_OP_SET_AUDIO_MODE, pl, sizeof(pl), req, sizeof(req));
     CHECK(flen > 0, "Build GATT SET_AUDIO_MODE frame");
     uint16_t rlen = (uint16_t)sizeof(rsp);
     CHECK(s40_sim_gatt_send_cmd(req, (uint16_t)flen, rsp, &rlen) == S40_OK, "GATT SET_AUDIO_MODE=LE");

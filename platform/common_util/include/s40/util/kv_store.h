@@ -34,7 +34,7 @@ typedef enum {
     S40_KV_ERR_CORRUPT   = -6
 } s40_kv_err_t;
 
-/* Well-known OpenFW persistent configuration keys (key 0 is reserved). */
+/* Well-known Phon persistent configuration keys (key 0 is reserved). */
 typedef enum {
     S40_KV_KEY_PEQ_STUDIO = 0x0001u, /* 1,308 B s40_peq_studio_snapshot_t */
     S40_KV_KEY_PSYCHO_CFG = 0x0002u, /* C1-C3 psychoacoustics config      */

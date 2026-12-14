@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Smart ANC USB-C CLI Commands
+ * Phon S40 Firmware — Smart ANC USB-C CLI Commands
  *
  * Handles `anc smart ...`, `anc hum ...`, and `anc fit ...` commands.
  *

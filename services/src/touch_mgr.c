@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Right-Cup Capacitive Touch Manager (E2)
+ * Phon S40 Firmware — Right-Cup Capacitive Touch Manager (E2)
  *
  * Confirmed S40_A hardware: PB00 = P11_LPCTM0 ch 0 (1221 kHz idle -> 808 kHz
  * palm, delta = 413 kHz). Capacitive touch lowers oscillator frequency.

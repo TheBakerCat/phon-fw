@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Factory Hybrid ANC & Transparency Mgr
+ * Phon S40 Firmware — Factory Hybrid ANC & Transparency Mgr
  *
  * Verifies factory ANCIF (0x1FE000, v0x7081 -> 0x7082 +2 mic gain RAM migration,
  * mic_cmp_en = 0 VM ID 8 guard) and ANCIF1 (0x1FE100, v0x00A4), and drives

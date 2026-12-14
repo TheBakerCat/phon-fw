@@ -184,17 +184,17 @@ static void test_battery_charger_plugin_spike_and_cc_cv_slew(void)
     s40_sim_adc_set_vbat_vbg(mv_to_vbat_raw(3850u), 200u);
     s40_sim_set_vbus(false);
     CHECK(s40_app_init() == S40_OK, "App init unplugged");
-    CHECK((s40_sim_bt_get_last_beacon_flags() & S40_BEACON_FLAG_CHARGING) == 0u,
+    CHECK((s40_sim_bt_get_last_beacon_flags() & PHON_BEACON_FLAG_CHARGING) == 0u,
           "Beacon CHARGING clear when unplugged");
     s40_sim_set_vbus(true);
     s40_sim_adc_set_vbat_vbg(mv_to_vbat_raw(3985u), 200u);
     s40_app_tick_at(50u);
-    CHECK((s40_sim_bt_get_last_beacon_flags() & S40_BEACON_FLAG_CHARGING) != 0u,
+    CHECK((s40_sim_bt_get_last_beacon_flags() & PHON_BEACON_FLAG_CHARGING) != 0u,
           "Beacon CHARGING set immediately on VBUS plug-in edge (<50 ms) even before 1000 ms battery tick");
     s40_sim_set_vbus(false);
     s40_sim_adc_set_vbat_vbg(mv_to_vbat_raw(3850u), 200u);
     s40_app_tick_at(100u);
-    CHECK((s40_sim_bt_get_last_beacon_flags() & S40_BEACON_FLAG_CHARGING) == 0u,
+    CHECK((s40_sim_bt_get_last_beacon_flags() & PHON_BEACON_FLAG_CHARGING) == 0u,
           "Beacon CHARGING cleared immediately on VBUS unplug edge (<50 ms)");
 
     /* 5. High-SoC (~80%, 3890 mV OCV) cell hitting 4176 mV CV ceiling immediately on plug-in

@@ -1,6 +1,8 @@
-/* OpenFW advertising, multi-handle D2/D3 beacons, and controller link diagnostics. */
+/* Phon BLE advertising, multi-handle D2/D3 beacons, and controller link diagnostics. */
 #include "ble_advertising.h"
 #include "gfps_gatt.h"
+#include "phon/proto/gatt_wire.h"
+#include "phon/proto/beacon_wire.h"
 
 #include <string.h>
 
@@ -30,27 +32,30 @@
 static const uint8_t k_service_adv[] = {
     0x02, 0x01, 0x06,
     0x11, 0x07,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
-    0x30, 0x34, 0x53, 0x4F, 0x4C, 0x59, 0x55, 0x48,
+    PHON_UUID128_LE(PHON_GATT_SVC_SHORT_ID),
 };
 
 static const uint8_t k_local_name_ad[] = {
-    0x0B, 0x09, 'S', '4', '0', '-', 'O', 'p', 'e', 'n', 'F', 'W',
+    0x09, 0x09, 'P', 'h', 'o', 'n', '-', 'S', '4', '0',
 };
 
-#define S40_OF_FEATURE_HINT_LO 0xFDu /* S40_S40_FEATURE_FLAGS & 0xFF */
-#define S40_OF_FEATURE_HINT_HI 0xA7u /* (S40_S40_FEATURE_FLAGS >> 8) & 0xFF */
-#define S40_OF_FLAGS_OFFSET    8u
-#define S40_OF_BATTERY_OFFSET  9u
+#define PHON_FEATURE_HINT_LO ((uint8_t)(PHON_S40_FEATURE_FLAGS & 0xFFU))
+#define PHON_FEATURE_HINT_HI ((uint8_t)((PHON_S40_FEATURE_FLAGS >> 8U) & 0xFFU))
+#define PHON_FLAGS_OFFSET    8u
+#define PHON_BATTERY_OFFSET  9u
 
-/* 13B 0x464F ("OF") Manufacturer Beacon only so OS BT list shows Classic A2DP only */
+/* 13B 0x464F Manufacturer Beacon only so OS BT list shows Classic A2DP only */
 static uint8_t g_scan_rsp[] = {
-    12, 0xFF, 0x4F, 0x46,
-    0x01, 0x12, 0x00, 0x01,
-    S40_OF_BEACON_FLAG_CONNECTABLE, 0xFFu,
-    S40_OF_FEATURE_HINT_LO, S40_OF_FEATURE_HINT_HI, 0x00u,
+    PHON_BEACON_AD_LEN_FIELD, PHON_BEACON_AD_TYPE_MFG,
+    PHON_BEACON_MFG_ID_LO, PHON_BEACON_MFG_ID_HI,
+    PHON_BEACON_VER,
+    (uint8_t)(PHON_BEACON_MODEL_S40 & 0xFFU),
+    (uint8_t)((PHON_BEACON_MODEL_S40 >> 8U) & 0xFFU),
+    PHON_PROTO_VER,
+    PHON_BEACON_FLAG_CONNECTABLE, PHON_BEACON_BATTERY_UNKNOWN,
+    PHON_FEATURE_HINT_LO, PHON_FEATURE_HINT_HI, 0x00u,
 };
-_Static_assert(sizeof(g_scan_rsp) <= 31u, "OpenFW scan response exceeds 31B");
+_Static_assert(sizeof(g_scan_rsp) <= 31u, "Phon scan response exceeds 31B");
 
 /* 0xff means no completion was observed. */
 static OS_MUTEX g_ble_state_lock;
@@ -236,10 +241,10 @@ static s40_gfps_adv_mode_t s40_ble_eval_gfps_locked(int8_t *out_tx_dbm)
 
 /*
  * Builds primary ADV_IND + SCAN_RSP for g_ble_hdl:
- *   - Discoverable GFP: [Flags 3B] + [0xFE2C Model ID 7B] + [TX 3B] + [OpenFW UUID128 18B] = 31B exact;
- *                       scan_rsp = [Complete Name "S40-OpenFW" 12B] + [0x464F beacon 13B] = 25B.
+ *   - Discoverable GFP: [Flags 3B] + [0xFE2C Model ID 7B] + [TX 3B] + [Phon UUID128 18B] = 31B exact;
+ *                       scan_rsp = [Complete Name "Phon-S40" 10B] + [0x464F beacon 13B] = 23B.
  *   - Account Filter:   [Flags 3B] + [0xFE2C Bloom+Salt (4+flen)B] + [TX 3B] <= 26B;
- *                       scan_rsp = [OpenFW UUID128 18B] + [0x464F beacon 13B] = 31B exact.
+ *                       scan_rsp = [Phon UUID128 18B] + [0x464F beacon 13B] = 31B exact.
  *   - Default (GFP off): k_service_adv (21B) + g_scan_rsp (13B).
  */
 /* Caller holds s40_br50_ble_state_lock(). */
@@ -599,7 +604,7 @@ void s40_br50_ble_reconcile_adv_poll(void *primary_hdl, bool primary_connected, 
         return;
     }
 
-    /* primary_hdl IS connected to Huylo app -> ll_adv.c.o is free for secondary GFP GATT handle! */
+    /* primary_hdl IS connected to Phon app -> ll_adv.c.o is free for secondary GFP GATT handle! */
     uint8_t fp_adv[31];
     uint8_t fp_len = 0u;
     uint8_t fp_mac[6];
@@ -837,8 +842,8 @@ int s40_br50_ble_configure_advertising(void *handle)
 int s40_br50_ble_update_beacon(uint8_t battery_pct, uint8_t flags)
 {
     s40_br50_ble_state_lock();
-    g_scan_rsp[S40_OF_FLAGS_OFFSET] = (uint8_t)(flags | S40_OF_BEACON_FLAG_CONNECTABLE);
-    g_scan_rsp[S40_OF_BATTERY_OFFSET] = battery_pct;
+    g_scan_rsp[PHON_FLAGS_OFFSET] = (uint8_t)(flags | PHON_BEACON_FLAG_CONNECTABLE);
+    g_scan_rsp[PHON_BATTERY_OFFSET] = battery_pct;
     void *handle = g_adv_handle;
     s40_br50_ble_state_unlock();
 

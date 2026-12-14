@@ -1,4 +1,4 @@
-/* Factory stereo ANC via the SDK's hardware driver. OpenFW owns policy. */
+/* Factory stereo ANC via the SDK's hardware driver. Phon owns policy. */
 #include "anc_backend.h"
 
 #include <string.h>

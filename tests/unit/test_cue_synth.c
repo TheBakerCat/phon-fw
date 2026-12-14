@@ -46,7 +46,7 @@ static void verify_all_16_cues_at_rate(uint32_t sr_hz)
         /* 1. Default vol_pct = 60 (polyphony-scaled <= -13 dBFS = 7335 peak) */
         size_t frames = 0u;
         memset(pcm, 0x5A, cap_frames * 2u * sizeof(int16_t));
-        CHECK_TRUE(s40_cue_synth_render(id, sr_hz, S40_CUE_DEFAULT_VOL_PCT,
+        CHECK_TRUE(s40_cue_synth_render(id, sr_hz, PHON_CUE_DEFAULT_VOL_PCT,
                                         pcm, cap_frames, &frames) == 0,
                    "render vol=60");
         CHECK_TRUE(frames == s40_cue_synth_frame_count(id, sr_hz) && frames >= 16u,
@@ -160,12 +160,12 @@ static void verify_streaming_parity(uint32_t sr_hz)
     for (uint32_t id_u = 1u; id_u <= S40_CUE_COUNT; id_u++) {
         const s40_cue_id_t id = (s40_cue_id_t)id_u;
         size_t whole_frames = 0u;
-        CHECK_TRUE(s40_cue_synth_render(id, sr_hz, S40_CUE_DEFAULT_VOL_PCT,
+        CHECK_TRUE(s40_cue_synth_render(id, sr_hz, PHON_CUE_DEFAULT_VOL_PCT,
                                         whole, cap_frames, &whole_frames) == 0,
                    "whole render for stream parity");
         for (size_t c = 0u; c < 2u; c++) {
             s40_cue_stream_t st;
-            CHECK_TRUE(s40_cue_synth_stream_init(&st, id, sr_hz, S40_CUE_DEFAULT_VOL_PCT) == 0,
+            CHECK_TRUE(s40_cue_synth_stream_init(&st, id, sr_hz, PHON_CUE_DEFAULT_VOL_PCT) == 0,
                        "stream init");
             size_t total = 0u;
             bool done = false;

@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Deterministic UFW & .s40ota container fuzzer verifying strict rejection without uncaught crashes."""
+"""Deterministic UFW & .phonota container fuzzer verifying strict rejection without uncaught crashes."""
 
-import hashlib
 import os
 import random
-import struct
 import sys
 import unittest
 from pathlib import Path
@@ -15,13 +13,16 @@ REPO_ROOT = TESTS_DIR.parent.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-import pack_s40_fw as pack  # noqa: E402
+import pack_phon_fw as pack  # noqa: E402
 
 
 class TestUfwAndOtaFuzz(unittest.TestCase):
-    def test_fuzz_ufw_and_s40ota_containers(self) -> None:
+    def test_fuzz_ufw_and_phonota_containers(self) -> None:
         rng = random.Random(0x5446555A)
-        stock_ufw = REPO_ROOT / "firmware" / "S40" / "v1.0.3.0" / "update_s40_1030.ufw"
+        stock_ufw = Path(
+            os.environ.get("PHON_BASE_UFW")
+            or str(REPO_ROOT / "_archive" / "firmware" / "S40" / "v1.0.3.0" / "update_s40_1030.ufw")
+        )
         base_bytes = stock_ufw.read_bytes() if stock_ufw.is_file() else bytearray(4096)
 
         # 2,000 mutated / truncated / header-corrupted .ufw images
@@ -43,14 +44,14 @@ class TestUfwAndOtaFuzz(unittest.TestCase):
             with self.assertRaises((AssertionError, ValueError)):
                 pack.verify_ufw_container(buf)
 
-        # 1,000 mutated .s40ota headers & tampered P-256 signatures
+        # 1,000 mutated .phonota headers & tampered P-256 signatures
         priv = pack.derive_dev_private_key()
         pub = pack.p256_public_key_xy(priv)
-        plain = b"S40-OPENFW-FUZZ-PAYLOAD" * 8
+        plain = b"PHON-S40-FUZZ-PAYLOAD" * 8
         enc = pack.jl_sector_crypt(plain, pack.S40_CHIP_KEY, base_addr=0)
-        valid_ota = bytearray(pack.build_s40ota_image(plain, enc, priv))
+        valid_ota = bytearray(pack.build_phonota_image(plain, enc, priv))
         # Confirm valid baseline passes
-        info = pack.verify_s40ota_image(bytes(valid_ota), pub)
+        info = pack.verify_phonota_image(bytes(valid_ota), pub)
         self.assertEqual(info["image_size"], len(enc))
 
         for i in range(1000):
@@ -67,7 +68,7 @@ class TestUfwAndOtaFuzz(unittest.TestCase):
                     m[-1] ^= 0x01
                 mut_ota = bytes(m)
             with self.assertRaises((AssertionError, ValueError)):
-                pack.verify_s40ota_image(mut_ota, pub)
+                pack.verify_phonota_image(mut_ota, pub)
 
 
 if __name__ == "__main__":

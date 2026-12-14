@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Safe Interactive LED Pin Discovery Probe
+ * Phon S40 Safe Interactive LED Pin Discovery Probe
  *
  * Strictly guards PC07 (RF bond), PC03 (power hold), PC01 (IMU VDD), PC04 (wake),
  * PB01..PB03 (ADKEY & SW I2C0), and all 5 differential mic/bias groups (ADC0..4).

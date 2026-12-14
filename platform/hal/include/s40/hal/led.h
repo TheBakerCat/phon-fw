@@ -2,7 +2,7 @@
 #define S40_HAL_LED_H
 
 /*
- * Dual-Color Status LED HAL (Red = PC02, White = PB04 on Haylou S40).
+ * Dual-Color Status LED HAL (Red = PC02, White = PB04 on Phon S40).
  *
  * Invariant: OFF state MUST place the pin in High-Z so neither channel bleeds
  * background glow or mixes red+white into pink.

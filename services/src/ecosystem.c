@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Open Firmware — Bluetooth Ecosystem Service (Wave 3: D1, D2, D3)
+ * Phon S40 Firmware — Bluetooth Ecosystem Service (Wave 3: D1, D2, D3)
  *
  * Pure portable C11 service (zero platform #ifdefs, zero synchronous flash I/O).
  *
@@ -7,6 +7,7 @@
  */
 
 #include "s40/services/ecosystem.h"
+#include "phon/proto/gatt_wire.h"
 
 #include "s40/hal/pm.h"
 #include "s40/hal/types.h"
@@ -18,7 +19,7 @@
 #define S40_ECO_SIREN_DEFAULT_TIMEOUT_S  60u
 #define S40_ECO_SIREN_CADENCE_MS         700u
 #define S40_ECO_MP_POLL_MS               500u
-#define S40_ECO_DEFAULT_SP_NAME          "S40-OpenFW"
+#define S40_ECO_DEFAULT_SP_NAME          PHON_BLE_NAME_CLASSIC
 
 static struct {
     bool                       inited;

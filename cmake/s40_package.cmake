@@ -1,4 +1,4 @@
-# Reusable CMake package & host-verification helpers for modular OpenFW
+# Reusable CMake package & host-verification helpers for modular Phon firmware
 #
 # Enforces -Wall -Wextra -Werror across all firmware layers and wires ASan + UBSan
 # automatically in Mode A (host verification).

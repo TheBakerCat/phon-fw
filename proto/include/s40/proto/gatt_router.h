@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — GATT Frame Codec & Command Router
+ * Phon S40 Firmware — GATT Frame Codec & Command Router
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -7,7 +7,8 @@
 #ifndef S40_PROTO_GATT_ROUTER_H
 #define S40_PROTO_GATT_ROUTER_H
 
-#include "s40/proto/gatt_wire.h"
+#include "phon/proto/gatt_wire.h"
+#include "phon/proto/smart_anc_wire.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,11 +24,11 @@ typedef struct {
 /* CRC-16/CCITT-FALSE (poly=0x1021, init=0xFFFF, xorout=0x0000) */
 uint16_t s40_crc16_ccitt(const uint8_t *data, size_t len);
 
-/* Build & validate "S4" v1 binary packets */
+/* Build & validate "PH" v1 binary packets */
 int s40_gatt_build_frame(uint8_t seq, uint8_t opcode, const uint8_t *payload,
                          uint16_t payload_len, uint8_t *out_frame, uint16_t out_cap);
-s40_gatt_status_t s40_gatt_parse_frame(const uint8_t *rx, uint16_t rx_len,
-                                       s40_gatt_parsed_frame_t *out_parsed);
+phon_gatt_status_t s40_gatt_parse_frame(const uint8_t *rx, uint16_t rx_len,
+                                        s40_gatt_parsed_frame_t *out_parsed);
 
 /* Command (...0002), Telemetry (...0003), and Fast OTA (...0004) Router */
 void s40_gatt_router_reset(void);
@@ -48,7 +49,7 @@ uint16_t s40_gatt_get_last_notification(uint8_t *out_buf, uint16_t max_len,
 
 /* Live Audio FX (Psychoacoustics C1-C3 & Convolver C4) platform bridge */
 typedef struct {
-    uint8_t  flags;                 /* S40_PSYCHO_FLAG_* */
+    uint8_t  flags;                 /* PHON_PSYCHO_FLAG_* */
     uint8_t  loud_ref_spl;          /* 60..95 dB SPL */
     uint8_t  loud_strength_pct;     /* 0..100 */
     uint8_t  bs2b_preset;           /* 0..4 */
@@ -94,32 +95,25 @@ void s40_proto_kv_request_urgent_flush(void);
 bool s40_proto_kv_flush_poll(uint32_t now_ms);
 void s40_proto_kv_flush_now(void);
 
-/* Alignment-safe little-endian wire codec helpers */
+/* Alignment-safe little-endian wire codec helpers (delegating to phon-proto) */
 static inline uint16_t s40_wire_rd_le16(const uint8_t *p)
 {
-    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8U));
+    return phon_wire_rd_le16(p);
 }
 
 static inline uint32_t s40_wire_rd_le32(const uint8_t *p)
 {
-    return ((uint32_t)p[0]) |
-           ((uint32_t)p[1] << 8U) |
-           ((uint32_t)p[2] << 16U) |
-           ((uint32_t)p[3] << 24U);
+    return phon_wire_rd_le32(p);
 }
 
 static inline void s40_wire_wr_le16(uint8_t *p, uint16_t v)
 {
-    p[0] = (uint8_t)(v & 0xFFU);
-    p[1] = (uint8_t)((v >> 8U) & 0xFFU);
+    phon_wire_wr_le16(p, v);
 }
 
 static inline void s40_wire_wr_le32(uint8_t *p, uint32_t v)
 {
-    p[0] = (uint8_t)(v & 0xFFU);
-    p[1] = (uint8_t)((v >> 8U) & 0xFFU);
-    p[2] = (uint8_t)((v >> 16U) & 0xFFU);
-    p[3] = (uint8_t)((v >> 24U) & 0xFFU);
+    phon_wire_wr_le32(p, v);
 }
 
 #ifdef __cplusplus

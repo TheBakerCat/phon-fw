@@ -21,7 +21,9 @@ extern "C" {
 
 #define S40_CUE_COUNT                   16u
 #define S40_CUE_DEFAULT_SR_HZ           48000u
-#define S40_CUE_DEFAULT_VOL_PCT         60u
+#ifndef PHON_CUE_DEFAULT_VOL_PCT
+#define PHON_CUE_DEFAULT_VOL_PCT        60u
+#endif
 #define S40_CUE_ALL_ENABLED_MASK        0x0000FFFFu
 #define S40_CUE_MAX_DURATION_MS         560u
 #define S40_CUE_MAX_FRAMES_48K          26880u

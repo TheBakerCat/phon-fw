@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — 4-Tier Lay-Flat Smart Sleep & IMU Wear FSM (E3)
+ * Phon S40 Firmware — 4-Tier Lay-Flat Smart Sleep & IMU Wear FSM (E3)
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Earcup Fit / Seal Calibration Service
+ * Phon S40 Firmware — Earcup Fit / Seal Calibration Service
  *
  * Streams a ~900 ms 4-tone LF probe via differential DAC cue channel while
  * analyzing 4-ch ANC DMA Goertzel magnitudes and applying per-ear Fit PEQ.

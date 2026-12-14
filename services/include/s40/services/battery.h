@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — 12-Point LiPo Telemetry & Low-Bat Detector (E4)
+ * Phon S40 Firmware — 12-Point LiPo Telemetry & Low-Bat Detector (E4)
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -1,5 +1,5 @@
 /*
- * Haylou S40 (br50) — Google Fast Pair Service v2 (0xFE2C) GATT Server
+ * Phon S40 (br50) — Google Fast Pair Service v2 (0xFE2C) GATT Server
  *
  * Implements GFPS v2 Key-Based Pairing (ECDH P-256 + SHA-256 + AES-128),
  * Passkey verification, and Account Key provisioning over crypto_toolbox_Osize.a.

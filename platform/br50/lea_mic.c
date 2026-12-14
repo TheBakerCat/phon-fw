@@ -1,7 +1,7 @@
 /*
  * JL7083F6 (br50) LE Audio Unicast Source (Microphone Uplink CIS -> LC3 Enc -> HCI ISO TX)
  *
- * Captures 16-bit mono PCM from Haylou S40's dedicated talk microphone (ADC2,
+ * Captures 16-bit mono PCM from Phon S40's dedicated talk microphone (ADC2,
  * PD07/PD08, PD02 CH3 bias), encodes LC3 frames via lib_lc3_codec.a's
  * get_lc3_enc_ops(), and transmits complete HCI ISO Data Packets (H4 type 0x05)
  * over Peripheral->Central CIS links via hci_send_iso_packet().

@@ -51,10 +51,10 @@ static void wr_f32_le(uint8_t *p, float f)
 static int exec_cmd(uint8_t seq, uint8_t op, const uint8_t *pl, uint16_t plen,
                     uint8_t *rsp, uint16_t *rsp_len)
 {
-    uint8_t req[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t req[PHON_GATT_MAX_FRAME_SIZE];
     int flen = s40_gatt_build_frame(seq, op, pl, plen, req, sizeof(req));
     CHECK(flen > 0, "Build GATT frame");
-    *rsp_len = S40_GATT_MAX_FRAME_SIZE;
+    *rsp_len = PHON_GATT_MAX_FRAME_SIZE;
     return s40_gatt_handle_packet(req, (uint16_t)flen, rsp, rsp_len);
 }
 
@@ -64,20 +64,20 @@ static void test_crc_and_error_framing(void)
     CHECK(s40_crc16_ccitt(vec, 9u) == 0x29B1u, "CRC16-CCITT('123456789') == 0x29B1");
 
     uint8_t f[16];
-    CHECK(s40_gatt_build_frame(1u, S40_OP_GET_DEVICE_STATE, NULL, 0u, f, sizeof(f)) == 9,
+    CHECK(s40_gatt_build_frame(1u, PHON_OP_GET_DEVICE_STATE, NULL, 0u, f, sizeof(f)) == 9,
           "GET_DEVICE_STATE frame == 9 bytes");
-    CHECK(f[7] == 0x23u && f[8] == 0x01u, "GET_DEVICE_STATE seq=1 CRC == 0x0123 LE");
+    CHECK(f[7] == 0xDEu && f[8] == 0x97u, "GET_DEVICE_STATE seq=1 CRC == 0x97DE LE");
 
     uint8_t rsp[64];
     uint16_t rlen = sizeof(rsp);
     f[8] ^= 0xFFu;
     CHECK(s40_gatt_handle_packet(f, 9u, rsp, &rlen) != 0, "Corrupted CRC rejected");
-    CHECK(rsp[4] == (uint8_t)(S40_OP_GET_DEVICE_STATE | S40_GATT_OP_RSP_FLAG) &&
-          rsp[7] == S40_GATT_STATUS_ERR_BAD_CRC, "ERR_BAD_CRC returned");
+    CHECK(rsp[4] == (uint8_t)(PHON_OP_GET_DEVICE_STATE | PHON_RSP_FLAG) &&
+          rsp[7] == PHON_GATT_STATUS_ERR_BAD_CRC, "ERR_BAD_CRC returned");
 
     rlen = sizeof(rsp);
     CHECK(exec_cmd(2u, 0x7Eu, NULL, 0u, rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_UNKNOWN_OP, "Unknown opcode -> 0x05");
+          rsp[7] == PHON_GATT_STATUS_ERR_UNKNOWN_OP, "Unknown opcode -> 0x05");
 }
 
 static void test_state_anc_audio_auracast_peq_and_cues(void)
@@ -91,17 +91,17 @@ static void test_state_anc_audio_auracast_peq_and_cues(void)
     s40_gatt_router_reset();
     CHECK(s40_bt_audio_mgr_init(s40_gatt_handle_packet, s40_gatt_handle_ota_stream) == 0, "BT init");
 
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen = 0u;
 
     /* 0x01 GET_DEVICE_STATE (1B status + 24B snapshot = 25B payload -> 34B frame) */
-    CHECK(exec_cmd(1u, S40_OP_GET_DEVICE_STATE, NULL, 0u, rsp, &rlen) == 0, "GET_DEVICE_STATE");
-    CHECK(rlen == (S40_GATT_OVERHEAD_SIZE + 1u + S40_DEVICE_STATE_WIRE_BYTES), "24B wire snapshot");
-    CHECK(rsp[7] == S40_GATT_STATUS_OK && rsp[11] == 1u, "Bank 1 active");
+    CHECK(exec_cmd(1u, PHON_OP_GET_DEVICE_STATE, NULL, 0u, rsp, &rlen) == 0, "GET_DEVICE_STATE");
+    CHECK(rlen == (PHON_GATT_OVERHEAD_SIZE + 1u + PHON_DEVICE_STATE_WIRE_BYTES), "24B wire snapshot");
+    CHECK(rsp[7] == PHON_GATT_STATUS_OK && rsp[11] == 1u, "Bank 1 active");
 
     /* 0x02 SET_ANC_MODE (+ ANC mode-change audio cues across all 4 modes) */
     uint8_t anc_pl[3] = {(uint8_t)S40_ANC_ON, (uint8_t)S40_ANC_DEPTH_MODERATE, 1u};
-    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0, "SET_ANC_MODE ON");
+    CHECK(exec_cmd(2u, PHON_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0, "SET_ANC_MODE ON");
     uint16_t fade = 0u, wind = 0u;
     CHECK(s40_sim_anc_get_sdk_mode(&fade, &wind, NULL) == 2u &&
           fade == S40_ANC_GAIN_Q14_MODERATE && wind == S40_ANC_GAIN_Q14_MODERATE,
@@ -110,77 +110,77 @@ static void test_state_anc_audio_auracast_peq_and_cues(void)
 
     uint32_t writes_before_same = s40_sim_audio_get_cue_write_count();
     anc_pl[1] = (uint8_t)S40_ANC_DEPTH_DEEP;
-    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(2u, PHON_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
           s40_sim_audio_get_cue_write_count() == writes_before_same,
           "Same ANC mode depth update does not replay ANC cue");
 
     anc_pl[0] = (uint8_t)S40_ANC_TRANSPARENCY;
-    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(2u, PHON_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
           s40_cues_get_last_played() == S40_CUE_ANC_TRANSPARENCY,
           "GATT 0x02 played S40_CUE_ANC_TRANSPARENCY");
 
     anc_pl[0] = (uint8_t)S40_ANC_ADAPTIVE;
-    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(2u, PHON_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
           s40_cues_get_last_played() == S40_CUE_ANC_ADAPTIVE,
           "GATT 0x02 played S40_CUE_ANC_ADAPTIVE");
 
     anc_pl[0] = (uint8_t)S40_ANC_OFF;
-    CHECK(exec_cmd(2u, S40_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(2u, PHON_OP_SET_ANC_MODE, anc_pl, 3u, rsp, &rlen) == 0 &&
           s40_cues_get_last_played() == S40_CUE_ANC_OFF,
           "GATT 0x02 played S40_CUE_ANC_OFF");
 
     /* 0x03 SET_AUDIO_MODE + 0x04 AURACAST_CONTROL */
-    uint8_t mode_cis = (uint8_t)S40_AUDIO_MODE_LE_UNICAST_CIS;
-    CHECK(exec_cmd(3u, S40_OP_SET_AUDIO_MODE, &mode_cis, 1u, rsp, &rlen) == 0, "SET_AUDIO_MODE CIS");
+    uint8_t mode_cis = (uint8_t)PHON_AUDIO_MODE_LE_UNICAST_CIS;
+    CHECK(exec_cmd(3u, PHON_OP_SET_AUDIO_MODE, &mode_cis, 1u, rsp, &rlen) == 0, "SET_AUDIO_MODE CIS");
     CHECK(s40_cues_get_last_played() == S40_CUE_MODE_LE_AUDIO, "Played MODE_LE_AUDIO cue");
 
     s40_bt_auracast_inject_source(0x123456u, -48, true, "Airport Gate B12");
-    uint8_t get_src = (uint8_t)S40_AURACAST_ACT_GET_SOURCES;
-    CHECK(exec_cmd(4u, S40_OP_AURACAST_CONTROL, &get_src, 1u, rsp, &rlen) == 0, "GET_SOURCES");
+    uint8_t get_src = (uint8_t)PHON_AURACAST_ACT_GET_SOURCES;
+    CHECK(exec_cmd(4u, PHON_OP_AURACAST_CONTROL, &get_src, 1u, rsp, &rlen) == 0, "GET_SOURCES");
     CHECK(rsp[8] == 1u && s40_wire_rd_le32(&rsp[9]) == 0x123456u, "Discovered source serialized");
 
-    uint8_t join_pl[22] = {(uint8_t)S40_AURACAST_ACT_JOIN, 0x56u, 0x34u, 0x12u, 0x00u, 1u};
+    uint8_t join_pl[22] = {(uint8_t)PHON_AURACAST_ACT_JOIN, 0x56u, 0x34u, 0x12u, 0x00u, 1u};
     memset(&join_pl[6], 0xAA, 16u);
-    CHECK(exec_cmd(5u, S40_OP_AURACAST_CONTROL, join_pl, sizeof(join_pl), rsp, &rlen) == 0, "JOIN");
+    CHECK(exec_cmd(5u, PHON_OP_AURACAST_CONTROL, join_pl, sizeof(join_pl), rsp, &rlen) == 0, "JOIN");
     bool enc = false;
     CHECK(s40_sim_bt_get_auracast_joined_id(&enc, NULL) == 0x123456u && enc, "Auracast encrypted BIG joined");
 
     /* 0x10..0x13 64-Band Float PEQ -> s40_hal_eq_push_slots */
     uint8_t pre[8];
     wr_f32_le(&pre[0], -3.5f); wr_f32_le(&pre[4], -3.5f);
-    CHECK(exec_cmd(6u, S40_OP_PEQ_SET_PREAMP, pre, 8u, rsp, &rlen) == 0, "PEQ_SET_PREAMP");
+    CHECK(exec_cmd(6u, PHON_OP_PEQ_SET_PREAMP, pre, 8u, rsp, &rlen) == 0, "PEQ_SET_PREAMP");
 
     uint8_t comp_off = 0u;
-    CHECK(exec_cmd(7u, S40_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_off, 1u, rsp, &rlen) == 0, "COMP_OFF");
+    CHECK(exec_cmd(7u, PHON_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_off, 1u, rsp, &rlen) == 0, "COMP_OFF");
 
-    uint8_t batch[1u + S40_GATT_PEQ_WIRE_BAND_BYTES];
+    uint8_t batch[1u + PHON_GATT_PEQ_WIRE_BAND_BYTES];
     batch[0] = 1u; batch[1] = 0u; batch[2] = S40_PEQ_CH_BOTH; batch[3] = 1u; batch[4] = S40_BIQUAD_PEAKING;
     wr_f32_le(&batch[5], 2000.0f); wr_f32_le(&batch[9], 1.0f); wr_f32_le(&batch[13], 4.5f);
-    CHECK(exec_cmd(8u, S40_OP_PEQ_SET_BANDS_BATCH, batch, sizeof(batch), rsp, &rlen) == 0, "PEQ_BATCH");
+    CHECK(exec_cmd(8u, PHON_OP_PEQ_SET_BANDS_BATCH, batch, sizeof(batch), rsp, &rlen) == 0, "PEQ_BATCH");
     uint8_t requested_rate[4];
     s40_sim_eq_set_output_rate(48000u);
     s40_wire_wr_le32(requested_rate, 96000u);
-    CHECK(exec_cmd(9u, S40_OP_PEQ_COMMIT, requested_rate, sizeof(requested_rate), rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(9u, PHON_OP_PEQ_COMMIT, requested_rate, sizeof(requested_rate), rsp, &rlen) == 0 &&
           s40_wire_rd_le32(&rsp[8]) == 48000u && s40_peq_get_sample_rate() == 48000u,
           "PEQ coefficients and response use the negotiated render rate");
     s40_wire_wr_le32(requested_rate, 1000u);
-    CHECK(exec_cmd(9u, S40_OP_PEQ_COMMIT, requested_rate, sizeof(requested_rate), rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "PEQ rejects an out-of-range requested rate");
+    CHECK(exec_cmd(9u, PHON_OP_PEQ_COMMIT, requested_rate, sizeof(requested_rate), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG, "PEQ rejects an out-of-range requested rate");
     s40_sim_eq_set_output_rate(0u);
     float pl = 0.0f, pr = 0.0f;
     CHECK(s40_sim_eq_get_pushed_count(&pl, &pr) == 64u && pl < -3.4f, "Pushed 64 SOS slots + preamp");
 
     /* 0x42 SET_CUE_CONFIG & 0x43 GET_CUE_CONFIG */
-    CHECK(exec_cmd(10u, S40_OP_GET_CUE_CONFIG, NULL, 0u, rsp, &rlen) == 0, "GET_CUE_CONFIG default");
+    CHECK(exec_cmd(10u, PHON_OP_GET_CUE_CONFIG, NULL, 0u, rsp, &rlen) == 0, "GET_CUE_CONFIG default");
     CHECK(rsp[8] == 1u && rsp[9] == 60u && s40_wire_rd_le32(&rsp[10]) == 0x0000FFFFu,
           "Default cue config: enabled=1 vol=60 mask=0xFFFF");
 
     uint8_t bad_cue[6] = {1u, 101u, 0xFFu, 0xFFu, 0u, 0u};
-    CHECK(exec_cmd(11u, S40_OP_SET_CUE_CONFIG, bad_cue, 6u, rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "vol_pct=101 rejected");
+    CHECK(exec_cmd(11u, PHON_OP_SET_CUE_CONFIG, bad_cue, 6u, rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG, "vol_pct=101 rejected");
 
     uint8_t custom_cue[6] = {1u, 80u, 0x01u, 0x00u, 0x00u, 0x00u}; /* Only cue 1 enabled */
-    CHECK(exec_cmd(12u, S40_OP_SET_CUE_CONFIG, custom_cue, 6u, rsp, &rlen) == 0, "SET_CUE_CONFIG");
+    CHECK(exec_cmd(12u, PHON_OP_SET_CUE_CONFIG, custom_cue, 6u, rsp, &rlen) == 0, "SET_CUE_CONFIG");
     uint32_t before = s40_sim_audio_get_cue_write_count();
     uint32_t played_before = s40_cues_get_played_count();
     CHECK(s40_cues_play(S40_CUE_ANC_ON, false) == 0 &&
@@ -196,9 +196,9 @@ static void test_sliding_window_ota_and_crash_read(void)
     uint32_t regs[16] = {0xDEAD0001u};
     CHECK(s40_crash_record_save(regs, 0x04002222u, 0x04003333u, 0x10u) == 0, "Save crash");
 
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen = 0u;
-    CHECK(exec_cmd(20u, S40_OP_READ_CRASH_DUMP, NULL, 0u, rsp, &rlen) == 0, "READ_CRASH_DUMP");
+    CHECK(exec_cmd(20u, PHON_OP_READ_CRASH_DUMP, NULL, 0u, rsp, &rlen) == 0, "READ_CRASH_DUMP");
     CHECK(s40_wire_rd_le16(&rsp[8]) == 128u && s40_wire_rd_le16(&rsp[10]) == 128u, "128B crash dump");
 
     static uint8_t img[5000];
@@ -214,20 +214,20 @@ static void test_sliding_window_ota_and_crash_read(void)
     uint8_t old_header[S40_FLASH_BANK_HDR_SIZE];
     memcpy(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header));
     const uint32_t erase_before = s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE);
-    (void)exec_cmd(21u, S40_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING,
+    (void)exec_cmd(21u, PHON_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[7] == PHON_GATT_STATUS_PENDING,
           "Unsigned OTA is queued for signature validation");
     uint8_t early_data[5] = {0u, 0u, 0u, 0u, 0x5Au};
-    CHECK(exec_cmd(22u, S40_OP_OTA_DATA, early_data, sizeof(early_data), rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_STATE, "OTA data rejected before preparation");
-    (void)exec_cmd(23u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING &&
+    CHECK(exec_cmd(22u, PHON_OP_OTA_DATA, early_data, sizeof(early_data), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_STATE, "OTA data rejected before preparation");
+    (void)exec_cmd(23u, PHON_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[7] == PHON_GATT_STATUS_PENDING &&
           s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before &&
           memcmp(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header)) == 0,
           "Pending preparation leaves the passive header intact");
     s40_gatt_ota_prepare_poll();
-    CHECK(exec_cmd(24u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG &&
+    CHECK(exec_cmd(24u, PHON_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG &&
           s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before &&
           memcmp(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header)) == 0,
           "Unsigned OTA rejected before erasing the passive bank");
@@ -235,27 +235,27 @@ static void test_sliding_window_ota_and_crash_read(void)
     memcpy(signed_pl, begin_pl, sizeof(begin_pl));
     signed_pl[6] = 1u;
     memset(&signed_pl[39], 0x5A, 64u);
-    (void)exec_cmd(25u, S40_OP_OTA_BEGIN, signed_pl, sizeof(signed_pl), rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING,
+    (void)exec_cmd(25u, PHON_OP_OTA_BEGIN, signed_pl, sizeof(signed_pl), rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[7] == PHON_GATT_STATUS_PENDING,
           "Signed manifest is queued for signature validation");
     s40_gatt_ota_prepare_poll();
-    CHECK(exec_cmd(26u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG &&
+    CHECK(exec_cmd(26u, PHON_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG &&
           s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before &&
           memcmp(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header)) == 0,
           "Invalid signed manifest rejected before erasing the passive bank");
     /* Explicit simulator-only opt-out while exercising the transport. */
     s40_ota_set_require_signature(false);
-    (void)exec_cmd(27u, S40_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING &&
+    (void)exec_cmd(27u, PHON_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[7] == PHON_GATT_STATUS_PENDING &&
           s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before &&
           memcmp(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header)) == 0,
           "Valid OTA is queued without erasing");
     s40_gatt_ota_prepare_poll();
-    CHECK(exec_cmd(28u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) == 0 &&
-          rsp[7] == S40_GATT_STATUS_OK && rlen == S40_GATT_OVERHEAD_SIZE + 5u &&
-          s40_wire_rd_le16(&rsp[8]) == S40_GATT_OTA_WINDOW_BYTES &&
-          s40_wire_rd_le16(&rsp[10]) == S40_GATT_OTA_MAX_CHUNK_BYTES &&
+    CHECK(exec_cmd(28u, PHON_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK && rlen == PHON_GATT_OVERHEAD_SIZE + 5u &&
+          s40_wire_rd_le16(&rsp[8]) == PHON_GATT_OTA_WINDOW_BYTES &&
+          s40_wire_rd_le16(&rsp[10]) == PHON_GATT_OTA_MAX_CHUNK_BYTES &&
           s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before + 1u,
           "Prepared OTA reports its transport limits");
     uint32_t n0 = 0u, n1 = 0u;
@@ -265,16 +265,16 @@ static void test_sliding_window_ota_and_crash_read(void)
     }
     uint8_t nbuf[32];
     (void)s40_gatt_get_last_notification(nbuf, sizeof(nbuf), &n1);
-    CHECK((n1 - n0) == 2u && nbuf[7] == S40_EVT_OTA_WINDOW_ACK && nbuf[13] == 100u,
+    CHECK((n1 - n0) == 2u && nbuf[7] == PHON_EVT_OTA_WINDOW_ACK && nbuf[13] == 100u,
           "Emitted 4KB window ACK + final 100% ACK");
-    (void)exec_cmd(29u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 29u &&
-          rsp[7] == S40_GATT_STATUS_PENDING, "OTA_FINALIZE starts asynchronously");
+    (void)exec_cmd(29u, PHON_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 29u &&
+          rsp[7] == PHON_GATT_STATUS_PENDING, "OTA_FINALIZE starts asynchronously");
     CHECK(!s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, NULL),
           "Pending finalize has not committed the passive bank");
-    (void)exec_cmd(30u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 30u &&
-          rsp[7] == S40_GATT_STATUS_PENDING, "Repeated finalize remains pending");
+    (void)exec_cmd(30u, PHON_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 30u &&
+          rsp[7] == PHON_GATT_STATUS_PENDING, "Repeated finalize remains pending");
     s40_ota_finalize_poll();
     CHECK(s40_ota_finalize_status() == S40_ERR_BUSY &&
           !s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, NULL),
@@ -283,9 +283,9 @@ static void test_sliding_window_ota_and_crash_read(void)
         s40_ota_finalize_poll();
     }
     CHECK(s40_ota_finalize_status() == S40_OK, "Finalize completes within the poll bound");
-    CHECK(exec_cmd(31u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0 &&
-          rlen == S40_GATT_OVERHEAD_SIZE + 5u && rsp[3] == 31u &&
-          rsp[7] == S40_GATT_STATUS_OK && s40_wire_rd_le32(&rsp[8]) == sizeof(img),
+    CHECK(exec_cmd(31u, PHON_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0 &&
+          rlen == PHON_GATT_OVERHEAD_SIZE + 5u && rsp[3] == 31u &&
+          rsp[7] == PHON_GATT_STATUS_OK && s40_wire_rd_le32(&rsp[8]) == sizeof(img),
           "Completed finalize reports the written offset");
     CHECK(s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, NULL),
           "Finalize commits the passive bank after polling");
@@ -304,14 +304,14 @@ static void test_peq_unavailable_does_not_break_audio(void)
     CHECK(s40_bt_audio_mgr_init(s40_gatt_handle_packet, s40_gatt_handle_ota_stream) == S40_OK,
           "Bluetooth manager initialized for idle PEQ diagnostic");
 
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen;
-    CHECK(exec_cmd(1u, S40_OP_PEQ_COMMIT, NULL, 0u, rsp, &rlen) != S40_OK &&
-          rsp[7] == S40_GATT_STATUS_ERR_HW_FAIL, "Unsupported PEQ commit reports failure");
+    CHECK(exec_cmd(1u, PHON_OP_PEQ_COMMIT, NULL, 0u, rsp, &rlen) != S40_OK &&
+          rsp[7] == PHON_GATT_STATUS_ERR_HW_FAIL, "Unsupported PEQ commit reports failure");
     const bool original = s40_peq_get_driver_comp_enabled();
     const uint8_t toggle = original ? 0u : 1u;
-    CHECK(exec_cmd(2u, S40_OP_PEQ_DRIVER_COMP_TOGGLE, &toggle, 1u, rsp, &rlen) != S40_OK &&
-          rsp[7] == S40_GATT_STATUS_ERR_HW_FAIL &&
+    CHECK(exec_cmd(2u, PHON_OP_PEQ_DRIVER_COMP_TOGGLE, &toggle, 1u, rsp, &rlen) != S40_OK &&
+          rsp[7] == PHON_GATT_STATUS_ERR_HW_FAIL &&
           s40_peq_get_driver_comp_enabled() == original,
           "Unsupported compensation change leaves the previous staged state");
     CHECK(s40_cues_play(S40_CUE_POWER_ON, false) == S40_OK, "Cues work without PEQ backend");
@@ -379,31 +379,31 @@ static void test_anc_factory_diagnostics(void)
 
 static void test_get_capabilities_0x05(void)
 {
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen = 0u;
-    CHECK(exec_cmd(40u, S40_OP_GET_CAPABILITIES, NULL, 0u, rsp, &rlen) == 0,
+    CHECK(exec_cmd(40u, PHON_OP_GET_CAPABILITIES, NULL, 0u, rsp, &rlen) == 0,
           "GET_CAPABILITIES succeeds");
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_CAPABILITIES_WIRE_BYTES &&
-          rsp[7] == S40_GATT_STATUS_OK, "GET_CAPABILITIES 16B payload length");
-    CHECK(s40_wire_rd_le16(&rsp[8]) == S40_OPENFW_MODEL_ID_S40 &&
-          rsp[10] == S40_OPENFW_HW_REV &&
-          rsp[11] == S40_OPENFW_MAX_PEQ_BANDS &&
-          rsp[12] == S40_OPENFW_FACTORY_PEQ_BANDS &&
-          rsp[13] == S40_OPENFW_ANC_DEPTH_LEVELS &&
-          rsp[14] == S40_S40_SUPPORTED_CODECS &&
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u + PHON_CAPABILITIES_WIRE_BYTES &&
+          rsp[7] == PHON_GATT_STATUS_OK, "GET_CAPABILITIES 16B payload length");
+    CHECK(s40_wire_rd_le16(&rsp[8]) == PHON_MODEL_ID_S40 &&
+          rsp[10] == PHON_HW_REV &&
+          rsp[11] == PHON_MAX_PEQ_BANDS &&
+          rsp[12] == PHON_FACTORY_PEQ_BANDS &&
+          rsp[13] == PHON_ANC_DEPTH_LEVELS &&
+          rsp[14] == PHON_S40_SUPPORTED_CODECS &&
           rsp[15] == 0u,
-          "GET_CAPABILITIES header fields match S40 OpenFW spec");
+          "GET_CAPABILITIES header fields match Phon S40 spec");
     const uint64_t feats = (uint64_t)s40_wire_rd_le32(&rsp[16]) |
                            ((uint64_t)s40_wire_rd_le32(&rsp[20]) << 32);
-    CHECK(feats == S40_S40_FEATURE_FLAGS, "GET_CAPABILITIES feature_flags match");
-    CHECK((feats & S40_CAP_FEAT_ANC_ADAPTIVE) != 0ULL &&
-          (feats & S40_CAP_FEAT_ANC_WIND_CANCEL) != 0ULL &&
-          (feats & S40_CAP_FEAT_QUIET_ROOM_ANC) != 0ULL &&
-          (feats & S40_CAP_FEAT_TRANSPARENCY_PROFILES) != 0ULL,
+    CHECK(feats == PHON_S40_FEATURE_FLAGS, "GET_CAPABILITIES feature_flags match");
+    CHECK((feats & PHON_CAP_FEAT_ANC_ADAPTIVE) != 0ULL &&
+          (feats & PHON_CAP_FEAT_ANC_WIND_CANCEL) != 0ULL &&
+          (feats & PHON_CAP_FEAT_QUIET_ROOM_ANC) != 0ULL &&
+          (feats & PHON_CAP_FEAT_TRANSPARENCY_PROFILES) != 0ULL,
           "Smart ANC v2 capability bits enabled");
     uint8_t extra = 1u;
-    CHECK(exec_cmd(41u, S40_OP_GET_CAPABILITIES, &extra, 1u, rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "GET_CAPABILITIES rejects payload");
+    CHECK(exec_cmd(41u, PHON_OP_GET_CAPABILITIES, &extra, 1u, rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG, "GET_CAPABILITIES rejects payload");
 }
 
 static void test_staged_gatt_ota_offload_and_backpressure(void)
@@ -421,13 +421,13 @@ static void test_staged_gatt_ota_offload_and_backpressure(void)
     begin_pl[6] = 0u;
     s40_sha256_compute(img, sizeof(img), &begin_pl[7]);
 
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen = 0u;
-    (void)exec_cmd(50u, S40_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
-    CHECK(rsp[7] == S40_GATT_STATUS_PENDING, "Staged OTA begin queued");
+    (void)exec_cmd(50u, PHON_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
+    CHECK(rsp[7] == PHON_GATT_STATUS_PENDING, "Staged OTA begin queued");
     s40_gatt_ota_prepare_poll();
-    CHECK(exec_cmd(51u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) == 0 &&
-          rsp[7] == S40_GATT_STATUS_OK, "Staged OTA begin acked");
+    CHECK(exec_cmd(51u, PHON_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK, "Staged OTA begin acked");
 
     uint32_t off = 0u;
     uint8_t pkt[4u + 256u];
@@ -435,8 +435,8 @@ static void test_staged_gatt_ota_offload_and_backpressure(void)
         const uint32_t take = (8192u - off > 256u) ? 256u : (8192u - off);
         s40_wire_wr_le32(&pkt[0], off);
         memcpy(&pkt[4], &img[off], take);
-        CHECK(exec_cmd(52u, S40_OP_OTA_DATA, pkt, (uint16_t)(4u + take), rsp, &rlen) == 0 &&
-              rsp[7] == S40_GATT_STATUS_OK, "Stage first 8KB chunk in RAM");
+        CHECK(exec_cmd(52u, PHON_OP_OTA_DATA, pkt, (uint16_t)(4u + take), rsp, &rlen) == 0 &&
+              rsp[7] == PHON_GATT_STATUS_OK, "Stage first 8KB chunk in RAM");
         off += take;
     }
     const uint8_t *flash = s40_sim_flash_raw_ptr();
@@ -446,8 +446,8 @@ static void test_staged_gatt_ota_offload_and_backpressure(void)
     const uint32_t probe = 256u;
     s40_wire_wr_le32(&pkt[0], off);
     memcpy(&pkt[4], &img[off], probe);
-    CHECK(exec_cmd(53u, S40_OP_OTA_DATA, pkt, (uint16_t)(4u + probe), rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_PENDING, "Stage full returns 0x0A pending");
+    CHECK(exec_cmd(53u, PHON_OP_OTA_DATA, pkt, (uint16_t)(4u + probe), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_PENDING, "Stage full returns 0x0A pending");
 
     s40_gatt_ota_prepare_poll();
     CHECK(memcmp(&flash[S40_FLASH_BANK2_BASE + S40_FLASH_BANK_HDR_SIZE], img, 2048u) == 0,
@@ -457,19 +457,19 @@ static void test_staged_gatt_ota_offload_and_backpressure(void)
                                   ? 256u : ((uint32_t)sizeof(img) - off);
         s40_wire_wr_le32(&pkt[0], off);
         memcpy(&pkt[4], &img[off], take);
-        CHECK(exec_cmd(54u, S40_OP_OTA_DATA, pkt, (uint16_t)(4u + take), rsp, &rlen) == 0 &&
-              rsp[7] == S40_GATT_STATUS_OK, "Remaining OTA chunk accepted after drain");
+        CHECK(exec_cmd(54u, PHON_OP_OTA_DATA, pkt, (uint16_t)(4u + take), rsp, &rlen) == 0 &&
+              rsp[7] == PHON_GATT_STATUS_OK, "Remaining OTA chunk accepted after drain");
         off += take;
     }
 
-    (void)exec_cmd(55u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
-    CHECK(rsp[7] == S40_GATT_STATUS_PENDING, "Finalize enters flush + verify");
+    (void)exec_cmd(55u, PHON_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
+    CHECK(rsp[7] == PHON_GATT_STATUS_PENDING, "Finalize enters flush + verify");
     for (int t = 0; t < 32; ++t) {
         s40_ota_finalize_poll();
         if (s40_ota_finalize_status() != S40_ERR_BUSY) { break; }
     }
-    CHECK(exec_cmd(56u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0 &&
-          rsp[7] == S40_GATT_STATUS_OK, "Staged GATT OTA finalizes cleanly");
+    CHECK(exec_cmd(56u, PHON_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK, "Staged GATT OTA finalizes cleanly");
     s40_ota_set_require_signature(true);
 }
 
@@ -481,92 +481,92 @@ static void test_smart_anc_and_fit_calib_0x21_0x24(void)
     CHECK(s40_audio_router_init() == 0, "Audio router init for Smart ANC");
     s40_gatt_router_reset();
 
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen = 0u;
 
     /* 0x22 GET_CFG default 24B */
-    CHECK(exec_cmd(60u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
-          rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_SMART_ANC_CFG_WIRE_BYTES &&
-          rsp[8] == S40_QUIET_MODE_AUTO && rsp[13] == 55u && rsp[18] == 0u && rsp[20] == 0u,
+    CHECK(exec_cmd(60u, PHON_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rlen == PHON_GATT_OVERHEAD_SIZE + 1u + PHON_SMART_ANC_CFG_WIRE_BYTES &&
+          rsp[8] == PHON_QUIET_MODE_AUTO && rsp[13] == 55u && rsp[18] == 0u && rsp[20] == 0u,
           "GET_CFG returns 24B default Smart ANC config");
 
     /* 0x21 SET_CFG validation + round-trip */
-    uint8_t cfg[S40_SMART_ANC_CFG_WIRE_BYTES];
+    uint8_t cfg[PHON_SMART_ANC_CFG_WIRE_BYTES];
     memcpy(cfg, &rsp[8], sizeof(cfg));
-    CHECK(exec_cmd(61u, S40_OP_SMART_ANC_SET_CFG, cfg, 23u, rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "SET_CFG rejects short payload");
+    CHECK(exec_cmd(61u, PHON_OP_SMART_ANC_SET_CFG, cfg, 23u, rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG, "SET_CFG rejects short payload");
 
     cfg[0] = 5u;
-    CHECK(exec_cmd(62u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "SET_CFG rejects invalid quiet_room_mode");
+    CHECK(exec_cmd(62u, PHON_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG, "SET_CFG rejects invalid quiet_room_mode");
 
-    cfg[0] = S40_QUIET_MODE_MANUAL_GEEK;
+    cfg[0] = PHON_QUIET_MODE_MANUAL_GEEK;
     s40_wire_wr_le16(&cfg[1], 12000u);
     s40_wire_wr_le16(&cfg[3], 8000u);
-    cfg[6] = S40_WIND_MODE_MANUAL_CUT;
-    cfg[8] = S40_HOOD_MODE_ON;
-    cfg[17] = S40_TRANS_PROFILE_VOICE_BOOST;
+    cfg[6] = PHON_WIND_MODE_MANUAL_CUT;
+    cfg[8] = PHON_HOOD_MODE_ON;
+    cfg[17] = PHON_TRANS_PROFILE_VOICE_BOOST;
     s40_wire_wr_le16(&cfg[18], 19661u);
     cfg[20] = 1u; cfg[22] = 4u; cfg[23] = 65u;
-    CHECK(exec_cmd(63u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0 &&
-          rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_SMART_ANC_CFG_WIRE_BYTES &&
-          s40_wire_rd_le16(&rsp[9]) == 12000u && rsp[25] == S40_TRANS_PROFILE_VOICE_BOOST,
+    CHECK(exec_cmd(63u, PHON_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0 &&
+          rlen == PHON_GATT_OVERHEAD_SIZE + 1u + PHON_SMART_ANC_CFG_WIRE_BYTES &&
+          s40_wire_rd_le16(&rsp[9]) == 12000u && rsp[25] == PHON_TRANS_PROFILE_VOICE_BOOST,
           "SET_CFG round-trips Geek + VoiceBoost + SpeakToChat");
 
     /* 0x02 SET_ANC_MODE(ADAPTIVE, wind=1) preserves user quiet_room_mode & WIND_MANUAL_CUT */
     uint8_t anc_adapt[3] = {(uint8_t)S40_ANC_ADAPTIVE, (uint8_t)S40_ANC_DEPTH_DEEP, 1u};
-    CHECK(exec_cmd(64u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "SET_ANC_MODE ADAPTIVE");
-    CHECK(exec_cmd(65u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_QUIET_MODE_MANUAL_GEEK && rsp[14] == S40_WIND_MODE_MANUAL_CUT,
+    CHECK(exec_cmd(64u, PHON_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "SET_ANC_MODE ADAPTIVE");
+    CHECK(exec_cmd(65u, PHON_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[8] == PHON_QUIET_MODE_MANUAL_GEEK && rsp[14] == PHON_WIND_MODE_MANUAL_CUT,
           "ADAPTIVE preserves MANUAL_GEEK and WIND_MANUAL_CUT");
 
     /* Balanced & Deep quiet_room_mode also preserved across ANC mode switches + KV round-trip */
-    cfg[0] = S40_QUIET_MODE_BALANCED;
-    cfg[6] = S40_WIND_MODE_MANUAL_CUT;
+    cfg[0] = PHON_QUIET_MODE_BALANCED;
+    cfg[6] = PHON_WIND_MODE_MANUAL_CUT;
     cfg[10] = 0u; /* anti_shock_en = 0 */
     cfg[20] = 1u; /* speak_to_chat_en = 1 */
     cfg[22] = 7u; /* speak_hold_s = 7 */
-    CHECK(exec_cmd(65u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0,
+    CHECK(exec_cmd(65u, PHON_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0,
           "SET_CFG Balanced + ManualWind + SpeakToChat");
-    CHECK(exec_cmd(65u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "Re-enter ADAPTIVE");
-    CHECK(exec_cmd(65u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_QUIET_MODE_BALANCED && rsp[14] == S40_WIND_MODE_MANUAL_CUT,
+    CHECK(exec_cmd(65u, PHON_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "Re-enter ADAPTIVE");
+    CHECK(exec_cmd(65u, PHON_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[8] == PHON_QUIET_MODE_BALANCED && rsp[14] == PHON_WIND_MODE_MANUAL_CUT,
           "ADAPTIVE preserves BALANCED + WIND_MANUAL_CUT");
 
     s40_proto_kv_flush_now();
     (void)s40_smart_anc_init(); /* Reset RAM state to defaults (AUTO, speak=0) */
     s40_proto_restore_saved_configs();
-    CHECK(exec_cmd(65u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_QUIET_MODE_BALANCED &&
-          rsp[14] == S40_WIND_MODE_MANUAL_CUT &&
+    CHECK(exec_cmd(65u, PHON_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[8] == PHON_QUIET_MODE_BALANCED &&
+          rsp[14] == PHON_WIND_MODE_MANUAL_CUT &&
           rsp[18] == 0u &&
           rsp[28] == 1u &&
           rsp[30] == 7u,
           "Smart ANC config persists and restores cleanly from KV flash");
 
     /* 0x23 GET_TELEM 24B */
-    CHECK(exec_cmd(66u, S40_OP_SMART_ANC_GET_TELEM, NULL, 0u, rsp, &rlen) == 0 &&
-          rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_SMART_ANC_TELEM_WIRE_BYTES,
+    CHECK(exec_cmd(66u, PHON_OP_SMART_ANC_GET_TELEM, NULL, 0u, rsp, &rlen) == 0 &&
+          rlen == PHON_GATT_OVERHEAD_SIZE + 1u + PHON_SMART_ANC_TELEM_WIRE_BYTES,
           "GET_TELEM returns 24B payload");
 
     /* 0x24 FIT_CALIB_CMD */
     uint8_t anc_off[3] = {(uint8_t)S40_ANC_OFF, (uint8_t)S40_ANC_DEPTH_DEEP, 0u};
-    CHECK(exec_cmd(67u, S40_OP_SET_ANC_MODE, anc_off, 3u, rsp, &rlen) == 0, "ANC_OFF");
-    uint8_t fit_req[4] = {S40_FIT_ACT_CAPTURE_REF, 1u, 40u, 0u};
-    CHECK(exec_cmd(68u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
-          rlen == S40_GATT_OVERHEAD_SIZE + 1u + S40_FIT_CALIB_RSP_WIRE_BYTES &&
-          rsp[8] == S40_FIT_STATE_ANC_REQUIRED,
+    CHECK(exec_cmd(67u, PHON_OP_SET_ANC_MODE, anc_off, 3u, rsp, &rlen) == 0, "ANC_OFF");
+    uint8_t fit_req[4] = {PHON_FIT_ACT_CAPTURE_REF, 1u, 40u, 0u};
+    CHECK(exec_cmd(68u, PHON_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rlen == PHON_GATT_OVERHEAD_SIZE + 1u + PHON_FIT_CALIB_RSP_WIRE_BYTES &&
+          rsp[8] == PHON_FIT_STATE_ANC_REQUIRED,
           "FIT_CALIB CAPTURE_REF requires ANC_ON (state=5)");
 
-    CHECK(exec_cmd(69u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "ANC ADAPTIVE ON");
-    fit_req[0] = S40_FIT_ACT_RUN_CHECK;
-    CHECK(exec_cmd(70u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_FIT_STATE_REF_MISSING,
+    CHECK(exec_cmd(69u, PHON_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "ANC ADAPTIVE ON");
+    fit_req[0] = PHON_FIT_ACT_RUN_CHECK;
+    CHECK(exec_cmd(70u, PHON_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == PHON_FIT_STATE_REF_MISSING,
           "FIT_CALIB RUN_CHECK without reference returns REF_MISSING (state=6)");
 
-    fit_req[0] = S40_FIT_ACT_SET_COMP_CFG; fit_req[1] = 0u; fit_req[2] = 35u;
-    CHECK(exec_cmd(71u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
-          (rsp[9] & S40_FIT_RSP_FLAG_COMP_ENABLED) == 0u && rsp[10] == 35u,
+    fit_req[0] = PHON_FIT_ACT_SET_COMP_CFG; fit_req[1] = 0u; fit_req[2] = 35u;
+    CHECK(exec_cmd(71u, PHON_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          (rsp[9] & PHON_FIT_RSP_FLAG_COMP_ENABLED) == 0u && rsp[10] == 35u,
           "FIT_CALIB SET_COMP_CFG updates comp_enabled & max_boost_db_x10");
 
     /* Smart ANC USB CLI sanity */
@@ -605,10 +605,10 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
     CHECK(s40_bsp_init() == 0 && s40_audio_router_init() == 0, "Init for Smart ANC DMA e2e");
     s40_gatt_router_reset();
 
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen = 0u;
     uint8_t anc_adapt[3] = {(uint8_t)S40_ANC_ADAPTIVE, (uint8_t)S40_ANC_DEPTH_DEEP, 1u};
-    CHECK(exec_cmd(80u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "ADAPTIVE ON");
+    CHECK(exec_cmd(80u, PHON_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "ADAPTIVE ON");
 
     uint32_t now_ms = 100u;
     s40_sim_set_uptime_ms(now_ms);
@@ -616,11 +616,11 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
     CHECK(s40_sim_anc_is_dma_enabled(), "DMA enabled during ANC_ADAPTIVE");
 
     /* 1. Hum Tracker (opt-in) locks onto 120 Hz tone + sets FB[5] overlay */
-    CHECK(exec_cmd(79u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0, "GET_CFG before hum");
-    uint8_t hum_cfg[S40_SMART_ANC_CFG_WIRE_BYTES];
+    CHECK(exec_cmd(79u, PHON_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0, "GET_CFG before hum");
+    uint8_t hum_cfg[PHON_SMART_ANC_CFG_WIRE_BYTES];
     memcpy(hum_cfg, &rsp[8], sizeof(hum_cfg));
     hum_cfg[12] = 1u; /* opt-in hum_en = 1 */
-    CHECK(exec_cmd(80u, S40_OP_SMART_ANC_SET_CFG, hum_cfg, sizeof(hum_cfg), rsp, &rlen) == 0, "Enable hum_en");
+    CHECK(exec_cmd(80u, PHON_OP_SMART_ANC_SET_CFG, hum_cfg, sizeof(hum_cfg), rsp, &rlen) == 0, "Enable hum_en");
     uint32_t hum_sample = 0u;
     int16_t hff[960], hfb[960];
     for (int i = 0; i < 40; i++) {
@@ -635,23 +635,23 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
         s40_sim_set_uptime_ms(now_ms);
         (void)s40_smart_anc_tick(now_ms);
     }
-    CHECK(exec_cmd(81u, S40_OP_SMART_ANC_GET_TELEM, NULL, 0u, rsp, &rlen) == 0, "GET_TELEM hum");
+    CHECK(exec_cmd(81u, PHON_OP_SMART_ANC_GET_TELEM, NULL, 0u, rsp, &rlen) == 0, "GET_TELEM hum");
     uint16_t hum_hz = s40_wire_rd_le16(&rsp[16]);
     uint8_t flags = rsp[19];
     uint32_t dma_cnt = s40_wire_rd_le32(&rsp[28]);
     s40_anc_overlay_t ov;
-    CHECK((flags & S40_SMART_ANC_FLAG_HUM_ACTIVE) != 0u && hum_hz >= 110u && hum_hz <= 130u &&
+    CHECK((flags & PHON_SMART_ANC_FLAG_HUM_ACTIVE) != 0u && hum_hz >= 110u && hum_hz <= 130u &&
           dma_cnt > 10000u && s40_sim_anc_get_overlay(&ov) && ov.fb_extra[0][0].enabled,
           "Hum tracker locked ~120 Hz and pushed FB[5] overlay");
 
     /* 2. Transparency Voice Boost & Custom Gain */
     uint8_t anc_trans[3] = {(uint8_t)S40_ANC_TRANSPARENCY, (uint8_t)S40_ANC_DEPTH_DEEP, 0u};
-    CHECK(exec_cmd(82u, S40_OP_SET_ANC_MODE, anc_trans, 3u, rsp, &rlen) == 0, "TRANS ON");
-    CHECK(exec_cmd(83u, S40_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0, "GET_CFG");
-    uint8_t cfg[S40_SMART_ANC_CFG_WIRE_BYTES];
+    CHECK(exec_cmd(82u, PHON_OP_SET_ANC_MODE, anc_trans, 3u, rsp, &rlen) == 0, "TRANS ON");
+    CHECK(exec_cmd(83u, PHON_OP_SMART_ANC_GET_CFG, NULL, 0u, rsp, &rlen) == 0, "GET_CFG");
+    uint8_t cfg[PHON_SMART_ANC_CFG_WIRE_BYTES];
     memcpy(cfg, &rsp[8], sizeof(cfg));
-    cfg[17] = S40_TRANS_PROFILE_VOICE_BOOST;
-    CHECK(exec_cmd(84u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0, "SET VOICE_BOOST");
+    cfg[17] = PHON_TRANS_PROFILE_VOICE_BOOST;
+    CHECK(exec_cmd(84u, PHON_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0, "SET VOICE_BOOST");
     now_ms += 120u; s40_sim_set_uptime_ms(now_ms);
     (void)s40_smart_anc_tick(now_ms);
     uint16_t g_lff = 0u, g_lfb = 0u, g_rff = 0u, g_rfb = 0u;
@@ -661,13 +661,13 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
           "Transparency VOICE_BOOST sets 120% gain and TRANS[7..9] overlay");
 
     /* 3. Fit Calibration: CAPTURE_REF -> 80 ms mute + 80 ms pre-warm PREPARE -> RUN_CHECK -> per-ear PEQ */
-    CHECK(exec_cmd(85u, S40_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "Back to ADAPTIVE");
+    CHECK(exec_cmd(85u, PHON_OP_SET_ANC_MODE, anc_adapt, 3u, rsp, &rlen) == 0, "Back to ADAPTIVE");
     now_ms += 20u; s40_sim_set_uptime_ms(now_ms);
     (void)s40_smart_anc_tick(now_ms);
     const uint32_t cue_writes_before_fit = s40_sim_audio_get_cue_write_count();
-    uint8_t fit_req[4] = {S40_FIT_ACT_CAPTURE_REF, 1u, 40u, 0u};
-    CHECK(exec_cmd(86u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_FIT_STATE_CAPTURING_REF && s40_fit_calib_is_running(),
+    uint8_t fit_req[4] = {PHON_FIT_ACT_CAPTURE_REF, 1u, 40u, 0u};
+    CHECK(exec_cmd(86u, PHON_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == PHON_FIT_STATE_CAPTURING_REF && s40_fit_calib_is_running(),
           "CAPTURE_REF started");
     now_ms += 60u; s40_sim_set_uptime_ms(now_ms);
     (void)s40_smart_anc_tick(now_ms);
@@ -678,20 +678,20 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
     CHECK(s40_sim_audio_get_cue_write_count() > cue_writes_before_fit,
           "Fit PREPARE pre-warms cue DAC with zero-PCM silence at t >= 80 ms");
     pump_fit_probe_ms(&now_ms, 1140u, 1.0f, 1.0f);
-    fit_req[0] = S40_FIT_ACT_GET_STATUS;
-    CHECK(exec_cmd(87u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_FIT_STATE_READY && (rsp[9] & S40_FIT_RSP_FLAG_REF_VALID) != 0u,
+    fit_req[0] = PHON_FIT_ACT_GET_STATUS;
+    CHECK(exec_cmd(87u, PHON_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == PHON_FIT_STATE_READY && (rsp[9] & PHON_FIT_RSP_FLAG_REF_VALID) != 0u,
           "CAPTURE_REF finished READY with ref_valid");
 
-    fit_req[0] = S40_FIT_ACT_RUN_CHECK;
-    CHECK(exec_cmd(88u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_FIT_STATE_CHECKING, "RUN_CHECK started");
+    fit_req[0] = PHON_FIT_ACT_RUN_CHECK;
+    CHECK(exec_cmd(88u, PHON_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == PHON_FIT_STATE_CHECKING, "RUN_CHECK started");
     now_ms += 100u; s40_sim_set_uptime_ms(now_ms);
     (void)s40_smart_anc_tick(now_ms);
     pump_fit_probe_ms(&now_ms, 1140u, 0.45f, 1.0f);
-    fit_req[0] = S40_FIT_ACT_GET_STATUS;
-    CHECK(exec_cmd(89u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
-          rsp[8] == S40_FIT_STATE_READY && rsp[11] < rsp[12] && rsp[18] > 0u && rsp[19] == 0u,
+    fit_req[0] = PHON_FIT_ACT_GET_STATUS;
+    CHECK(exec_cmd(89u, PHON_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0 &&
+          rsp[8] == PHON_FIT_STATE_READY && rsp[11] < rsp[12] && rsp[18] > 0u && rsp[19] == 0u,
           "RUN_CHECK detects Left leak & applies asymmetric L>0 / R=0 Fit PEQ boost");
     float slot_l[5], slot_r[5];
     CHECK(s40_sim_eq_get_slot(10u, slot_l, slot_r) == 0 && slot_l[0] != slot_r[0],
@@ -699,7 +699,7 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
 
     /* 4. Speak-to-Chat temporary Transparency + media ducking + clean restore */
     cfg[20] = 1u; cfg[21] = 80u; cfg[22] = 2u; cfg[23] = 75u;
-    CHECK(exec_cmd(90u, S40_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0, "Enable Speak-to-Chat");
+    CHECK(exec_cmd(90u, PHON_OP_SMART_ANC_SET_CFG, cfg, sizeof(cfg), rsp, &rlen) == 0, "Enable Speak-to-Chat");
     int16_t z[64], voice[64];
     memset(z, 0, sizeof(z));
     for (size_t i = 0u; i < 64u; i++) {
@@ -721,10 +721,10 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
           "Speak-to-Chat restored ANC_ADAPTIVE + 0% duck after 2s hold");
 
     /* 5. Studio PEQ (0x14) + Fit Calibration (0x24) + Driver Comp (0x13) compose without clobber */
-    uint8_t studio_req[13u + S40_GATT_PEQ_WIRE_BAND_BYTES];
+    uint8_t studio_req[13u + PHON_GATT_PEQ_WIRE_BAND_BYTES];
     memset(studio_req, 0, sizeof(studio_req));
-    studio_req[0]  = S40_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY;
-    studio_req[1]  = S40_PEQ_STUDIO_REQ_APPLY_PREAMP;
+    studio_req[0]  = PHON_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY;
+    studio_req[1]  = PHON_PEQ_STUDIO_REQ_APPLY_PREAMP;
     studio_req[12] = 1u; /* 1 user band at slot 0 */
     uint32_t pre_bits = 0u, fc_bits = 0u, q_bits = 0u, g_bits = 0u;
     const float pre_v = -3.0f, fc_v = 1000.0f, q_v = 1.4f, g_v = 6.0f;
@@ -739,7 +739,7 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
     s40_wire_wr_le32(&wb[4], fc_bits);
     s40_wire_wr_le32(&wb[8], q_bits);
     s40_wire_wr_le32(&wb[12], g_bits);
-    CHECK(exec_cmd(91u, S40_OP_PEQ_STUDIO_CMD, studio_req, sizeof(studio_req), rsp, &rlen) == 0,
+    CHECK(exec_cmd(91u, PHON_OP_PEQ_STUDIO_CMD, studio_req, sizeof(studio_req), rsp, &rlen) == 0,
           "Apply 0x14 Studio user band +6 dB @ 1kHz");
     float st_sos_before[5];
     memcpy(st_sos_before, s40_peq_get_slots_l()[0], sizeof(st_sos_before));
@@ -747,8 +747,8 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
           "Studio user band compiled in slot 0");
 
     /* Trigger Fit Comp update via 0x24 SET_COMP_CFG -> must preserve Studio slot 0 & preamp */
-    fit_req[0] = S40_FIT_ACT_SET_COMP_CFG; fit_req[1] = 1u; fit_req[2] = 40u;
-    CHECK(exec_cmd(92u, S40_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0, "Re-apply Fit Comp");
+    fit_req[0] = PHON_FIT_ACT_SET_COMP_CFG; fit_req[1] = 1u; fit_req[2] = 40u;
+    CHECK(exec_cmd(92u, PHON_OP_FIT_CALIB_CMD, fit_req, 4u, rsp, &rlen) == 0, "Re-apply Fit Comp");
     float pl_chk = 0.0f, pr_chk = 0.0f;
     (void)s40_peq_get_preamp(&pl_chk, &pr_chk);
     CHECK(memcmp(st_sos_before, s40_peq_get_slots_l()[0], sizeof(st_sos_before)) == 0 &&
@@ -757,7 +757,7 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
 
     /* Toggle 0x13 Driver Comp OFF while Studio active -> syncs Studio Base layer cleanly */
     uint8_t comp_off = 0u;
-    CHECK(exec_cmd(93u, S40_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_off, 1u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(93u, PHON_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_off, 1u, rsp, &rlen) == 0 &&
           memcmp(st_sos_before, s40_peq_get_slots_l()[0], sizeof(st_sos_before)) == 0,
           "0x13 Driver Comp OFF syncs Studio Base layer without wiping user band");
     (void)s40_peq_get_preamp(&pl_chk, &pr_chk);
@@ -765,19 +765,19 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
           "0x13 Driver Comp OFF preserves exact -3 dB user preamp");
 
     /* #273 regression (a): AUTO_PREAMP + APPLY_PREAMP(-5.0) + +5 dB peak must NOT double-count to -10 dB */
-    studio_req[1] = S40_PEQ_STUDIO_REQ_REPLACE_ALL |
-                    S40_PEQ_STUDIO_REQ_AUTO_PREAMP |
-                    S40_PEQ_STUDIO_REQ_APPLY_PREAMP;
+    studio_req[1] = PHON_PEQ_STUDIO_REQ_REPLACE_ALL |
+                    PHON_PEQ_STUDIO_REQ_AUTO_PREAMP |
+                    PHON_PEQ_STUDIO_REQ_APPLY_PREAMP;
     const float pre_dup = -5.0f, g_five = 5.0f;
     memcpy(&pre_bits, &pre_dup, 4u);
     memcpy(&g_bits,   &g_five,  4u);
     s40_wire_wr_le32(&studio_req[4], pre_bits);
     s40_wire_wr_le32(&studio_req[8], pre_bits);
     s40_wire_wr_le32(&wb[12], g_bits);
-    CHECK(exec_cmd(97u, S40_OP_PEQ_STUDIO_CMD, studio_req, sizeof(studio_req), rsp, &rlen) == 0,
+    CHECK(exec_cmd(97u, PHON_OP_PEQ_STUDIO_CMD, studio_req, sizeof(studio_req), rsp, &rlen) == 0,
           "Apply 0x14 Studio +5 dB peak with AUTO_PREAMP + APPLY_PREAMP(-5.0)");
-    uint8_t get_st[1] = {S40_PEQ_STUDIO_ACT_GET_STATE};
-    CHECK(exec_cmd(98u, S40_OP_PEQ_STUDIO_CMD, get_st, 1u, rsp, &rlen) == 0,
+    uint8_t get_st[1] = {PHON_PEQ_STUDIO_ACT_GET_STATE};
+    CHECK(exec_cmd(98u, PHON_OP_PEQ_STUDIO_CMD, get_st, 1u, rsp, &rlen) == 0,
           "GET_STATE after AUTO_PREAMP + APPLY_PREAMP");
     uint32_t wl_bits = s40_wire_rd_le32(&rsp[12]);
     float wire_pre_l = 0.0f;
@@ -788,12 +788,12 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
 
     /* #273/#291 regression (b): Flat EQ with BASE enabled + AUTO_PREAMP reports 0.0 dB wire & HW preamp */
     uint8_t comp_on = 1u;
-    CHECK(exec_cmd(99u, S40_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_on, 1u, rsp, &rlen) == 0,
+    CHECK(exec_cmd(99u, PHON_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_on, 1u, rsp, &rlen) == 0,
           "Re-enable 0x13 Driver Comp (mode-5 BASE 0.0 dB)");
-    uint8_t rst_flat[1] = {S40_PEQ_STUDIO_ACT_RESET_FLAT};
-    CHECK(exec_cmd(100u, S40_OP_PEQ_STUDIO_CMD, rst_flat, 1u, rsp, &rlen) == 0,
+    uint8_t rst_flat[1] = {PHON_PEQ_STUDIO_ACT_RESET_FLAT};
+    CHECK(exec_cmd(100u, PHON_OP_PEQ_STUDIO_CMD, rst_flat, 1u, rsp, &rlen) == 0,
           "RESET_FLAT with BASE enabled");
-    CHECK(exec_cmd(101u, S40_OP_PEQ_STUDIO_CMD, get_st, 1u, rsp, &rlen) == 0,
+    CHECK(exec_cmd(101u, PHON_OP_PEQ_STUDIO_CMD, get_st, 1u, rsp, &rlen) == 0,
           "GET_STATE on flat EQ with BASE enabled");
     wl_bits = s40_wire_rd_le32(&rsp[12]);
     memcpy(&wire_pre_l, &wl_bits, 4u);
@@ -802,16 +802,16 @@ static void test_smart_anc_dma_fit_hum_voice_and_speak(void)
           "GET_STATE reports 0.0 dB on flat EQ and hardware DSP matches mode-5 BASE 0.0 dB gain");
 
     /* 6. Convolver 0x16 auto-load default preset on enable & built-in presets [0x05, 0..2] */
-    uint8_t conv_en[4] = {S40_CONV_ACT_SET_PARAMS, 1u, 65u, 0u};
-    CHECK(exec_cmd(94u, S40_OP_CONVOLVER_CMD, conv_en, 4u, rsp, &rlen) == 0 &&
+    uint8_t conv_en[4] = {PHON_CONV_ACT_SET_PARAMS, 1u, 65u, 0u};
+    CHECK(exec_cmd(94u, PHON_OP_CONVOLVER_CMD, conv_en, 4u, rsp, &rlen) == 0 &&
           rsp[8] == 1u && rsp[9] == 2u && s40_wire_rd_le16(&rsp[12]) == 256u,
           "0x16 SET_PARAMS(en=1) auto-loads 256-tap Studio Nearfield when taps==0");
     uint8_t conv_p1[2] = {0x05u, 1u};
-    CHECK(exec_cmd(95u, S40_OP_CONVOLVER_CMD, conv_p1, 2u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(95u, PHON_OP_CONVOLVER_CMD, conv_p1, 2u, rsp, &rlen) == 0 &&
           rsp[8] == 1u && rsp[9] == 2u && s40_wire_rd_le16(&rsp[12]) == 384u,
           "0x16 [0x05, 1] loads 384-tap Warm Mastering Room preset");
-    uint8_t conv_clr[1] = {S40_CONV_ACT_CLEAR_IR};
-    CHECK(exec_cmd(96u, S40_OP_CONVOLVER_CMD, conv_clr, 1u, rsp, &rlen) == 0 &&
+    uint8_t conv_clr[1] = {PHON_CONV_ACT_CLEAR_IR};
+    CHECK(exec_cmd(96u, PHON_OP_CONVOLVER_CMD, conv_clr, 1u, rsp, &rlen) == 0 &&
           rsp[8] == 0u && s40_wire_rd_le16(&rsp[12]) == 0u,
           "0x16 [0x05] 1-byte CLEAR_IR clears loaded taps");
 }
@@ -838,74 +838,74 @@ static void test_peq_studio_get_bands_and_persist_0x14(void)
     CHECK(s40_bsp_init() == 0 && s40_audio_router_init() == 0, "Init for 0x14 GET_BANDS & persist");
     s40_gatt_router_reset();
 
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen = 0u;
 
     /* Invalid GET_BANDS length rejected */
-    uint8_t bad_get[1] = {S40_PEQ_STUDIO_ACT_GET_BANDS};
-    CHECK(exec_cmd(110u, S40_OP_PEQ_STUDIO_CMD, bad_get, 1u, rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_INVALID_ARG, "0x14 GET_BANDS rejects plen != 2");
+    uint8_t bad_get[1] = {PHON_PEQ_STUDIO_ACT_GET_BANDS};
+    CHECK(exec_cmd(110u, PHON_OP_PEQ_STUDIO_CMD, bad_get, 1u, rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG, "0x14 GET_BANDS rejects plen != 2");
 
     /* Apply 32 bands (20 with REPLACE_ALL + 12 appended) covering legacy/USER/AUTOEQ/EMULATION */
-    uint8_t req[13u + 20u * S40_GATT_PEQ_WIRE_BAND_BYTES];
+    uint8_t req[13u + 20u * PHON_GATT_PEQ_WIRE_BAND_BYTES];
     memset(req, 0, sizeof(req));
-    req[0] = S40_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY;
-    req[1] = S40_PEQ_STUDIO_REQ_AUTO_PREAMP | S40_PEQ_STUDIO_REQ_REPLACE_ALL;
+    req[0] = PHON_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY;
+    req[1] = PHON_PEQ_STUDIO_REQ_AUTO_PREAMP | PHON_PEQ_STUDIO_REQ_REPLACE_ALL;
     req[12] = 20u;
     for (uint8_t i = 0u; i < 20u; i++) {
-        uint8_t *b = &req[13u + (uint16_t)i * S40_GATT_PEQ_WIRE_BAND_BYTES];
+        uint8_t *b = &req[13u + (uint16_t)i * PHON_GATT_PEQ_WIRE_BAND_BYTES];
         b[0] = i;
         b[1] = (i == 3u) ? S40_PEQ_CH_LEFT : S40_PEQ_CH_BOTH;
         if (i == 0u)      { b[2] = 0x01u; } /* legacy USER enabled */
-        else if (i == 1u) { b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_USER << 4u)); }
-        else if (i == 2u) { b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_AUTOEQ << 4u)); }
-        else if (i == 3u) { b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_EMULATION << 4u)); }
-        else if (i == 4u) { b[2] = (uint8_t)(0x00u | (S40_PEQ_STUDIO_LAYER_TAG_EMULATION << 4u)); }
-        else              { b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_USER << 4u)); }
+        else if (i == 1u) { b[2] = (uint8_t)(0x01u | (PHON_PEQ_STUDIO_LAYER_TAG_USER << 4u)); }
+        else if (i == 2u) { b[2] = (uint8_t)(0x01u | (PHON_PEQ_STUDIO_LAYER_TAG_AUTOEQ << 4u)); }
+        else if (i == 3u) { b[2] = (uint8_t)(0x01u | (PHON_PEQ_STUDIO_LAYER_TAG_EMULATION << 4u)); }
+        else if (i == 4u) { b[2] = (uint8_t)(0x00u | (PHON_PEQ_STUDIO_LAYER_TAG_EMULATION << 4u)); }
+        else              { b[2] = (uint8_t)(0x01u | (PHON_PEQ_STUDIO_LAYER_TAG_USER << 4u)); }
         b[3] = (uint8_t)S40_BIQUAD_PEAKING;
         write_f32_le(&b[4], 60.0f + (float)i * 50.0f);
         write_f32_le(&b[8], 1.2f);
         write_f32_le(&b[12], 1.5f);
     }
-    CHECK(exec_cmd(111u, S40_OP_PEQ_STUDIO_CMD, req, sizeof(req), rsp, &rlen) == 0,
+    CHECK(exec_cmd(111u, PHON_OP_PEQ_STUDIO_CMD, req, sizeof(req), rsp, &rlen) == 0,
           "0x14 LIVE_DELTA_APPLY batch 1 (20 bands)");
 
     /* Save first 20 bands, then add unsaved band & verify REVERT_SAVED still works live */
-    uint8_t save_cmd[1] = {S40_PEQ_STUDIO_ACT_SAVE_TO_FLASH};
-    CHECK(exec_cmd(112u, S40_OP_PEQ_STUDIO_CMD, save_cmd, 1u, rsp, &rlen) == 0, "SAVE 20 bands");
+    uint8_t save_cmd[1] = {PHON_PEQ_STUDIO_ACT_SAVE_TO_FLASH};
+    CHECK(exec_cmd(112u, PHON_OP_PEQ_STUDIO_CMD, save_cmd, 1u, rsp, &rlen) == 0, "SAVE 20 bands");
 
-    uint8_t req2[13u + 12u * S40_GATT_PEQ_WIRE_BAND_BYTES];
+    uint8_t req2[13u + 12u * PHON_GATT_PEQ_WIRE_BAND_BYTES];
     memset(req2, 0, sizeof(req2));
-    req2[0] = S40_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY;
-    req2[1] = S40_PEQ_STUDIO_REQ_AUTO_PREAMP;
+    req2[0] = PHON_PEQ_STUDIO_ACT_LIVE_DELTA_APPLY;
+    req2[1] = PHON_PEQ_STUDIO_REQ_AUTO_PREAMP;
     req2[12] = 12u;
     for (uint8_t i = 0u; i < 12u; i++) {
-        uint8_t *b = &req2[13u + (uint16_t)i * S40_GATT_PEQ_WIRE_BAND_BYTES];
+        uint8_t *b = &req2[13u + (uint16_t)i * PHON_GATT_PEQ_WIRE_BAND_BYTES];
         b[0] = (uint8_t)(20u + i);
         b[1] = S40_PEQ_CH_BOTH;
-        b[2] = (uint8_t)(0x01u | (S40_PEQ_STUDIO_LAYER_TAG_AUTOEQ << 4u));
+        b[2] = (uint8_t)(0x01u | (PHON_PEQ_STUDIO_LAYER_TAG_AUTOEQ << 4u));
         b[3] = (uint8_t)S40_BIQUAD_PEAKING;
         write_f32_le(&b[4], 1500.0f + (float)i * 100.0f);
         write_f32_le(&b[8], 1.4f);
         write_f32_le(&b[12], -1.0f);
     }
-    CHECK(exec_cmd(113u, S40_OP_PEQ_STUDIO_CMD, req2, sizeof(req2), rsp, &rlen) == 0,
+    CHECK(exec_cmd(113u, PHON_OP_PEQ_STUDIO_CMD, req2, sizeof(req2), rsp, &rlen) == 0,
           "0x14 LIVE_DELTA_APPLY batch 2 (+12 unsaved bands = 32 total)");
 
     /* REVERT_SAVED restores back to 20 bands before flush */
-    uint8_t rev_cmd[1] = {S40_PEQ_STUDIO_ACT_REVERT_SAVED};
-    CHECK(exec_cmd(114u, S40_OP_PEQ_STUDIO_CMD, rev_cmd, 1u, rsp, &rlen) == 0, "REVERT_SAVED");
-    uint8_t get_b[2] = {S40_PEQ_STUDIO_ACT_GET_BANDS, 0u};
-    CHECK(exec_cmd(115u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 && rsp[8] == 20u,
+    uint8_t rev_cmd[1] = {PHON_PEQ_STUDIO_ACT_REVERT_SAVED};
+    CHECK(exec_cmd(114u, PHON_OP_PEQ_STUDIO_CMD, rev_cmd, 1u, rsp, &rlen) == 0, "REVERT_SAVED");
+    uint8_t get_b[2] = {PHON_PEQ_STUDIO_ACT_GET_BANDS, 0u};
+    CHECK(exec_cmd(115u, PHON_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 && rsp[8] == 20u,
           "REVERT_SAVED still restores saved 20 bands during live editing");
 
     /* Re-apply batch 2 (+12 unsaved bands -> 32 total, dirty=1) and verify chunked GET_BANDS */
-    CHECK(exec_cmd(116u, S40_OP_PEQ_STUDIO_CMD, req2, sizeof(req2), rsp, &rlen) == 0,
+    CHECK(exec_cmd(116u, PHON_OP_PEQ_STUDIO_CMD, req2, sizeof(req2), rsp, &rlen) == 0,
           "Re-apply +12 unsaved bands (32 total)");
     get_b[1] = 0u;
-    CHECK(exec_cmd(117u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(117u, PHON_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
           rsp[8] == 32u && rsp[9] == 0u && rsp[10] == 28u &&
-          rlen == S40_GATT_OVERHEAD_SIZE + 1u + 4u + 28u * S40_GATT_PEQ_WIRE_BAND_BYTES,
+          rlen == PHON_GATT_OVERHEAD_SIZE + 1u + 4u + 28u * PHON_GATT_PEQ_WIRE_BAND_BYTES,
           "GET_BANDS chunk 0 returns 28 of 32 bands");
     const uint8_t *b0 = &rsp[12u + 0u * 16u];
     const uint8_t *b1 = &rsp[12u + 1u * 16u];
@@ -921,12 +921,12 @@ static void test_peq_studio_get_bands_and_persist_0x14(void)
           "GET_BANDS preserves legacy->USER, USER, AUTOEQ, EMULATION(en/dis) tags & fields");
 
     get_b[1] = 28u;
-    CHECK(exec_cmd(118u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(118u, PHON_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
           rsp[8] == 32u && rsp[9] == 28u && rsp[10] == 4u &&
           rsp[12u] == 28u && rsp[12u + 2u] == 0x21u && rsp[12u + 3u * 16u] == 31u,
           "GET_BANDS chunk 1 returns tail 4 bands (slots 28..31)");
     get_b[1] = 32u;
-    CHECK(exec_cmd(119u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(119u, PHON_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
           rsp[8] == 32u && rsp[9] == 32u && rsp[10] == 0u,
           "GET_BANDS past end returns chunk_count=0");
 
@@ -935,7 +935,7 @@ static void test_peq_studio_get_bands_and_persist_0x14(void)
     s40_gatt_router_reset();
     s40_proto_restore_saved_configs();
     get_b[1] = 0u;
-    CHECK(exec_cmd(120u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(120u, PHON_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
           rsp[8] == 32u && rsp[10] == 28u &&
           rsp[12u + 2u * 16u + 2u] == 0x21u &&
           rsp[12u + 3u * 16u + 2u] == 0x31u &&
@@ -944,27 +944,27 @@ static void test_peq_studio_get_bands_and_persist_0x14(void)
 
     /* 0x13 Stock Base toggle persists across reboot without losing bands */
     uint8_t comp_off = 0u;
-    CHECK(exec_cmd(121u, S40_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_off, 1u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(121u, PHON_OP_PEQ_DRIVER_COMP_TOGGLE, &comp_off, 1u, rsp, &rlen) == 0 &&
           rsp[8] == 0u, "0x13 toggle Base OFF");
     s40_proto_kv_flush_now();
     s40_gatt_router_reset();
     s40_proto_restore_saved_configs();
-    uint8_t get_st[1] = {S40_PEQ_STUDIO_ACT_GET_STATE};
-    CHECK(exec_cmd(122u, S40_OP_PEQ_STUDIO_CMD, get_st, 1u, rsp, &rlen) == 0 &&
-          (rsp[8] & S40_PEQ_STUDIO_RSP_FACTORY_COMP) == 0u,
+    uint8_t get_st[1] = {PHON_PEQ_STUDIO_ACT_GET_STATE};
+    CHECK(exec_cmd(122u, PHON_OP_PEQ_STUDIO_CMD, get_st, 1u, rsp, &rlen) == 0 &&
+          (rsp[8] & PHON_PEQ_STUDIO_RSP_FACTORY_COMP) == 0u,
           "0x13 Base OFF persists across reboot");
-    CHECK(exec_cmd(123u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 && rsp[8] == 32u,
+    CHECK(exec_cmd(123u, PHON_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 && rsp[8] == 32u,
           "All 32 Studio bands remain intact after 0x13 Base toggle persist");
 
     /* 0x14 RESET_FLAT persists across reboot */
-    uint8_t rst_flat[1] = {S40_PEQ_STUDIO_ACT_RESET_FLAT};
-    CHECK(exec_cmd(124u, S40_OP_PEQ_STUDIO_CMD, rst_flat, 1u, rsp, &rlen) == 0 &&
-          (rsp[10] & S40_PEQ_STUDIO_RSP_DIRTY) == 0u,
+    uint8_t rst_flat[1] = {PHON_PEQ_STUDIO_ACT_RESET_FLAT};
+    CHECK(exec_cmd(124u, PHON_OP_PEQ_STUDIO_CMD, rst_flat, 1u, rsp, &rlen) == 0 &&
+          (rsp[10] & PHON_PEQ_STUDIO_RSP_DIRTY) == 0u,
           "RESET_FLAT commits clean saved state");
     s40_proto_kv_flush_now();
     s40_gatt_router_reset();
     s40_proto_restore_saved_configs();
-    CHECK(exec_cmd(125u, S40_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
+    CHECK(exec_cmd(125u, PHON_OP_PEQ_STUDIO_CMD, get_b, 2u, rsp, &rlen) == 0 &&
           rsp[8] == 0u && rsp[10] == 0u,
           "RESET_FLAT persists 0 bands across reboot");
 }
@@ -976,14 +976,14 @@ static void test_stage2_kv_anc_cues_ota_busy_abort_and_a2dp_notify(void)
     s40_gatt_router_reset();
     CHECK(s40_bt_audio_mgr_init(NULL, NULL) == 0, "init bt_audio_mgr");
 
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen = 0u;
 
     /* 1. ANC (0x02) + Cues (0x42) persist across KV flush & simulated reboot */
     uint8_t anc_req[3] = { (uint8_t)S40_ANC_TRANSPARENCY, (uint8_t)S40_ANC_DEPTH_MODERATE, 1u };
-    CHECK(exec_cmd(201u, S40_OP_SET_ANC_MODE, anc_req, 3u, rsp, &rlen) == 0, "0x02 SET_ANC");
-    uint8_t cue_req[S40_CUE_CONFIG_WIRE_BYTES] = { 1u, 72u, 0xA5u, 0x00u, 0x00u, 0x00u };
-    CHECK(exec_cmd(202u, S40_OP_SET_CUE_CONFIG, cue_req, sizeof(cue_req), rsp, &rlen) == 0, "0x42 SET_CUES");
+    CHECK(exec_cmd(201u, PHON_OP_SET_ANC_MODE, anc_req, 3u, rsp, &rlen) == 0, "0x02 SET_ANC");
+    uint8_t cue_req[PHON_CUE_CONFIG_WIRE_BYTES] = { 1u, 72u, 0xA5u, 0x00u, 0x00u, 0x00u };
+    CHECK(exec_cmd(202u, PHON_OP_SET_CUE_CONFIG, cue_req, sizeof(cue_req), rsp, &rlen) == 0, "0x42 SET_CUES");
     s40_proto_kv_flush_now();
 
     s40_anc_mgr_init();
@@ -991,12 +991,12 @@ static void test_stage2_kv_anc_cues_ota_busy_abort_and_a2dp_notify(void)
     s40_gatt_router_reset();
     s40_proto_restore_saved_configs();
 
-    CHECK(exec_cmd(203u, S40_OP_GET_DEVICE_STATE, NULL, 0u, rsp, &rlen) == 0, "0x01 GET_STATE post-restore");
+    CHECK(exec_cmd(203u, PHON_OP_GET_DEVICE_STATE, NULL, 0u, rsp, &rlen) == 0, "0x01 GET_STATE post-restore");
     CHECK(rsp[7u + 15u] == (uint8_t)S40_ANC_TRANSPARENCY &&
           rsp[7u + 16u] == (uint8_t)S40_ANC_DEPTH_MODERATE &&
           rsp[7u + 17u] == 1u,
           "ANC config restored from KV across reboot");
-    CHECK(exec_cmd(204u, S40_OP_GET_CUE_CONFIG, NULL, 0u, rsp, &rlen) == 0, "0x43 GET_CUES post-restore");
+    CHECK(exec_cmd(204u, PHON_OP_GET_CUE_CONFIG, NULL, 0u, rsp, &rlen) == 0, "0x43 GET_CUES post-restore");
     CHECK(rsp[8] == 1u && rsp[9] == 72u && s40_wire_rd_le32(&rsp[10]) == 0xA5u,
           "Cue config restored from KV across reboot");
 
@@ -1005,10 +1005,10 @@ static void test_stage2_kv_anc_cues_ota_busy_abort_and_a2dp_notify(void)
     uint8_t evt_pl[16];
     uint32_t evt_cnt0 = 0u, evt_cnt1 = 0u;
     (void)s40_sim_gatt_get_last_telemetry(&evt_id, evt_pl, sizeof(evt_pl), &evt_cnt0);
-    s40_sim_bt_fire_event(S40_BT_EVT_A2DP_FORMAT, ((uint32_t)S40_CODEC_AAC << 24u) | 48000u);
+    s40_sim_bt_fire_event(S40_BT_EVT_A2DP_FORMAT, ((uint32_t)PHON_CODEC_AAC << 24u) | 48000u);
     uint16_t evt_len = s40_sim_gatt_get_last_telemetry(&evt_id, evt_pl, sizeof(evt_pl), &evt_cnt1);
     CHECK(evt_cnt1 > evt_cnt0 && evt_id == 0x04u && evt_len == 6u &&
-          evt_pl[1] == (uint8_t)S40_CODEC_AAC &&
+          evt_pl[1] == (uint8_t)PHON_CODEC_AAC &&
           s40_wire_rd_le32(&evt_pl[2]) == 48000u,
           "A2DP format update emits 0x04 telemetry");
 
@@ -1017,21 +1017,21 @@ static void test_stage2_kv_anc_cues_ota_busy_abort_and_a2dp_notify(void)
     memset(ota_begin_pl, 0, sizeof(ota_begin_pl));
     s40_wire_wr_le32(&ota_begin_pl[0], 4096u);
     s40_wire_wr_le16(&ota_begin_pl[4], 0x1234u);
-    (void)exec_cmd(205u, S40_OP_OTA_BEGIN, ota_begin_pl, 39u, rsp, &rlen);
+    (void)exec_cmd(205u, PHON_OP_OTA_BEGIN, ota_begin_pl, 39u, rsp, &rlen);
     CHECK(s40_gatt_ota_is_busy(), "OTA prepare marks router busy");
 
     uint8_t anc_block[3] = { (uint8_t)S40_ANC_OFF, (uint8_t)S40_ANC_DEPTH_MILD, 0u };
-    CHECK(exec_cmd(206u, S40_OP_SET_ANC_MODE, anc_block, 3u, rsp, &rlen) != 0 &&
-          rsp[7] == (uint8_t)S40_GATT_STATUS_ERR_STATE,
+    CHECK(exec_cmd(206u, PHON_OP_SET_ANC_MODE, anc_block, 3u, rsp, &rlen) != 0 &&
+          rsp[7] == (uint8_t)PHON_GATT_STATUS_ERR_STATE,
           "0x02 rejected with ERR_STATE while OTA busy");
-    CHECK(exec_cmd(207u, S40_OP_GET_DEVICE_STATE, NULL, 0u, rsp, &rlen) == 0,
+    CHECK(exec_cmd(207u, PHON_OP_GET_DEVICE_STATE, NULL, 0u, rsp, &rlen) == 0,
           "0x01 read still permitted while OTA busy");
 
     uint8_t ota_abort_pl[1] = { 0xABu };
-    CHECK(exec_cmd(208u, S40_OP_OTA_BEGIN, ota_abort_pl, 1u, rsp, &rlen) == 0,
+    CHECK(exec_cmd(208u, PHON_OP_OTA_BEGIN, ota_abort_pl, 1u, rsp, &rlen) == 0,
           "0x30 {0xAB} cooperative abort succeeds");
     CHECK(!s40_gatt_ota_is_busy(), "OTA abort clears busy state");
-    CHECK(exec_cmd(209u, S40_OP_SET_ANC_MODE, anc_block, 3u, rsp, &rlen) == 0,
+    CHECK(exec_cmd(209u, PHON_OP_SET_ANC_MODE, anc_block, 3u, rsp, &rlen) == 0,
           "0x02 permitted again after cooperative OTA abort");
 }
 

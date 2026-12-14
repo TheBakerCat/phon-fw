@@ -2,13 +2,13 @@
 
 **Target Silicon**: JieLi **`JL7083F6`** (`JL708N` family, silicon codename **`br50`**, dual-core 32-bit `q32DSP` `pi32v2` `r3` + IEEE-754 `+fprev1` FPU + `P11` `q32s` sensor/PMU coprocessor, `384 KB` SRAM, `2 MB` Dual-IO SPI NOR Flash).
 
-This document defines the **7-layer strictly acyclic package architecture** of `s40-firmware`, the zero-`#ifdef` Hardware Abstraction Layer (`s40_hal`) boundary, how to progressively replace remaining silicon static archives inside `platform/br50/` without touching any upper package, and the step-by-step physical bring-up procedure on Haylou S40 hardware (`S40_A`).
+This document defines the **7-layer strictly acyclic package architecture** of `phon-fw`, the zero-`#ifdef` Hardware Abstraction Layer (`s40_hal`) boundary, how to progressively replace remaining silicon static archives inside `platform/br50/` without touching any upper package, and the step-by-step physical bring-up procedure on Phon S40 hardware (`S40_A`).
 
 ---
 
 ## 1. 7-Layer Acyclic Package Architecture
 
-Every line of application, protocol, service, DSP, driver, and board logic in `s40-firmware` compiles **identically** on both native macOS/Linux (`clang`/`gcc` `-fsanitize=address,undefined -Wall -Wextra -Werror`) and `JL7083F6` silicon (`pi32v2` `r3` + `+fprev1` LTO) with **zero `#ifdef CONFIG_CPU_BR50` and zero `#ifdef S40_HOST_TEST` directives** outside `platform/`.
+Every line of application, protocol, service, DSP, driver, and board logic in `phon-fw` compiles **identically** on both native macOS/Linux (`clang`/`gcc` `-fsanitize=address,undefined -Wall -Wextra -Werror`) and `JL7083F6` silicon (`pi32v2` `r3` + `+fprev1` LTO) with **zero `#ifdef CONFIG_CPU_BR50` and zero `#ifdef S40_HOST_TEST` directives** outside `platform/`.
 
 ```mermaid
 flowchart TB
@@ -63,8 +63,8 @@ flowchart TB
 | **1** | `s40_bsp` | [`../bsp/`](../bsp/CMakeLists.txt) | `s40_hal` | S40 schematic pinout (`board_pins.h`), `<= 20 mA` charger clamp, `PB01` 4-button + rescue chord ADKEY scanner (`adkey.c`), safe `2.4 mA` interactive LED pin probe (`led_probe.c`), and pre-OS / board init (`board_init.c`). |
 | **2** | `s40_drivers` | [`../drivers/`](../drivers/) | `s40_bsp`, `s40_hal` |Deblobbed `ICM-42607-P` (`0x60`/`0x67`) 6-axis IMU driver, `MREG1` indirect access, earcup coordinate transform (`-X=Up, -Y=Fwd, -Z=Right`), `12.5 Hz` LP `WOM`, and `< 2 ms` non-destructive `INT1`/`INT2` GPIO auto-probe. |
 | **3** | `s40_dsp` | [`../dsp/`](../dsp/) | `s40_hal` *(pure math)* | 8-topology RBJ → `JL_EQ` factored SOS designer (`biquad_sos.c`), 64-band L/R float PEQ + 12-band S40 driver voicing + 64-frame crossfade (`peq_engine.c`), **16-event zero-DC polyphonic audio cue synthesizer** (`cue_synth.c`), and 3D `Nod`/`Shake`/`Double-Tap` classifier (`head_gestures.c`). |
-| **4** | `s40_services` | [`../services/`](../services/) | `s40_dsp`, `s40_drivers`, `s40_bsp`, `s40_hal` | Dual-Bank NOR OTA (`ota_dualbank.c`, `ota_crypto.c`), `0x1F3000` tentative boot guard (`tentative_boot.c`), `0x1F4000` `s40_crash_record_t` store (`crash_store.c`), 1% IR-compensated battery filter (`battery.c`), factory `ANCIF` manager (`anc_mgr.c`), 24-bit stream & cue router (`audio_router.c`), zero-reboot BT mode switcher (`bt_audio_mgr.c`), 4-tier `P11` Smart Sleep (`smart_sleep.c`), and USB-C CDC/HID console (`usb_console.c`). |
-| **5** | `s40_proto` | [`../proto/`](../proto/) | `s40_services`, `s40_hal` | Self-contained C11/C++20 wire header ([`gatt_wire.h`](../proto/include/s40/proto/gatt_wire.h)), `CRC-16/CCITT-FALSE` `"S4"` v1 frame codec (`gatt_codec.c`), and table-driven opcode `0x01..0x43` + `0004` OTA window dispatcher (`gatt_dispatcher.c`). |
+| **4** | `s40_services` | [`../services/`](../services/) | `s40_dsp`, `s40_drivers`, `s40_bsp`, `s40_hal` | Dual-Bank NOR OTA (`ota_dualbank.c`, `ota_crypto.c`), `0x1F3000` tentative boot guard (`tentative_boot.c`), `0x1F4000` `phon_crash_record_t` store (`crash_store.c`), 1% IR-compensated battery filter (`battery.c`), factory `ANCIF` manager (`anc_mgr.c`), 24-bit stream & cue router (`audio_router.c`), zero-reboot BT mode switcher (`bt_audio_mgr.c`), 4-tier `P11` Smart Sleep (`smart_sleep.c`), and USB-C CDC/HID console (`usb_console.c`). |
+| **5** | `s40_proto` | [`../proto/`](../proto/) | `s40_services`, `s40_hal` | Self-contained C11/C++20 wire header ([`gatt_wire.h`](../deps/phon-proto/include/phon/proto/gatt_wire.h)), `CRC-16/CCITT-FALSE` `"PH"` v1 frame codec (`gatt_codec.c`), and table-driven opcode `0x01..0x43` + `0004` OTA window dispatcher (`gatt_dispatcher.c`). |
 | **6** | `s40_app` | [`../app/`](../app/) | `s40_proto`, `s40_services`, `s40_dsp`, `s40_drivers`, `s40_bsp`, `s40_hal` | Pre-RTOS `s40_early_boot()`, full subsystem bring-up + `S40_CUE_POWER_ON` (`s40_app_init()`), and deterministic non-blocking superloop/RTOS tick (`s40_app_tick()`). |
 
 ---
@@ -89,7 +89,7 @@ flowchart TB
 
 ### 3.1 Current Static Archive Footprint
 
-`s40-firmware` already eliminates **5 major proprietary application/DSP blobs** present in stock `v1.0.3.0`:
+`phon-fw` already eliminates **5 major proprietary application/DSP blobs** present in stock `v1.0.3.0`:
 - **Removed (`0 B` linked)**: `rcsp_stack.a`, `update.a`, `SomatosensoryControl.a`, `lib_eq_design_coeff.a`, and `SpatialAudio.a` / `3DSpatial.a`.
 
 All remaining JieLi silicon/controller static archives (`cpu.a`, `system.a`, `device.a`, `btctrler.a`, `btstack.a`, `le_audio_profile.a`, `media.a`, `vm.a`, `crypto_toolbox_Osize.a`, and standard audio codecs `lib_ldac_dec.a`, `lib_lc3_codec.a`, `lib_bt_aac_dec_rom_ext.a`, `lib_sbc_msbc.a`) are **100% quarantined inside `platform/br50/`**.
@@ -109,28 +109,28 @@ Because Layers 1–6 depend solely on `s40/hal/*.h`, replacing a remaining `.a` 
 
 ## 4. Physical Hardware Bring-Up Checklist (`S40_A`)
 
-Follow this sequence in order on physical Haylou S40 hardware so every escape hatch and analog rail is verified safely before wireless soak testing:
+Follow this sequence in order on physical Phon S40 hardware so every escape hatch and analog rail is verified safely before wireless soak testing:
 
 ### Step 1 — Mandatory 2 MB Factory Flash Backup & Safe Image Merge
 1. Dump the full `2,097,152 B` (`0x200000`) SPI NOR image (`s40_factory_2mb.bin`) and store an immutable offline copy (preserving per-headset `VM` `0x1F5000..0x1FCFFF`, `BTIF` `0x1FD000`, `ANCIF` `0x1FE000`, `ANCIF1` `0x1FE100`, and `key_mac` `0x1FF000`).
 2. Build Mode A & Mode B and merge into Bank 1 while keeping Bank 2 (`v1.0.3.0`) intact as an instant dual-bank fallback:
    ```bash
    make test && make fw
-   python3 tools/pack_s40_fw.py \
+   python3 tools/pack_phon_fw.py \
        --app-bin build-br50/app.bin \
        --from-flash-dump path/to/s40_factory_2mb.bin \
        --output-merged-dump build-br50/s40_merged_2mb.bin \
        --merge-target-bank 1
    ```
-   *(Alternatively, cross-flash `build-br50/s40_custom.ufw` over stock RCSP OTA or MaskROM USB ISP; `pack_s40_fw.py` sets `ANCIF` entry `type = 0x00` so factory ANC calibration is never overwritten).*
+   *(Alternatively, cross-flash `build-br50/phon_s40.ufw` over stock RCSP OTA or MaskROM USB ISP; `pack_phon_fw.py` sets `ANCIF` entry `type = 0x00` so factory ANC calibration is never overwritten).*
 
 ### Step 2 — Pre-OS Escape Hatches (`< 10 ms` Boot Verification)
 - **Hardware Bank Rollback Chord**: Hold **`[ANC] + [Vol-]`** (`PB01` parallel `2.26 kΩ`) at power-on to verify `s40_early_boot()` zeroes the active bank's `h1000` (`0x00*32` → `eh = 0xDFFF`) and boots the opposite bank.
 - **MaskROM USB ISP DFU Chord**: Hold **`[ANC]`** while plugging in USB-C (`VBUS == 1`) to verify `s40_bsp_early_rescue_check()` enters JieLi MaskROM USB ISP Loader (`VID 0x4C4A`).
 
 ### Step 3 — Real `br50` USB-C SIE `CDC ACM` + Custom HID Bring-Up
-1. Boot `s40-firmware` normally and plug in a USB-C data cable.
-2. Verify `platform/br50/hal_usb_composite.c` enumerates **`"Haylou S40 OpenFW"`** (`CDC ACM` `/dev/cu.usbmodem*` or `/dev/ttyACM*` + Custom Vendor HID `0xFF02`) without interrupting Bluetooth:
+1. Boot `phon-fw` normally and plug in a USB-C data cable.
+2. Verify `platform/br50/hal_usb_composite.c` enumerates **`"Phon S40"`** (`CDC ACM` `/dev/cu.usbmodem*` or `/dev/ttyACM*` + Custom Vendor HID `0xFF02`) without interrupting Bluetooth:
    ```bash
    python3 tools/usb_rescue_cli.py console --send status
    python3 tools/usb_rescue_cli.py console --send help
@@ -156,5 +156,5 @@ Record which GPIO illuminates the white and/or red/amber earcup indicator LEDs w
 3. Press physical `[ANC]` on the earcup to verify `ANC_ON (6)` → `ANC_TRANSPARENCY (7)` → `ANC_ADAPTIVE (8)` → `ANC_OFF (9)` cues and Hybrid ANC transitions.
 
 ### Step 6 — On-Air Bluetooth (`LDAC` + `BLE GATT v1` + `2-CIS` + `Auracast`) & `P11` Sleep
-1. Verify BLE scanner discovers `"S40-OpenFW"` advertising Service UUID `4855594C-4F53-3430-0001-000000000000` (`Flags = 0x02`) and Classic BT Inquiry discovers `"S40-OpenFW"`.
+1. Verify BLE scanner discovers `"Phon-S40"` advertising Service UUID `50484F4E-5334-3000-0001-000000000000` (`Flags = 0x02`) and Classic BT Inquiry discovers `"Phon-S40"`.
 2. Pair from `PHONE_A` (`CTKD` single prompt), verify `S40_CUE_BT_CONNECTED (4)` plays, stream `96 kHz / 24-bit LDAC`, test `0x10..0x13` 64-band PEQ and `0x42..0x43` Cue Config over GATT `0002`, and verify lay-flat `P11` `WOM` deep sleep + `< 500 ms` pickup wake.

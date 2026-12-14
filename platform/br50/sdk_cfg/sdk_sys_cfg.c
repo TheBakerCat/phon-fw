@@ -26,7 +26,7 @@
 #include "s40/hal/sram.h"
 #include "s40/hal/usb.h"
 #include "s40/proto/gatt_router.h"
-#include "s40/proto/gatt_wire.h"
+#include "phon/proto/gatt_wire.h"
 #include "s40/hal/types.h"
 #include "s40/services/audio_router.h"
 #include "s40/services/bt_audio_mgr.h"

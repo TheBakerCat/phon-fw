@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — GATT Smart ANC v2 & Fit Calibration Ops
+ * Phon S40 Firmware — GATT Smart ANC v2 & Fit Calibration Ops
  *
  * Implements opcodes 0x21..0x24 (Smart ANC config/telemetry & Fit seal check).
  *
@@ -79,7 +79,7 @@ void s40_smart_anc_pack_telem_wire(const s40_smart_anc_telem_t *t, uint8_t *out)
     s40_wire_wr_le32(&out[20], t->dma_frames);
 }
 
-bool s40_smart_anc_apply_wire_cfg(const uint8_t wire_cfg[S40_SMART_ANC_CFG_WIRE_BYTES])
+bool s40_smart_anc_apply_wire_cfg(const uint8_t wire_cfg[PHON_SMART_ANC_CFG_WIRE_BYTES])
 {
     if (wire_cfg == NULL) {
         return false;
@@ -89,70 +89,70 @@ bool s40_smart_anc_apply_wire_cfg(const uint8_t wire_cfg[S40_SMART_ANC_CFG_WIRE_
     return s40_smart_anc_set_cfg(&cfg) == S40_OK;
 }
 
-s40_gatt_status_t s40_op_smart_anc_set_cfg(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_smart_anc_set_cfg(const uint8_t *p, uint16_t plen,
                                            uint8_t *r, uint16_t *rl)
 {
-    if (plen != S40_SMART_ANC_CFG_WIRE_BYTES) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    if (plen != PHON_SMART_ANC_CFG_WIRE_BYTES) {
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     s40_smart_anc_cfg_t cfg;
     unpack_smart_anc_cfg(p, &cfg);
     if (s40_smart_anc_set_cfg(&cfg) != S40_OK) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     s40_smart_anc_get_cfg(&cfg);
     pack_smart_anc_cfg(&cfg, &r[*rl]);
     s40_proto_kv_stage_smart_anc(&r[*rl]);
-    *rl += S40_SMART_ANC_CFG_WIRE_BYTES;
-    return S40_GATT_STATUS_OK;
+    *rl += PHON_SMART_ANC_CFG_WIRE_BYTES;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_smart_anc_get_cfg(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_smart_anc_get_cfg(const uint8_t *p, uint16_t plen,
                                            uint8_t *r, uint16_t *rl)
 {
     (void)p;
     if (plen != 0u) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     s40_smart_anc_cfg_t cfg;
     s40_smart_anc_get_cfg(&cfg);
     pack_smart_anc_cfg(&cfg, &r[*rl]);
-    *rl += S40_SMART_ANC_CFG_WIRE_BYTES;
-    return S40_GATT_STATUS_OK;
+    *rl += PHON_SMART_ANC_CFG_WIRE_BYTES;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_smart_anc_get_telem(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_smart_anc_get_telem(const uint8_t *p, uint16_t plen,
                                              uint8_t *r, uint16_t *rl)
 {
     (void)p;
     if (plen != 0u) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     s40_smart_anc_telem_t t;
     s40_smart_anc_get_telem(&t);
     s40_smart_anc_pack_telem_wire(&t, &r[*rl]);
-    *rl += S40_SMART_ANC_TELEM_WIRE_BYTES;
-    return S40_GATT_STATUS_OK;
+    *rl += PHON_SMART_ANC_TELEM_WIRE_BYTES;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_fit_calib_cmd(const uint8_t *p, uint16_t plen,
+phon_gatt_status_t s40_op_fit_calib_cmd(const uint8_t *p, uint16_t plen,
                                        uint8_t *r, uint16_t *rl)
 {
-    if (plen != S40_FIT_CALIB_CMD_WIRE_BYTES || p[0] > (uint8_t)S40_FIT_ACT_RESET_REF) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    if (plen != PHON_FIT_CALIB_CMD_WIRE_BYTES || p[0] > (uint8_t)PHON_FIT_ACT_RESET_REF) {
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     s40_fit_calib_status_t st;
     int rc = s40_fit_calib_cmd(p[0], p[1] != 0u, p[2], &st);
     if (rc == S40_ERR_ARG) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     if (rc != S40_OK) {
-        return S40_GATT_STATUS_ERR_STATE;
+        return PHON_GATT_STATUS_ERR_STATE;
     }
     uint8_t *out = &r[*rl];
     out[0] = st.fit_state;
-    out[1] = (uint8_t)((st.ref_valid ? S40_FIT_RSP_FLAG_REF_VALID : 0u) |
-                       (st.comp_enabled ? S40_FIT_RSP_FLAG_COMP_ENABLED : 0u));
+    out[1] = (uint8_t)((st.ref_valid ? PHON_FIT_RSP_FLAG_REF_VALID : 0u) |
+                       (st.comp_enabled ? PHON_FIT_RSP_FLAG_COMP_ENABLED : 0u));
     out[2] = st.max_boost_db_x10;
     out[3] = st.seal_l_pct;
     out[4] = st.seal_r_pct;
@@ -161,6 +161,6 @@ s40_gatt_status_t s40_op_fit_calib_cmd(const uint8_t *p, uint16_t plen,
     s40_wire_wr_le16(&out[8], (uint16_t)st.leak_r_db_x10);
     out[10] = st.comp_l_db_x10;
     out[11] = st.comp_r_db_x10;
-    *rl += S40_FIT_CALIB_RSP_WIRE_BYTES;
-    return S40_GATT_STATUS_OK;
+    *rl += PHON_FIT_CALIB_RSP_WIRE_BYTES;
+    return PHON_GATT_STATUS_OK;
 }

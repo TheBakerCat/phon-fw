@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Dual-Bank NOR OTA & Tentative Boot
+ * Phon S40 Firmware — Dual-Bank NOR OTA & Tentative Boot
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -11,49 +11,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "phon/proto/ota_wire.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* h1000 jl_crypt(0xFFFF) & XIP-safe 0x00*32 rollback proof constants */
-#define S40_H1000_JL_CRYPT_KEY          0xFFFFu
-#define S40_H1000_ZEROED_DEC_EH         0xDFFFu
-#define S40_H1000_ZEROED_EXPECTED_CRC   0xAC87u
-
-/* Tentative boot guard metadata constants (@ 0x1F3000) */
-#define S40_TENTATIVE_MAGIC             0x53345442u /* "S4TB" */
-#define S40_TENTATIVE_TIMEOUT_MS        15000u
-#define S40_TENTATIVE_STATE_ARMED       0xFFu
-#define S40_TENTATIVE_STATE_BOOTING     0xFEu
-#define S40_TENTATIVE_STATE_CONFIRMED   0x00u
-#define S40_TENTATIVE_STATE_ROLLED_BACK 0xF0u
-
-/* 32-byte JieLi stBOOT_INFO_HEAD / h1000 bank header */
-typedef struct __attribute__((packed)) {
-    uint16_t eh;      /* +0x00: crc16_xmodem(bytes[0x02..0x1F]) */
-    uint16_t ed;      /* +0x02: crc16_xmodem of decrypted bank payload */
-    uint16_t ecrc;    /* +0x04: crc16_xmodem of bank payload [bank+0x20..+el] */
-    uint16_t seq;     /* +0x06: monotonic bank sequence (active_seq + 1) */
-    uint32_t el;      /* +0x08: payload byte length (<= 0x0F7000) */
-    uint8_t  pad[20]; /* +0x0C..0x1F: 0xFF padding */
-} s40_h1000_hdr_t;
-
-_Static_assert(sizeof(s40_h1000_hdr_t) == 32u,
-               "s40_h1000_hdr_t must be 32 bytes");
-
-/* 32-byte Tentative Boot Guard record in 4 KB sector 0x1F3000 */
-typedef struct __attribute__((packed)) {
-    uint32_t magic;            /* +0x00: S40_TENTATIVE_MAGIC ("S4TB") */
-    uint32_t target_bank_base; /* +0x04: 0x00001000 or 0x000FB000 */
-    uint16_t target_seq;       /* +0x08: expected h1000 sequence number */
-    uint16_t header_crc16;     /* +0x0A: crc16_xmodem of [0x00..0x09] */
-    uint32_t timeout_ms;       /* +0x0C: 15000 ms confirmation window */
-    uint8_t  state_bits;       /* +0x10: 1->0 monotonic NOR state byte */
-    uint8_t  reserved[15];     /* +0x11..0x1F: 0xFF */
-} s40_tentative_meta_t;
-
-_Static_assert(sizeof(s40_tentative_meta_t) == 32u,
-               "s40_tentative_meta_t must be 32 bytes");
 
 /* Streaming FIPS 180-4 SHA-256 context */
 typedef struct {
@@ -83,8 +45,8 @@ int s40_ota_verify_signature(const uint8_t hash32[32], const uint8_t sig64[64]);
 /* Dual-Bank NOR OTA Engine (ota_dualbank.c) */
 uint32_t s40_ota_get_active_bank_base(void);
 uint32_t s40_ota_get_passive_bank_base(void);
-int s40_ota_read_h1000_header(uint32_t bank_base, s40_h1000_hdr_t *out_dec_hdr);
-bool s40_ota_read_and_validate_h1000(uint32_t bank_base, s40_h1000_hdr_t *out_dec_hdr);
+int s40_ota_read_h1000_header(uint32_t bank_base, phon_h1000_hdr_t *out_dec_hdr);
+bool s40_ota_read_and_validate_h1000(uint32_t bank_base, phon_h1000_hdr_t *out_dec_hdr);
 bool s40_ota_validate_rollback_bank(uint32_t bank_base);
 int s40_ota_reserve_rollback(void);
 void s40_ota_release_bank(void);

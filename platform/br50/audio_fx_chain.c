@@ -1,5 +1,5 @@
 /*
- * Haylou S40 (br50) — Lock-Free Live Psychoacoustics (C1-C3), 48 kHz Convolver (C4)
+ * Phon S40 (br50) — Lock-Free Live Psychoacoustics (C1-C3), 48 kHz Convolver (C4)
  * & Clickless 64-Frame Dry/Wet Crossfade Engine
  *
  * Real-time & memory invariants:
@@ -56,10 +56,10 @@ enum {
 };
 
 static const uint8_t k_fx_mod_flags[S40_FX_MOD_COUNT] = {
-    S40_PSYCHO_FLAG_LOUDNESS_EN,
-    S40_PSYCHO_FLAG_SPATIAL_MS_EN,
-    S40_PSYCHO_FLAG_TUBE_EN,
-    S40_PSYCHO_FLAG_PBASS_EN,
+    PHON_PSYCHO_FLAG_LOUDNESS_EN,
+    PHON_PSYCHO_FLAG_SPATIAL_MS_EN,
+    PHON_PSYCHO_FLAG_TUBE_EN,
+    PHON_PSYCHO_FLAG_PBASS_EN,
 };
 
 static inline void s40_fx_smp_mb(void)
@@ -164,8 +164,8 @@ static uint32_t                  g_conv_w_ramp_start_ms;
 
 static bool psycho_flags_any_enabled(uint8_t flags)
 {
-    return (flags & (S40_PSYCHO_FLAG_LOUDNESS_EN | S40_PSYCHO_FLAG_SPATIAL_MS_EN |
-                     S40_PSYCHO_FLAG_TUBE_EN | S40_PSYCHO_FLAG_PBASS_EN)) != 0u;
+    return (flags & (PHON_PSYCHO_FLAG_LOUDNESS_EN | PHON_PSYCHO_FLAG_SPATIAL_MS_EN |
+                     PHON_PSYCHO_FLAG_TUBE_EN | PHON_PSYCHO_FLAG_PBASS_EN)) != 0u;
 }
 
 /* --- Control-Thread Coefficient Precomputation (Double Allowed Here Only) --- */
@@ -183,11 +183,11 @@ static void writer_build_coeff_slot(s40_fx_coeff_slot_t *out,
     s40_loudness_cfg_t lcfg;
     s40_loudness_default_cfg(&lcfg);
     lcfg.enabled       = true;
-    lcfg.auto_headroom = (w->flags & S40_PSYCHO_FLAG_LOUD_HEADROOM) != 0u;
+    lcfg.auto_headroom = (w->flags & PHON_PSYCHO_FLAG_LOUD_HEADROOM) != 0u;
     lcfg.ref_spl_db    = (float)w->loud_ref_spl;
     lcfg.strength      = (float)w->loud_strength_pct * 0.01f;
     (void)s40_loudness_init(&out->loud, sr, &lcfg);
-    const uint8_t vol_pct = (w->loud_vol_override_pct == S40_PSYCHO_VOL_FOLLOW_A2DP)
+    const uint8_t vol_pct = (w->loud_vol_override_pct == PHON_PSYCHO_VOL_FOLLOW_A2DP)
                                 ? a2dp_vol_pct
                                 : w->loud_vol_override_pct;
     (void)s40_loudness_set_volume_step(&out->loud, vol_pct, 100u);
@@ -199,7 +199,7 @@ static void writer_build_coeff_slot(s40_fx_coeff_slot_t *out,
     scfg.custom_fcut_hz = (float)w->crossfeed_fcut_hz;
     scfg.custom_feed_db = (float)w->crossfeed_feed_db_x10 * 0.1f;
     scfg.ms_width       = (float)w->ms_width_pct * 0.01f;
-    scfg.clip_protect   = (w->flags & S40_PSYCHO_FLAG_MS_CLIP_PROTECT) != 0u;
+    scfg.clip_protect   = (w->flags & PHON_PSYCHO_FLAG_MS_CLIP_PROTECT) != 0u;
     (void)s40_spatial_init(&out->spatial, sr, &scfg);
 
     s40_tube_cfg_t tcfg;
@@ -291,7 +291,7 @@ static void audio_copy_coeffs_preserve_state(const s40_fx_coeff_slot_t *s,
     }
 
     /* 1. Loudness: if silent & turning ON, reset clean; if live, preserve DF2T delays */
-    if ((s->flags & S40_PSYCHO_FLAG_LOUDNESS_EN) != 0u) {
+    if ((s->flags & PHON_PSYCHO_FLAG_LOUDNESS_EN) != 0u) {
         if (g_audio.mix_cur[S40_FX_MOD_LOUDNESS] <= 0.0f) {
             g_audio.loud          = s->loud;
             g_audio.loud.gain_cur = s->loud.gain_target;
@@ -308,7 +308,7 @@ static void audio_copy_coeffs_preserve_state(const s40_fx_coeff_slot_t *s,
     }
 
     /* 2. Spatial BS2B + M/S: preserve 1-pole & smooth limiter states while live */
-    if ((s->flags & S40_PSYCHO_FLAG_SPATIAL_MS_EN) != 0u) {
+    if ((s->flags & PHON_PSYCHO_FLAG_SPATIAL_MS_EN) != 0u) {
         if (g_audio.mix_cur[S40_FX_MOD_SPATIAL] <= 0.0f) {
             g_audio.spatial = s->spatial;
         } else {
@@ -324,7 +324,7 @@ static void audio_copy_coeffs_preserve_state(const s40_fx_coeff_slot_t *s,
     }
 
     /* 3. Warm Tube: preserve DC & LP states while live */
-    if ((s->flags & S40_PSYCHO_FLAG_TUBE_EN) != 0u) {
+    if ((s->flags & PHON_PSYCHO_FLAG_TUBE_EN) != 0u) {
         if (g_audio.mix_cur[S40_FX_MOD_TUBE] <= 0.0f) {
             g_audio.tube = s->tube;
         } else {
@@ -339,7 +339,7 @@ static void audio_copy_coeffs_preserve_state(const s40_fx_coeff_slot_t *s,
     }
 
     /* 4. Psycho-Bass: preserve DF2T states while live */
-    if ((s->flags & S40_PSYCHO_FLAG_PBASS_EN) != 0u) {
+    if ((s->flags & PHON_PSYCHO_FLAG_PBASS_EN) != 0u) {
         if (g_audio.mix_cur[S40_FX_MOD_PBASS] <= 0.0f) {
             g_audio.pbass = s->pbass;
         } else {
@@ -846,7 +846,7 @@ void s40_br50_fx_init(void)
     g_audio.sample_rate_hz = 48000u;
 
     const s40_psycho_wire_cfg_t def = {
-        .flags                 = S40_PSYCHO_FLAG_LOUD_HEADROOM | S40_PSYCHO_FLAG_MS_CLIP_PROTECT,
+        .flags                 = PHON_PSYCHO_FLAG_LOUD_HEADROOM | PHON_PSYCHO_FLAG_MS_CLIP_PROTECT,
         .loud_ref_spl          = 80u,
         .loud_strength_pct     = 100u,
         .bs2b_preset           = 0u,
@@ -859,7 +859,7 @@ void s40_br50_fx_init(void)
         .pbass_cutoff_hz       = 85u,
         .pbass_blend_pct       = 35u,
         .pbass_drive_x10       = 10u,
-        .loud_vol_override_pct = S40_PSYCHO_VOL_FOLLOW_A2DP,
+        .loud_vol_override_pct = PHON_PSYCHO_VOL_FOLLOW_A2DP,
     };
     g_writer_psycho       = def;
     g_writer_sr           = 48000u;
@@ -949,8 +949,8 @@ void s40_br50_fx_notify_volume_pct(uint8_t vol_pct)
     }
     g_writer_a2dp_vol_pct = vol_pct;
     g_writer_vol_hint     = vol_pct;
-    if ((g_writer_psycho.flags & S40_PSYCHO_FLAG_LOUDNESS_EN) != 0u &&
-        g_writer_psycho.loud_vol_override_pct == S40_PSYCHO_VOL_FOLLOW_A2DP) {
+    if ((g_writer_psycho.flags & PHON_PSYCHO_FLAG_LOUDNESS_EN) != 0u &&
+        g_writer_psycho.loud_vol_override_pct == PHON_PSYCHO_VOL_FOLLOW_A2DP) {
         writer_publish_psycho_locked();
     }
     os_mutex_post(&g_writer_mutex);

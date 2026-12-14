@@ -2,7 +2,7 @@
 #define SDK_CONFIG_H
 
 /*
- * Clean-Slate JieLi br50 SDK Configuration Header for Haylou S40 (JL7083F6)
+ * Clean-Slate JieLi br50 SDK Configuration Header for Phon S40 (JL7083F6)
  * Pure preprocessor constants (zero <stdbool.h> include) so SDK C/ASM sources
  * compile cleanly with zero TWS, zero RCSP, zero SPP, and differential DAC.
  */
@@ -21,7 +21,7 @@
 #define TCFG_TEST_BOX_ENABLE                    0
 #define TCFG_ANC_BOX_ENABLE                     0
 
-/* Haylou S40 uses an external battery charger IC (PC04 status); internal VPWR/LDOIN is NC */
+/* Phon S40 uses an external battery charger IC (PC04 status); internal VPWR/LDOIN is NC */
 #define TCFG_CHARGE_ENABLE                      0
 #define TCFG_CHARGE_POWERON_ENABLE              0
 #define TCFG_CHARGE_OFF_POWERON_EN              0

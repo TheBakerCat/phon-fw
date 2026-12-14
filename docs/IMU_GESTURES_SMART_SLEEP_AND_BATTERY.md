@@ -14,7 +14,7 @@
 
 ### 1.1 On-Chip 4-Stage Sensing & Compensation Pipeline (`services/src/battery.c`)
 
-Haylou S40 (`JL7083F6`) has no external I2C fuel-gauge IC, and stock firmware (`v1.0.3.0`) artificially quantized reporting into coarse `10%` jumps. `s40-firmware` unlocks smooth, monotonic **`1%` (`0..100%`) + millivolt (`mV`)** telemetry:
+Phon S40 (`JL7083F6`) has no external I2C fuel-gauge IC, and stock firmware (`v1.0.3.0`) artificially quantized reporting into coarse `10%` jumps. `phon-fw` unlocks smooth, monotonic **`1%` (`0..100%`) + millivolt (`mV`)** telemetry:
 
 1. **Ratiometric Bandgap SARADC + 8-Sample Trimmed Mean**:
    - Samples `10-bit` `AD_CH_PMU_VBAT` (`1/4 * VBAT`) against internal eFuse-trimmed `MBG08` (`800 mV`) reference every `1,000 ms`, discarding `min` and `max` outliers across an 8-sample window to reject `3-DH5` / `LE 2M` RF burst droop.
@@ -35,7 +35,7 @@ Haylou S40 (`JL7083F6`) has no external I2C fuel-gauge IC, and stock firmware (`
 On every `1%` change or `VBUS` plug/unplug transition, `s40_battery_feed_adc_sample()` pushes simultaneously to:
 1. **Standard BLE Battery Service (`0x180F` / `0x2A19`)**: Powers OS-native Bluetooth battery widgets on Android, iOS/iPadOS, macOS, Windows 11, and GNOME/KDE automatically (even when our companion app is not installed or closed!).
 2. **Classic HFP HF Indicator (`AT+BIEV=2,<0..100>`)**: Updates phone status-bar headset battery icons during Classic BT sessions.
-3. **Custom GATT `GET_DEVICE_STATE (0x01)` & `0003` `S40_EVT_BATTERY_CHANGED (0x02)`**:
+3. **Custom GATT `GET_DEVICE_STATE (0x01)` & `0003` `PHON_EVT_BATTERY_CHANGED (0x02)`**:
    - Delivers `[0x02, pct:u8, terminal_mv:u16_le, charging_flags:u8]` where:
      - `bit0 (0x01)`: Actively charging (`vbus_present && !full_latched`)
      - `bit1 (0x02)`: USB-C `VBUS` 5V present
@@ -43,7 +43,7 @@ On every `1%` change or `VBUS` plug/unplug transition, `s40_battery_feed_adc_sam
 
 ### 1.3 Client-Side Remaining Runtime & Discharge-Rate Estimator
 
-Because `s40-firmware` reports `1%` granularity plus exact `audio_mode` and `anc_mode`:
+Because `phon-fw` reports `1%` granularity plus exact `audio_mode` and `anc_mode`:
 1. **Instantaneous Prior Model (0 Seconds After Connect)**:
    - Seed estimated playtime immediately from `battery_pct` using S40's nominal cell capacity (`C_nom ≈ 600 mAh`) divided by active mode current:
      - `AAC / LC3 + ANC Off` (`~16 mA`) → `~37.5 hr` at `100%` (`~22.5 min / 1%`)
@@ -76,11 +76,11 @@ Because `s40-firmware` reports `1%` granularity plus exact `audio_mode` and `anc
 > **Why Tier 3 Drops BLE — And Why Apps Must Not Treat It as a Crash**:
 > Keeping a connectable BLE slave link or advertising beacon alive continuously draws `~120–250 µA`. Dropping into Tier 3 `soft_poweroff` shuts off the `2.4 GHz` RF synthesizer completely while `P11` watches the `ICM-42607-P` at **`~16–22 µA`** (`10x` lower standby drain!). Consequently, when `S40_A` enters Tier 3 after sitting untouched on a desk for `30` minutes, the host OS reports a BLE disconnect (`GATT_CONN_TIMEOUT 0x08` or `HCI_ERR_REMOTE_USER_TERM 0x13`).
 
-Implement this 3-step UX state machine in `HuyloViewModel.kt`, `HuyloDeviceStore.swift`, and `core_controller.cpp`:
+Implement this 3-step UX state machine in `PhonViewModel.kt`, `PhonDeviceStore.swift`, and `core_controller.cpp`:
 
 1. **Classify the Disconnect**:
    - Transition UI state to **`ConnectionUiState::SleepingWakeOnPickup`** (instead of `Disconnected / Error`) whenever BLE disconnects *unexpectedly* AND **any** of the following held prior to disconnect:
-     - Firmware pushed `S40_EVT_SLEEP_TIER_CHANGED (0x06)` with `tier >= 2`, **OR**
+     - Firmware pushed `PHON_EVT_SLEEP_TIER_CHANGED (0x06)` with `tier >= 2`, **OR**
      - Last polled `GET_DEVICE_STATE.sleep_tier` was `S40_PWR_LAYFLAT_STANDBY (2)` (or `LIGHT_IDLE (1)` with `active_codec == S40_CODEC_IDLE (0)` for `>= idle_to_standby_sec`).
 2. **Render a Calm, Informative Standby Card (Zero Red Error Banners)**:
    - Hero status badge: **"Sleeping · Wake on Pickup"** (moon/sensor icon, muted accent color).
@@ -89,11 +89,11 @@ Implement this 3-step UX state machine in `HuyloViewModel.kt`, `HuyloDeviceStore
 3. **Zero-Battery Background Auto-Reconnect on Physical Pickup (`< 1.5 s` End-to-End)**:
    - **iOS / macOS (`CoreBluetooth`)**: Immediately call `centralManager.connect(peripheral, options: nil)` upon entering `SleepingWakeOnPickup`. In `CoreBluetooth`, a pending `connect()` call **never times out and consumes zero app CPU/radio** — the OS Bluetooth controller wakes the app and fires `didConnect` the instant `S40_A` boots from `P11` `WOM` pickup (`<= 500 ms`) and starts advertising `...0001`!
    - **Android**: Keep a passive `connectGatt(context, /* autoConnect = */ true, gattCallback, TRANSPORT_LE)` request open (alongside the `ACTION_ACL_CONNECTED` BroadcastReceiver already in `BluetoothTransportManager.kt`).
-   - Upon reconnect, firmware also fires `S40_EVT_GESTURE_DETECTED` `[0x01, S40_GESTURE_PICKUP (4)]` if pickup reporting is enabled.
+   - Upon reconnect, firmware also fires `PHON_EVT_GESTURE_DETECTED` `[0x01, S40_GESTURE_PICKUP (4)]` if pickup reporting is enabled.
 
-### 2.3 Recommended UI Presets for `S40_OP_SLEEP_AND_GESTURE_CFG (0x20)`
+### 2.3 Recommended UI Presets for `PHON_OP_SLEEP_AND_GESTURE_CFG (0x20)`
 
-Recall that `s40_sleep_set_config()` requires **`idle_to_standby_sec >= 1`, `layflat_to_deep_sec >= 1`, and `wom_threshold_mg >= 1`** (`0` returns `S40_GATT_STATUS_ERR_INVALID_ARG = 0x06`!). Expose friendly presets alongside custom sliders:
+Recall that `s40_sleep_set_config()` requires **`idle_to_standby_sec >= 1`, `layflat_to_deep_sec >= 1`, and `wom_threshold_mg >= 1`** (`0` returns `PHON_GATT_STATUS_ERR_INVALID_ARG = 0x06`!). Expose friendly presets alongside custom sliders:
 
 | Preset Name | `idle_to_standby_sec` (`u16_le`) | `layflat_to_deep_sec` (`u16_le`) | `wom_threshold_mg` (`u8`) | Target User Scenario |
 | :--- | :---: | :---: | :---: | :--- |
@@ -108,7 +108,7 @@ Recall that `s40_sleep_set_config()` requires **`idle_to_standby_sec >= 1`, `lay
 
 ### 3.1 Deterministic Gesture Classifier Physics (`dsp/src/head_gestures.c`)
 
-`s40-firmware` replaces JieLi's closed `SomatosensoryControl.a` with an open C11 classifier operating at `0.5 ms` internal timing precision in S40's earcup frame:
+`phon-fw` replaces JieLi's closed `SomatosensoryControl.a` with an open C11 classifier operating at `0.5 ms` internal timing precision in S40's earcup frame:
 
 | `s40_gesture_t` | Wire ID | Enable Bit (`gestures_mask`) | Physical Motion & Veto Rules (`600 ms` Refractory Cooldown) | IMU Power Impact |
 | :--- | :---: | :---: | :--- | :--- |
@@ -120,7 +120,7 @@ Recall that `s40_sleep_set_config()` requires **`idle_to_standby_sec >= 1`, `lay
 ### 3.2 Interactive Gesture Training UX & Host Action Mapping
 
 1. **Live Gesture Test & Calibration Card (`GestureSettingsView.swift` / `ControlScreen.kt`)**:
-   - Include an interactive **"Try Gestures Live"** card that listens to `0003` **`S40_EVT_GESTURE_DETECTED` (`0x01`, payload `[0x01, gesture_id]`)**.
+   - Include an interactive **"Try Gestures Live"** card that listens to `0003` **`PHON_EVT_GESTURE_DETECTED` (`0x01`, payload `[0x01, gesture_id]`)**.
    - When `gesture_id` (`1 = Nod`, `2 = Shake`, `3 = Double-Tap`) arrives:
      - Trigger tactile haptic feedback (`UIImpactFeedbackGenerator(.medium)` on iOS, `HapticFeedbackConstants.CONFIRM` on Android) + a 3D animated head/earcup ring pulse showing the exact recognized gesture!
      - Coaching copy for users:
@@ -128,7 +128,7 @@ Recall that `s40_sleep_set_config()` requires **`idle_to_standby_sec >= 1`, `lay
        - *Shake*: "Turn left-right-left smoothly (single look-turns are ignored so you can look around freely)."
        - *Shell Double-Tap*: "Tap the center of the right outer earcup twice crisply with one fingertip."
 2. **Action Mapping Architecture**:
-   - Because `s40-firmware` emits every detected gesture on `0003` (`S40_EVT_GESTURE_DETECTED`), companion apps can bind user-customizable actions per context:
+   - Because `phon-fw` emits every detected gesture on `0003` (`PHON_EVT_GESTURE_DETECTED`), companion apps can bind user-customizable actions per context:
      - **Incoming Call / Notification Context**: `Nod (1)` → *Answer Call / Read Notification*; `Shake (2)` → *Reject / Dismiss Call* (`TelecomManager.acceptRingingCall()` on Android; HFP `ATA`/`AT+CHUP` on firmware).
      - **Media Playback Context**: `Double-Tap (3)` → *Play / Pause*, *Next Track*, *Cycle ANC Mode* (`SET_ANC_MODE 0x02`), or *Spoken Battery Readout*.
    - When the user disables all three active gestures (`gestures_mask = 0x08` Pickup-only or `0x00`), firmware automatically drops Tier 0 IMU from `100/400 Hz` 6-axis Gyro+Accel (`~0.55 mA`) down to `12.5 Hz` Gyro-OFF LP Accel (`~9.5 µA`), saving `~0.54 mA` continuously during music playback!

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Pure-Python Native Firmware Packer, Verifier & 2 MB NOR Dump Merger for Haylou S40.
+"""Pure-Python Native Firmware Packer, Verifier & 2 MB NOR Dump Merger for Phon S40.
 
 Target SoC: JieLi JL7083F6 (JL708N / br50), 2 MB internal SPI NOR, chip_key = 0x3496.
 
 Capabilities:
 1. Packs custom `app.bin` + `stream.bin` + S40 board assets into:
-   - `s40_custom.ufw`: 13-entry Dual-Bank JLUFW v4 container (`flash.bin` 4 KB aligned +
+   - `phon_s40.ufw`: 13-entry Dual-Bank JLUFW v4 container (`flash.bin` 4 KB aligned +
      `flash2.bin` 256 B aligned), preserving factory `ANCIF` (0x1FE000) & `ANCIF1` (0x1FE100)
      by default (`type = 0x00`).
-   - `s40_custom.s40ota`: Signed raw passive-bank OTA image (`128 B` manifest header +
+   - `phon_s40.phonota`: Signed raw passive-bank OTA image (`128 B` manifest header +
      `raw_flash[0x1020 : 0x1020 + el]` ciphertext, `CRC16-XMODEM`, `SHA-256`, and
      deterministic RFC 6979 NIST P-256 ECDSA signature).
 2. Supports `--from-flash-dump <dump_2mb.bin>`:
@@ -17,8 +17,7 @@ Capabilities:
    - Emits a merged 2 MB NOR image (`--output-merged-dump`) updating Bank 1/2 while
      keeping `VM` (`0x1F5000`), `BTIF` (`0x1FD000`), `ANCIF`/`ANCIF1` (`0x1FE000`), and
      `key_mac` (`0x1FF000`) 100% untouched, with strict Zero-PII MAC redaction in logs.
-3. Built-in bit-exact round-trip verifier (`--verify` / `--verify-ota`) plus automatic
-   delegation to `../tools/verify_s40_ufw.py` when verifying stock-layout UFW images.
+3. Self-contained bit-exact round-trip verifier (`--verify` / `--verify-ota`).
 """
 
 from __future__ import annotations
@@ -27,8 +26,8 @@ import argparse
 import binascii
 import hashlib
 import hmac
+import os
 import re
-import subprocess
 import struct
 import sys
 from dataclasses import dataclass
@@ -36,52 +35,52 @@ from pathlib import Path
 
 FW_ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_ROOT = FW_ROOT.parent
-DEFAULT_BASE_UFW = WORKSPACE_ROOT / "firmware/S40/v1.0.3.0/update_s40_1030.ufw"
-DEFAULT_STREAM_BIN = FW_ROOT / "assets/stream.bin"
-DEFAULT_SDK_P11_CANDIDATES = (
-    Path("/sdk/cpu/br50/tools/p11_code.bin"),
-    WORKSPACE_ROOT.parent.parent / "git-repos/jieli-gitlab/ai_test/jl708n/SDK/cpu/br50/tools/p11_code.bin",
+DEFAULT_BASE_UFW = Path(
+    os.environ.get("PHON_BASE_UFW")
+    or str(WORKSPACE_ROOT / "_archive/firmware/S40/v1.0.3.0/update_s40_1030.ufw")
 )
-EXTERNAL_VERIFY_SCRIPT = WORKSPACE_ROOT / "tools/verify_s40_ufw.py"
+DEFAULT_STREAM_BIN = FW_ROOT / "assets/stream.bin"
 
 
 def find_default_sdk_p11_bin() -> Path | None:
-    for cand in DEFAULT_SDK_P11_CANDIDATES:
+    cands: list[Path] = []
+    for env_key in ("JIELI_BR50_SDK_DIR", "JIELI_SDK_ROOT"):
+        env_val = os.environ.get(env_key)
+        if env_val:
+            cands.append(Path(env_val) / "cpu/br50/tools/p11_code.bin")
+    cands.extend([
+        Path("/sdk/cpu/br50/tools/p11_code.bin"),
+        WORKSPACE_ROOT.parent.parent / "git-repos/jieli-gitlab/ai_test/jl708n/SDK/cpu/br50/tools/p11_code.bin",
+    ])
+    for cand in cands:
         if cand.is_file():
             return cand
     return None
 
-# Import reference primitives from huylo-lib/tools/verify_s40_ufw.py if present
-if EXTERNAL_VERIFY_SCRIPT.is_file():
-    sys.path.insert(0, str(EXTERNAL_VERIFY_SCRIPT.parent))
-    from verify_s40_ufw import (  # type: ignore[import-not-found]
-        derive_chip_key_from_tail,
-        jl_crypt as _ref_jl_crypt,
-    )
-else:
 
-    def _ref_jl_crypt(data: bytes, key: int = 0xFFFF) -> bytes:
-        out = bytearray(len(data))
-        k = key & 0xFFFF
-        for i, b in enumerate(data):
-            out[i] = b ^ (k & 0xFF)
-            k = ((k << 1) ^ (0x1021 if (k & 0x8000) else 0)) & 0xFFFF
-        return bytes(out)
+def _ref_jl_crypt(data: bytes, key: int = 0xFFFF) -> bytes:
+    out = bytearray(len(data))
+    k = key & 0xFFFF
+    for i, b in enumerate(data):
+        out[i] = b ^ (k & 0xFF)
+        k = ((k << 1) ^ (0x1021 if (k & 0x8000) else 0)) & 0xFFFF
+    return bytes(out)
 
-    def derive_chip_key_from_tail(tail_32: bytes) -> int:
-        assert len(tail_32) >= 32
-        s = sum(tail_32[0:16]) & 0xFFFFFFFF
-        low = s & 0xFF
-        thr = 0xAA if low > 0xDF else (0x55 if low < 0x11 else low)
-        res = 0
-        for i in range(16):
-            if thr > (tail_32[i] ^ tail_32[31 - i]):
-                res |= 1 << (15 - i)
-        return res & 0xFFFF
+
+def derive_chip_key_from_tail(tail_32: bytes) -> int:
+    assert len(tail_32) >= 32
+    s = sum(tail_32[0:16]) & 0xFFFFFFFF
+    low = s & 0xFF
+    thr = 0xAA if low > 0xDF else (0x55 if low < 0x11 else low)
+    res = 0
+    for i in range(16):
+        if thr > (tail_32[i] ^ tail_32[31 - i]):
+            res |= 1 << (15 - i)
+    return res & 0xFFFF
 
 
 def crc16_xmodem(data: bytes, init: int = 0) -> int:
-    """C-accelerated CRC-16/XMODEM (poly=0x1021, bit-exact with verify_s40_ufw.py)."""
+    """C-accelerated CRC-16/XMODEM (poly=0x1021)."""
     return binascii.crc_hqx(data, init & 0xFFFF)
 
 
@@ -112,7 +111,7 @@ def jl_sector_crypt(data: bytes, chip_key: int, base_addr: int = 0) -> bytes:
 
 
 # =============================================================================
-# Constants & Haylou S40 2 MB SPI NOR Geometry
+# Constants & Phon S40 2 MB SPI NOR Geometry
 # =============================================================================
 S40_CHIP_KEY = 0x3496
 S40_FLASH_SIZE = 0x200000  # 2,097,152 B
@@ -137,10 +136,10 @@ S40_KEY_MAC_LEN = 0x001000
 STOCK_BANK_EL = 0x0EB594
 FLASH_BURNER_TRAILER = bytes.fromhex("5f7869b1ae00ffff")
 
-# .s40ota 128-byte Signed OTA Container Header
-S40OTA_MAGIC = b"S40OTA\x01\x00"
-S40OTA_HW_ID = 0x00004A4C3730384E  # "JL708N"
-S40OTA_HEADER_SIZE = 128
+# .phonota 128-byte Signed OTA Container Header
+PHONOTA_MAGIC = b"PHONOTA\x01"
+PHONOTA_HW_ID = 0x00004A4C3730384E  # "JL708N"
+PHONOTA_HEADER_SIZE = 128
 
 # Published RFC 6979 §A.2.5 test scalar for standalone packer tests.
 # Target firmware trusts only the key explicitly provisioned at build time.
@@ -765,16 +764,16 @@ def verify_ufw_container(ufw: bytes, expected_preserve_ancif: bool | None = None
 
 
 # =============================================================================
-# .s40ota Signed BLE GATT OTA Image Builder & Verifier
+# .phonota Signed BLE GATT OTA Image Builder & Verifier
 # =============================================================================
-def build_s40ota_image(
+def build_phonota_image(
     plain_bank: bytes,
     enc_bank: bytes,
     priv_scalar: int,
     fw_version: int = 0x00010000,
     chip_key: int = S40_CHIP_KEY,
 ) -> bytes:
-    """Build `.s40ota`: 128-byte signed manifest + `raw_flash[0x1020 : 0x1020 + el]`."""
+    """Build `.phonota`: 128-byte signed manifest + `raw_flash[0x1020 : 0x1020 + el]`."""
     assert len(plain_bank) == len(enc_bank)
     el = len(enc_bank)
     if el > S40_BANK_MAX_EL:
@@ -785,13 +784,13 @@ def build_s40ota_image(
     sha256_digest = hashlib.sha256(enc_bank).digest()
     ecdsa_sig = ecdsa_p256_sign_digest(priv_scalar, sha256_digest)
 
-    hdr = bytearray(S40OTA_HEADER_SIZE)
-    hdr[0x00:0x08] = S40OTA_MAGIC
+    hdr = bytearray(PHONOTA_HEADER_SIZE)
+    hdr[0x00:0x08] = PHONOTA_MAGIC
     struct.pack_into(
         "<QIIHHHH",
         hdr,
         0x08,
-        S40OTA_HW_ID,
+        PHONOTA_HW_ID,
         fw_version & 0xFFFFFFFF,
         el,
         ecrc,
@@ -806,36 +805,36 @@ def build_s40ota_image(
     return bytes(hdr) + enc_bank
 
 
-def verify_s40ota_image(ota_bytes: bytes, pubkey_xy64: bytes) -> dict[str, int | str]:
-    """Verify `.s40ota` header CRC, payload length, CRC16, SHA-256, and ECDSA P-256 signature."""
-    if len(ota_bytes) <= S40OTA_HEADER_SIZE:
-        raise ValueError("Truncated .s40ota container")
-    hdr = ota_bytes[:S40OTA_HEADER_SIZE]
-    payload = ota_bytes[S40OTA_HEADER_SIZE:]
-    if hdr[0x00:0x08] != S40OTA_MAGIC:
-        raise ValueError("Invalid .s40ota magic")
+def verify_phonota_image(ota_bytes: bytes, pubkey_xy64: bytes) -> dict[str, int | str]:
+    """Verify `.phonota` header CRC, payload length, CRC16, SHA-256, and ECDSA P-256 signature."""
+    if len(ota_bytes) <= PHONOTA_HEADER_SIZE:
+        raise ValueError("Truncated .phonota container")
+    hdr = ota_bytes[:PHONOTA_HEADER_SIZE]
+    payload = ota_bytes[PHONOTA_HEADER_SIZE:]
+    if hdr[0x00:0x08] != PHONOTA_MAGIC:
+        raise ValueError("Invalid .phonota magic")
     hw_id, fw_ver, el, ecrc, ed, chip_key, hdr_crc = struct.unpack_from("<QIIHHHH", hdr, 0x08)
-    if hw_id != S40OTA_HW_ID:
-        raise ValueError(f"Unexpected .s40ota hw_id 0x{hw_id:016x}")
+    if hw_id != PHONOTA_HW_ID:
+        raise ValueError(f"Unexpected .phonota hw_id 0x{hw_id:016x}")
     if hdr_crc != crc16_xmodem(hdr[0x00:0x1E]):
-        raise ValueError(".s40ota header CRC16 mismatch")
+        raise ValueError(".phonota header CRC16 mismatch")
     if el != len(payload) or el > S40_BANK_MAX_EL:
-        raise ValueError(f".s40ota payload length mismatch ({el} != {len(payload)})")
+        raise ValueError(f".phonota payload length mismatch ({el} != {len(payload)})")
     if crc16_xmodem(payload) != ecrc:
-        raise ValueError(".s40ota ciphertext CRC16 (ecrc) mismatch")
+        raise ValueError(".phonota ciphertext CRC16 (ecrc) mismatch")
 
     plain_bank = jl_sector_crypt(payload, chip_key, base_addr=0)
     if crc16_xmodem(plain_bank) != ed:
-        raise ValueError(".s40ota plaintext CRC16 (ed) mismatch")
+        raise ValueError(".phonota plaintext CRC16 (ed) mismatch")
 
     expected_sha256 = hdr[0x20:0x40]
     actual_sha256 = hashlib.sha256(payload).digest()
     if actual_sha256 != expected_sha256:
-        raise ValueError(".s40ota SHA-256 digest mismatch")
+        raise ValueError(".phonota SHA-256 digest mismatch")
 
     sig64 = hdr[0x40:0x80]
     if not ecdsa_p256_verify_digest(pubkey_xy64, actual_sha256, sig64):
-        raise ValueError(".s40ota ECDSA P-256 signature verification FAILED")
+        raise ValueError(".phonota ECDSA P-256 signature verification FAILED")
 
     return {
         "fw_version": fw_ver,
@@ -863,7 +862,7 @@ class FlashDumpInfo:
 
 def recover_chip_key_from_bank(enc_first_32: bytes, enc_bank: bytes, expected_ed: int) -> int:
     """Recover or confirm `chip_key` directly from encrypted `app_area_head` (`bank+0x00`)."""
-    # Fast-path check for Haylou S40's known chip_key = 0x3496
+    # Fast-path check for Phon S40's known chip_key = 0x3496
     for cand in (S40_CHIP_KEY,):
         dec0 = jl_crypt(enc_first_32, cand)
         if dec0[16:30] == b"app_area_head\x00" and struct.unpack_from("<H", dec0, 0)[0] == crc16_xmodem(
@@ -997,7 +996,7 @@ def parse_version_u32(ver_str: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Haylou S40 (JL7083F6 / br50) Native Python Firmware Packer & NOR Dump Merger."
+        description="Phon S40 (JL7083F6 / br50) Native Python Firmware Packer & NOR Dump Merger."
     )
     parser.add_argument("--base-ufw", type=Path, default=DEFAULT_BASE_UFW, help="Read-only base .ufw template")
     parser.add_argument("--app-bin", type=Path, default=None, help="Compiled custom app.bin (defaults to template if omitted)")
@@ -1006,7 +1005,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--p11-bin", type=Path, default=None, help="Optional custom p11_code.bin override")
     parser.add_argument("--output-dir", type=Path, default=FW_ROOT / "build-fw", help="Output directory for packed images")
     parser.add_argument("--output-ufw", type=Path, default=None, help="Explicit output path for .ufw")
-    parser.add_argument("--output-ota", type=Path, default=None, help="Explicit output path for .s40ota")
+    parser.add_argument("--output-ota", type=Path, default=None, help="Explicit output path for .phonota")
     parser.add_argument("--fw-version", type=str, default="1.0.0", help="Semantic firmware version (e.g. 1.0.0)")
     signing = parser.add_mutually_exclusive_group()
     signing.add_argument("--signing-key-hex", help="32-byte hex ECDSA P-256 private scalar")
@@ -1016,7 +1015,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-merged-dump", type=Path, default=None, help="Output path for merged 2 MB NOR flash image")
     parser.add_argument("--merge-target-bank", type=int, choices=(1, 2), default=1, help="Target bank (1 or 2) when merging into 2 MB dump")
     parser.add_argument("--verify", type=Path, default=None, help="Verify an existing .ufw image and exit")
-    parser.add_argument("--verify-ota", type=Path, default=None, help="Verify an existing .s40ota image and exit")
+    parser.add_argument("--verify-ota", type=Path, default=None, help="Verify an existing .phonota image and exit")
     parser.add_argument("--print-pubkey", action="store_true", help="Print 64-byte ECDSA P-256 public key (X||Y hex) and exit")
     parser.add_argument("--write-public-key-header", type=Path, help="Write a C header with the explicitly configured public key and exit")
     args = parser.parse_args(argv)
@@ -1065,9 +1064,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.verify_ota is not None:
         ota_data = args.verify_ota.read_bytes()
-        info = verify_s40ota_image(ota_data, pubkey_xy)
+        info = verify_phonota_image(ota_data, pubkey_xy)
         print(
-            f"VERIFY S40OTA OK: {args.verify_ota.name} (image_size=0x{int(info['image_size']):06x}, "
+            f"VERIFY PHONOTA OK: {args.verify_ota.name} (image_size=0x{int(info['image_size']):06x}, "
             f"ecrc=0x{int(info['ecrc']):04x}, sha256={info['sha256']})"
         )
         return 0
@@ -1131,33 +1130,24 @@ def main(argv: list[str] | None = None) -> int:
     ufw_stats = verify_ufw_container(ufw_out_bytes, expected_preserve_ancif=preserve_ancif)
 
     fw_ver_u32 = parse_version_u32(args.fw_version)
-    ota_out_bytes = build_s40ota_image(
+    ota_out_bytes = build_phonota_image(
         plain_bank=plain_bank,
         enc_bank=enc_bank,
         priv_scalar=priv_scalar,
         fw_version=fw_ver_u32,
         chip_key=tmpl.chip_key,
     )
-    ota_stats = verify_s40ota_image(ota_out_bytes, pubkey_xy)
+    ota_stats = verify_phonota_image(ota_out_bytes, pubkey_xy)
 
     out_dir = args.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_ufw_path = args.output_ufw if args.output_ufw is not None else (out_dir / "s40_custom.ufw")
-    out_ota_path = args.output_ota if args.output_ota is not None else (out_dir / "s40_custom.s40ota")
+    out_ufw_path = args.output_ufw if args.output_ufw is not None else (out_dir / "phon_s40.ufw")
+    out_ota_path = args.output_ota if args.output_ota is not None else (out_dir / "phon_s40.phonota")
     out_ufw_path.parent.mkdir(parents=True, exist_ok=True)
     out_ota_path.parent.mkdir(parents=True, exist_ok=True)
 
     out_ufw_path.write_bytes(ufw_out_bytes)
     out_ota_path.write_bytes(ota_out_bytes)
-
-    # Run external verify_s40_ufw.py automatically whenever bank layout matches v1.0.3.0 stock size
-    if (
-        EXTERNAL_VERIFY_SCRIPT.is_file()
-        and ufw_stats["bank_el"] == STOCK_BANK_EL
-        and args.app_bin is None
-        and (args.use_stock_stream or (args.stream_bin is None and not DEFAULT_STREAM_BIN.is_file()))
-    ):
-        subprocess.run([sys.executable, str(EXTERNAL_VERIFY_SCRIPT), str(out_ufw_path)], check=True)
 
     if dump_bytes is not None:
         merged_path = (
@@ -1179,11 +1169,11 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     print(
-        f"Packed UFW:    {out_ufw_path.name} ({len(ufw_out_bytes)} B, bank_el=0x{ufw_stats['bank_el']:06x}, "
+        f"Packed UFW:     {out_ufw_path.name} ({len(ufw_out_bytes)} B, bank_el=0x{ufw_stats['bank_el']:06x}, "
         f"preserve_ancif={preserve_ancif}, sha256={hashlib.sha256(ufw_out_bytes).hexdigest()[:16]}...)"
     )
     print(
-        f"Packed S40OTA: {out_ota_path.name} ({len(ota_out_bytes)} B, ecrc=0x{int(ota_stats['ecrc']):04x}, "
+        f"Packed PHONOTA: {out_ota_path.name} ({len(ota_out_bytes)} B, ecrc=0x{int(ota_stats['ecrc']):04x}, "
         f"P-256 sig verified)"
     )
     return 0

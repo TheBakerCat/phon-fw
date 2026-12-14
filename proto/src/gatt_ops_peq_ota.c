@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — GATT PEQ, OTA, DFU & Crash Handlers
+ * Phon S40 Firmware — GATT PEQ, OTA, DFU & Crash Handlers
  *
  * Implements opcodes 0x10..0x13 (64-band float PEQ) and 0x30..0x35 (Dual-Bank
  * OTA, XIP-safe rollback, MaskROM DFU, and 0x1F4000 crash readout).
@@ -29,62 +29,62 @@ static inline float rd_f32(const uint8_t *p, bool *out_finite)
     return val;
 }
 
-s40_gatt_status_t s40_op_peq_preamp(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_peq_preamp(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     (void)r; (void)rl;
-    if (plen != 8u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen != 8u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     bool fl = false, fr = false;
     float pl = rd_f32(&p[0], &fl), pr = rd_f32(&p[4], &fr);
     if (!fl || !fr || pl < -36.0f || pl > 18.0f || pr < -36.0f || pr > 18.0f ||
         s40_peq_set_preamp(pl, pr) != 0) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_peq_batch(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_peq_batch(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
-    if (plen < (1u + S40_GATT_PEQ_WIRE_BAND_BYTES)) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen < (1u + PHON_GATT_PEQ_WIRE_BAND_BYTES)) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     uint8_t cnt = p[0];
-    if (cnt == 0u || cnt > S40_GATT_PEQ_MAX_BATCH_PER_PACKET ||
-        plen != (uint16_t)(1u + (uint16_t)cnt * S40_GATT_PEQ_WIRE_BAND_BYTES)) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    if (cnt == 0u || cnt > PHON_GATT_PEQ_MAX_BATCH_PER_PACKET ||
+        plen != (uint16_t)(1u + (uint16_t)cnt * PHON_GATT_PEQ_WIRE_BAND_BYTES)) {
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     for (uint8_t i = 0u; i < cnt; i++) {
-        const uint8_t *b = &p[1u + (uint16_t)i * S40_GATT_PEQ_WIRE_BAND_BYTES];
+        const uint8_t *b = &p[1u + (uint16_t)i * PHON_GATT_PEQ_WIRE_BAND_BYTES];
         bool f1 = false, f2 = false, f3 = false;
         float fc = rd_f32(&b[4], &f1), q = rd_f32(&b[8], &f2), g = rd_f32(&b[12], &f3);
         if (b[0] >= S40_PEQ_MAX_BANDS || b[1] < 1u || b[1] > 3u || b[3] > 7u ||
             !f1 || !f2 || !f3 || fc < 5.0f || fc > 48000.0f ||
             q <= 0.02f || q > 40.0f || g < -40.0f || g > 40.0f) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         s40_peq_band_t band = { (b[2] != 0u) ? 1u : 0u, b[3], fc, q, g };
-        if (s40_peq_set_band(b[1], b[0], &band) != 0) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+        if (s40_peq_set_band(b[1], b[0], &band) != 0) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     }
     r[(*rl)++] = cnt;
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_peq_commit(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_peq_commit(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
-    if (plen != 0u && plen != 4u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen != 0u && plen != 4u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     uint32_t sr = (plen == 4u) ? s40_wire_rd_le32(&p[0]) : 0u;
     if (sr == 0u) { sr = s40_bt_audio_get_sample_rate_hz(); }
-    if (sr < 8000u || sr > 192000u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (sr < 8000u || sr > 192000u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     const int rc = s40_audio_router_sync_peq(sr);
-    if (rc == S40_ERR_ARG) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
-    if (rc == S40_ERR_BUSY) { return S40_GATT_STATUS_ERR_STATE; }
-    if (rc != S40_OK) { return S40_GATT_STATUS_ERR_HW_FAIL; }
+    if (rc == S40_ERR_ARG) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+    if (rc == S40_ERR_BUSY) { return PHON_GATT_STATUS_ERR_STATE; }
+    if (rc != S40_OK) { return PHON_GATT_STATUS_ERR_HW_FAIL; }
     s40_wire_wr_le32(&r[*rl], s40_peq_get_sample_rate()); *rl += 4u;
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
 extern void s40_studio_persist_driver_comp(bool enabled);
 
-s40_gatt_status_t s40_op_peq_comp(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_peq_comp(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
-    if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     const bool en = p[0] != 0u;
     if (s40_peq_is_studio_mode_active()) {
         const bool prev_base = s40_studio_get_driver_comp_enabled();
@@ -92,30 +92,30 @@ s40_gatt_status_t s40_op_peq_comp(const uint8_t *p, uint16_t plen, uint8_t *r, u
         const int rc = s40_audio_router_sync_peq(s40_peq_get_sample_rate());
         if (rc != S40_OK && rc != S40_ERR_NOSUP) {
             s40_studio_notify_driver_comp_changed(prev_base);
-            if (rc == S40_ERR_ARG) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
-            if (rc == S40_ERR_BUSY) { return S40_GATT_STATUS_ERR_STATE; }
-            return S40_GATT_STATUS_ERR_HW_FAIL;
+            if (rc == S40_ERR_ARG) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+            if (rc == S40_ERR_BUSY) { return PHON_GATT_STATUS_ERR_STATE; }
+            return PHON_GATT_STATUS_ERR_HW_FAIL;
         }
         s40_studio_persist_driver_comp(en);
         r[(*rl)++] = en ? 1u : 0u;
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
     const bool previous = s40_peq_get_driver_comp_enabled();
     if (en != previous) {
         if (s40_peq_set_driver_comp_enabled(en) != S40_OK) {
-            return S40_GATT_STATUS_ERR_INVALID_ARG;
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
         }
         const int rc = s40_audio_router_sync_peq(s40_peq_get_sample_rate());
         if (rc != S40_OK) {
             (void)s40_peq_set_driver_comp_enabled(previous);
-            if (rc == S40_ERR_ARG) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
-            if (rc == S40_ERR_BUSY) { return S40_GATT_STATUS_ERR_STATE; }
-            return S40_GATT_STATUS_ERR_HW_FAIL;
+            if (rc == S40_ERR_ARG) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+            if (rc == S40_ERR_BUSY) { return PHON_GATT_STATUS_ERR_STATE; }
+            return PHON_GATT_STATUS_ERR_HW_FAIL;
         }
         s40_studio_persist_driver_comp(en);
     }
     r[(*rl)++] = en ? 1u : 0u;
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
 /* A complete manifest stays immutable while app_core prepares the bank. */
@@ -124,22 +124,22 @@ static struct {
     bool opened;
     uint16_t length;
     uint8_t manifest[103];
-    volatile s40_gatt_status_t status;
-} g_prepare = { .status = S40_GATT_STATUS_ERR_STATE };
+    volatile phon_gatt_status_t status;
+} g_prepare = { .status = PHON_GATT_STATUS_ERR_STATE };
 
 bool s40_gatt_ota_is_busy(void)
 {
     bool active = false;
     s40_gatt_get_ota_progress(NULL, NULL, &active);
     return active ||
-           (g_prepare.status == S40_GATT_STATUS_PENDING) ||
+           (g_prepare.status == PHON_GATT_STATUS_PENDING) ||
            s40_ota_finalize_is_busy_irqsafe();
 }
 
 void s40_gatt_ota_prepare_reset(void)
 {
     memset(&g_prepare, 0, sizeof(g_prepare));
-    g_prepare.status = S40_GATT_STATUS_ERR_STATE;
+    g_prepare.status = PHON_GATT_STATUS_ERR_STATE;
 }
 
 void s40_gatt_ota_prepare_poll(void)
@@ -157,15 +157,15 @@ void s40_gatt_ota_prepare_poll(void)
     const bool has_sig = ((p[6] & 0x01u) != 0u) && g_prepare.length == sizeof(g_prepare.manifest);
     const int rc = s40_ota_begin(s40_wire_rd_le32(p), s40_wire_rd_le16(&p[4]),
                                  &p[7], has_sig ? &p[39] : NULL);
-    s40_gatt_status_t status = S40_GATT_STATUS_OK;
+    phon_gatt_status_t status = PHON_GATT_STATUS_OK;
     if (rc == S40_OK) {
         s40_ota_set_staged_writes(true);
     } else if (rc == S40_ERR_BUSY || rc == S40_ERR_STATE) {
-        status = S40_GATT_STATUS_ERR_STATE;
+        status = PHON_GATT_STATUS_ERR_STATE;
     } else if (rc == S40_ERR_IO) {
-        status = S40_GATT_STATUS_ERR_HW_FAIL;
+        status = PHON_GATT_STATUS_ERR_HW_FAIL;
     } else if (rc != S40_OK) {
-        status = S40_GATT_STATUS_ERR_INVALID_ARG;
+        status = PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     if (s40_hal_ota_job_lock()) {
         g_prepare.status = status;
@@ -173,130 +173,130 @@ void s40_gatt_ota_prepare_poll(void)
     }
 }
 
-s40_gatt_status_t s40_op_ota_begin(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_ota_begin(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     if (plen == 1u && p[0] == 0xABu) {
-        if (!s40_hal_ota_job_lock()) { return S40_GATT_STATUS_ERR_HW_FAIL; }
+        if (!s40_hal_ota_job_lock()) { return PHON_GATT_STATUS_ERR_HW_FAIL; }
         s40_gatt_ota_session_close();
         g_prepare.queued = false;
         g_prepare.opened = false;
         g_prepare.length = 0u;
-        g_prepare.status = S40_GATT_STATUS_ERR_STATE;
+        g_prepare.status = PHON_GATT_STATUS_ERR_STATE;
         s40_hal_ota_job_unlock();
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
     if (plen != 0u && plen != 39u && plen != sizeof(g_prepare.manifest)) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     if (plen != 0u && s40_ota_finalize_status() == S40_ERR_BUSY) {
-        return S40_GATT_STATUS_ERR_STATE;
+        return PHON_GATT_STATUS_ERR_STATE;
     }
-    if (!s40_hal_ota_job_lock()) { return S40_GATT_STATUS_ERR_HW_FAIL; }
+    if (!s40_hal_ota_job_lock()) { return PHON_GATT_STATUS_ERR_HW_FAIL; }
     if (plen != 0u) {
-        if (g_prepare.status == S40_GATT_STATUS_PENDING) {
+        if (g_prepare.status == PHON_GATT_STATUS_PENDING) {
             s40_hal_ota_job_unlock();
-            return S40_GATT_STATUS_ERR_STATE;
+            return PHON_GATT_STATUS_ERR_STATE;
         }
         s40_gatt_ota_session_close();
         memcpy(g_prepare.manifest, p, plen);
         g_prepare.length = plen;
         g_prepare.opened = false;
         g_prepare.queued = true;
-        g_prepare.status = S40_GATT_STATUS_PENDING;
-    } else if (g_prepare.status == S40_GATT_STATUS_OK && !g_prepare.opened) {
+        g_prepare.status = PHON_GATT_STATUS_PENDING;
+    } else if (g_prepare.status == PHON_GATT_STATUS_OK && !g_prepare.opened) {
         s40_gatt_ota_session_start(s40_wire_rd_le32(g_prepare.manifest));
         g_prepare.opened = true;
     }
-    const s40_gatt_status_t status = g_prepare.status;
+    const phon_gatt_status_t status = g_prepare.status;
     s40_hal_ota_job_unlock();
-    if (status != S40_GATT_STATUS_OK) { return status; }
+    if (status != PHON_GATT_STATUS_OK) { return status; }
 
-    s40_wire_wr_le16(&r[*rl], (uint16_t)S40_GATT_OTA_WINDOW_BYTES); *rl += 2u;
-    s40_wire_wr_le16(&r[*rl], (uint16_t)S40_GATT_OTA_MAX_CHUNK_BYTES); *rl += 2u;
-    return S40_GATT_STATUS_OK;
+    s40_wire_wr_le16(&r[*rl], (uint16_t)PHON_GATT_OTA_WINDOW_BYTES); *rl += 2u;
+    s40_wire_wr_le16(&r[*rl], (uint16_t)PHON_GATT_OTA_MAX_CHUNK_BYTES); *rl += 2u;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_ota_data(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_ota_data(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     uint32_t cur_off = 0u; bool active = false;
     s40_gatt_get_ota_progress(&cur_off, NULL, &active);
     if (plen <= 4u || !active || s40_wire_rd_le32(&p[0]) != cur_off) {
-        return S40_GATT_STATUS_ERR_STATE;
+        return PHON_GATT_STATUS_ERR_STATE;
     }
     const int rc = s40_gatt_handle_ota_stream(&p[4], (uint16_t)(plen - 4u));
     if (rc == S40_ERR_BUSY) {
-        return S40_GATT_STATUS_PENDING;
+        return PHON_GATT_STATUS_PENDING;
     }
     if (rc != 0) {
-        return S40_GATT_STATUS_ERR_HW_FAIL;
+        return PHON_GATT_STATUS_ERR_HW_FAIL;
     }
     s40_gatt_get_ota_progress(&cur_off, NULL, NULL);
     s40_wire_wr_le32(&r[*rl], cur_off); *rl += 4u;
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_ota_finalize(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_ota_finalize(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     (void)p;
-    if (plen != 0u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen != 0u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
     uint32_t rx_off = 0u, total = 0u; bool active = false;
     s40_gatt_get_ota_progress(&rx_off, &total, &active);
-    if (total == 0u || rx_off != total) { return S40_GATT_STATUS_ERR_STATE; }
+    if (total == 0u || rx_off != total) { return PHON_GATT_STATUS_ERR_STATE; }
     if (active) {
         s40_proto_kv_request_urgent_flush();
         const int rc = s40_ota_finalize_start();
         s40_gatt_ota_session_close();
-        return rc == S40_OK ? S40_GATT_STATUS_PENDING : S40_GATT_STATUS_ERR_HW_FAIL;
+        return rc == S40_OK ? PHON_GATT_STATUS_PENDING : PHON_GATT_STATUS_ERR_HW_FAIL;
     }
     const int rc = s40_ota_finalize_status();
-    if (rc == S40_ERR_BUSY) { return S40_GATT_STATUS_PENDING; }
-    if (rc == S40_ERR_STATE) { return S40_GATT_STATUS_ERR_STATE; }
-    if (rc != S40_OK) { return S40_GATT_STATUS_ERR_HW_FAIL; }
+    if (rc == S40_ERR_BUSY) { return PHON_GATT_STATUS_PENDING; }
+    if (rc == S40_ERR_STATE) { return PHON_GATT_STATUS_ERR_STATE; }
+    if (rc != S40_OK) { return PHON_GATT_STATUS_ERR_HW_FAIL; }
     s40_wire_wr_le32(&r[*rl], rx_off); *rl += 4u;
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_rollback(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_rollback(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     (void)r; (void)rl;
-    if (plen != 4u || s40_wire_rd_le32(&p[0]) != S40_OTA_ROLLBACK_MAGIC_LE) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    if (plen != 4u || s40_wire_rd_le32(&p[0]) != PHON_OTA_ROLLBACK_MAGIC_LE) {
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     s40_proto_kv_flush_now();
-    return (s40_ota_force_rollback() == 0) ? S40_GATT_STATUS_OK : S40_GATT_STATUS_ERR_STATE;
+    return (s40_ota_force_rollback() == 0) ? PHON_GATT_STATUS_OK : PHON_GATT_STATUS_ERR_STATE;
 }
 
-s40_gatt_status_t s40_op_dfu(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_dfu(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     (void)r; (void)rl;
-    if (plen != 4u || s40_wire_rd_le32(&p[0]) != S40_MASKROM_DFU_MAGIC_LE) {
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+    if (plen != 4u || s40_wire_rd_le32(&p[0]) != PHON_MASKROM_DFU_MAGIC_LE) {
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
     s40_proto_kv_flush_now();
     (void)s40_cues_play(S40_CUE_DFU_OR_OTA, true);
     s40_hal_pm_reboot_maskrom_dfu();
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
-s40_gatt_status_t s40_op_crash_dump(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_crash_dump(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
     if (plen == 1u) {
-        if (p[0] == S40_CRASH_CMD_CLEAR) {
+        if (p[0] == PHON_CRASH_CMD_CLEAR) {
             s40_crash_clear();
             s40_wire_wr_le16(&r[*rl], 0u); *rl += 2u;
             s40_wire_wr_le16(&r[*rl], 0u); *rl += 2u;
-            return S40_GATT_STATUS_OK;
+            return PHON_GATT_STATUS_OK;
         }
-        if (p[0] == S40_CRASH_CMD_MARK_READ) {
+        if (p[0] == PHON_CRASH_CMD_MARK_READ) {
             s40_crash_mark_read();
-            uint16_t total = (uint16_t)((uint32_t)s40_crash_slot_count() * (uint32_t)sizeof(s40_crash_record_t));
+            uint16_t total = (uint16_t)((uint32_t)s40_crash_slot_count() * (uint32_t)sizeof(phon_crash_record_t));
             s40_wire_wr_le16(&r[*rl], total); *rl += 2u;
             s40_wire_wr_le16(&r[*rl], 0u); *rl += 2u;
-            return S40_GATT_STATUS_OK;
+            return PHON_GATT_STATUS_OK;
         }
-        return S40_GATT_STATUS_ERR_INVALID_ARG;
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
     }
-    if (plen != 0u && plen != 4u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (plen != 0u && plen != 4u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
 
     uint16_t off = (plen == 4u) ? s40_wire_rd_le16(&p[0]) : 0u;
     uint16_t req = (plen == 4u) ? s40_wire_rd_le16(&p[2]) : 256u;
@@ -304,9 +304,9 @@ s40_gatt_status_t s40_op_crash_dump(const uint8_t *p, uint16_t plen, uint8_t *r,
         s40_crash_clear();
         s40_wire_wr_le16(&r[*rl], 0u); *rl += 2u;
         s40_wire_wr_le16(&r[*rl], 0u); *rl += 2u;
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
-    if (req > (S40_GATT_MAX_PAYLOAD - 5u)) { req = (uint16_t)(S40_GATT_MAX_PAYLOAD - 5u); }
+    if (req > (PHON_GATT_MAX_PAYLOAD - 5u)) { req = (uint16_t)(PHON_GATT_MAX_PAYLOAD - 5u); }
 
     uint32_t total_u32 = 0u;
     int got = s40_crash_read_all(&r[*rl + 4u], req, off, &total_u32);
@@ -318,7 +318,7 @@ s40_gatt_status_t s40_op_crash_dump(const uint8_t *p, uint16_t plen, uint8_t *r,
     if (total > 0u && ((uint32_t)off + (uint32_t)slice) >= (uint32_t)total) {
         s40_crash_mark_read();
     }
-    return S40_GATT_STATUS_OK;
+    return PHON_GATT_STATUS_OK;
 }
 
 static void encode_hw1_power_snap(const s40_hw1_power_snap_t *pwr, uint8_t *r, uint16_t *rl)
@@ -338,28 +338,28 @@ static void encode_hw1_power_snap(const s40_hw1_power_snap_t *pwr, uint8_t *r, u
     *rl += (uint16_t)sizeof(pwr->active_locks);
 }
 
-s40_gatt_status_t s40_op_hw1_probe(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+phon_gatt_status_t s40_op_hw1_probe(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
 {
-    uint8_t act = (plen == 0u) ? S40_HW1_ACT_GET_RESULT : p[0];
+    uint8_t act = (plen == 0u) ? PHON_HW1_ACT_GET_RESULT : p[0];
 
-    if (act == S40_HW1_ACT_START_PROBE) {
-        if (plen != 1u && plen != 3u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_HW1_ACT_START_PROBE) {
+        if (plen != 1u && plen != 3u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         uint32_t dur_ms = (plen == 3u) ? (uint32_t)s40_wire_rd_le16(&p[1]) : S40_HW1_DEFAULT_DURATION_MS;
         int rc = s40_hw1_probe_request_async(dur_ms);
-        return (rc == S40_OK) ? S40_GATT_STATUS_PENDING : S40_GATT_STATUS_ERR_STATE;
+        return (rc == S40_OK) ? PHON_GATT_STATUS_PENDING : PHON_GATT_STATUS_ERR_STATE;
     }
 
-    if (act == S40_HW1_ACT_GET_POWER) {
-        if (plen != 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
+    if (act == PHON_HW1_ACT_GET_POWER) {
+        if (plen != 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
         s40_hw1_power_snap_t pwr;
         (void)s40_hw1_probe_capture_power(&pwr);
         encode_hw1_power_snap(&pwr, r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    if (act == S40_HW1_ACT_GET_RESULT) {
-        if (plen > 1u) { return S40_GATT_STATUS_ERR_INVALID_ARG; }
-        if (s40_hw1_probe_is_running()) { return S40_GATT_STATUS_PENDING; }
+    if (act == PHON_HW1_ACT_GET_RESULT) {
+        if (plen > 1u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+        if (s40_hw1_probe_is_running()) { return PHON_GATT_STATUS_PENDING; }
         s40_hw1_probe_result_t res;
         memset(&res, 0, sizeof(res));
         if (!s40_hw1_probe_get_last(&res)) {
@@ -385,8 +385,8 @@ s40_gatt_status_t s40_op_hw1_probe(const uint8_t *p, uint16_t plen, uint8_t *r, 
             s40_wire_wr_le16(&r[*rl], res.lpctmu[c].max_delta_khz); *rl += 2u;
         }
         encode_hw1_power_snap(&res.pwr, r, rl);
-        return S40_GATT_STATUS_OK;
+        return PHON_GATT_STATUS_OK;
     }
 
-    return S40_GATT_STATUS_ERR_INVALID_ARG;
+    return PHON_GATT_STATUS_ERR_INVALID_ARG;
 }

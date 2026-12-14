@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — 4-Tier Smart Sleep & Live IMU Wear FSM (E3)
+ * Phon S40 Firmware — 4-Tier Smart Sleep & Live IMU Wear FSM (E3)
  *
  * Drives ICM-42607-P (0x69, WHO_AM_I=0x60) for:
  *   - 4-tier lay-flat sleep (ACTIVE -> LIGHT_IDLE -> LAYFLAT_STANDBY -> P11_DEEP_SLEEP)
@@ -55,7 +55,7 @@ extern void s40_proto_kv_flush_now(void);
 #define S40_WEAR_DOFF_ULTRA_MS       15000u
 #define S40_WEAR_ON_DEBOUNCE_MS      350u
 #define S40_WEAR_RESUME_MAX_MS       300000u
-#define S40_EVT_ID_SLEEP_TIER        0x06u
+#define PHON_EVT_ID_SLEEP_TIER        0x06u
 
 typedef struct {
     bool             initialized, audio_streaming, call_active, vbus_present, clock_seeded;
@@ -98,7 +98,7 @@ static void set_tier_and_notify(s40_power_tier_t next_tier)
     if (g_sleep.tier != next_tier) {
         g_sleep.tier = next_tier;
         uint8_t p[1] = { (uint8_t)next_tier };
-        (void)s40_hal_gatt_notify_telemetry(S40_EVT_ID_SLEEP_TIER, p, 1u);
+        (void)s40_hal_gatt_notify_telemetry(PHON_EVT_ID_SLEEP_TIER, p, 1u);
     }
 }
 

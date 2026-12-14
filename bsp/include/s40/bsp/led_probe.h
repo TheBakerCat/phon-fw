@@ -2,7 +2,7 @@
 #define S40_BSP_LED_PROBE_H
 
 /*
- * Haylou S40 Safe Interactive LED Pin Discovery Probe
+ * Phon S40 Safe Interactive LED Pin Discovery Probe
  *
  * Strictly restricts 2.4 mA current-limited test pulses to verified unmapped
  * candidate GPIOs (PC02 first, then PA00, PB00, PB04, PC00, PC05, PC06, PD00,

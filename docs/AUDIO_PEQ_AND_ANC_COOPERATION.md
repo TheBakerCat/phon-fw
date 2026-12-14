@@ -12,14 +12,14 @@
 
 ## 1. Media DSP Architecture & Differential `DAC_MODE_DIFF` Hardware Pipeline
 
-### 1.1 Why Stock S40 Custom EQ Was Broken — And How `s40-firmware` Fixes It
+### 1.1 Why Stock S40 Custom EQ Was Broken — And How `phon-fw` Fixes It
 
 In stock S40 firmware (`v1.0.3.0`), both factory acoustic voicing and user presets shared a single 12-band `MusicEq` node (`0x737B`, `subid=48`), followed by a legacy 16-bit `WDRC[12]` (`0xDEFE`) node:
-1. Selecting Custom EQ (`mode 5`) **overwrote Haylou's acoustic driver-resonance cuts** (including a `-7.0 dB` notch at `6.2 kHz` for the 40 mm driver breakup peak) and reset `global_gain` from `-6.0 dB` to `0.0 dB` — causing an immediate `+9..+11 dB` loudness jump and harsh treble glare even with all 10 sliders at `0 dB`.
+1. Selecting Custom EQ (`mode 5`) **overwrote stock S40's acoustic driver-resonance cuts** (including a `-7.0 dB` notch at `6.2 kHz` for the 40 mm driver breakup peak) and reset `global_gain` from `-6.0 dB` to `0.0 dB` — causing an immediate `+9..+11 dB` loudness jump and harsh treble glare even with all 10 sliders at `0 dB`.
 2. Legacy `WDRC[12]` had port width `0100` (`32-bit in -> 16-bit out`), silently truncating 24-bit `96 kHz` LDAC streams down to 16-bit before the DAC.
 3. USB-C `UAC` (`pcspk`) and 3.5 mm `Line-In` were wired straight into `MIXER2`, bypassing EQ completely.
 
-`s40-firmware` solves all three defects in [`../tools/compile_stream_bin.py`](../tools/compile_stream_bin.py), [`../dsp/src/peq_engine.c`](../dsp/src/peq_engine.c), and [`../platform/br50/hal_audio_hw.c`](../platform/br50/hal_audio_hw.c):
+`phon-fw` solves all three defects in [`../tools/compile_stream_bin.py`](../tools/compile_stream_bin.py), [`../dsp/src/peq_engine.c`](../dsp/src/peq_engine.c), and [`../platform/br50/hal_audio_hw.c`](../platform/br50/hal_audio_hw.c):
 
 ```mermaid
 flowchart LR
@@ -36,7 +36,7 @@ flowchart LR
     LIM --> DAC["JL_AUDDAC (24-Bit Capless Diff LR)\nDAC_MODE_DIFF = 1, vcm_cap_en = 0"]
 ```
 
-The OpenFW media graph packs factory sections first, followed by the enabled user
+The Phon media graph packs factory sections first, followed by the enabled user
 sections. Factory correction defaults to on. GATT opcode `0x13` removes the
 curve and its −6 dB gain together, freeing ten sections per channel.
 
@@ -50,7 +50,7 @@ operation in the graph until the separate task is validated on hardware.
 
 ### 1.2 Real `JL7083F6` (`br50`) Capless Differential `JL_AUDDAC` Initialization
 
-Haylou S40 drives its 40 mm dynamic transducers in **capless H-bridge differential stereo mode** (`DACLP/DACLN` and `DACRP/DACRN`, no external `VCM` decoupling capacitor). `platform/br50/sdk_cfg/sdk_media_cfg.c` and `platform/br50/hal_audio_hw.c` enforce the exact silicon bring-up sequence proven in `JL708N` SDK `audio_setup.c`:
+Phon S40 drives its 40 mm dynamic transducers in **capless H-bridge differential stereo mode** (`DACLP/DACLN` and `DACRP/DACRN`, no external `VCM` decoupling capacitor). `platform/br50/sdk_cfg/sdk_media_cfg.c` and `platform/br50/hal_audio_hw.c` enforce the exact silicon bring-up sequence proven in `JL708N` SDK `audio_setup.c`:
 
 - **Compile-Time Differential Assertion**: `const int config_audio_dac_output_mode = DAC_MODE_DIFF;` (`1`, guarded by `_Static_assert(DAC_MODE_DIFF == 1, ...)` — never `0` which selects `DAC_MODE_SINGLE`!).
 - **Analog Clock & Trim Calibration**:
@@ -84,8 +84,8 @@ When Stage 1 is enabled (`default = true`), firmware applies the exact 12-band a
    - Plot **Stage 2 (`user_bands_l` / `user_bands_r`) + user preamp** relative to `0.0 dB` as the primary interactive curve.
    - Provide an optional secondary trace toggle (*"Show Factory Driver Compensation Overlay"*) rendering Stage 1's FR as a dashed reference curve.
    - Provide a **Channel Mode Selector** (`Linked Stereo [ch_mask = 0x03]` vs. `Independent Left [0x01] / Right [0x02]`).
-2. **Acoustic Measurement Rig Toggle (`S40_OP_PEQ_DRIVER_COMP_TOGGLE = 0x13`)**:
-   - **Keep `enabled = 1` (`true`)** whenever importing AutoEQ / Squiglink profiles measured on stock Haylou S40 in *"Default / Normal"* EQ mode.
+2. **Acoustic Measurement Rig Toggle (`PHON_OP_PEQ_DRIVER_COMP_TOGGLE = 0x13`)**:
+   - **Keep `enabled = 1` (`true`)** whenever importing AutoEQ / Squiglink profiles measured on stock Phon S40 in *"Default / Normal"* EQ mode.
    - **Set `enabled = 0` (`false`)** when measuring raw uncompensated driver response on an IEC 60318-4 (`711`) or GRAS 45CA coupler.
 
 ---
@@ -118,8 +118,8 @@ Clients send **physical acoustic parameters** `(band_idx, ch_mask, enabled, type
 | `S40_BIQUAD_ALLPASS` | `7` | `AP` | `freq_hz`, `q` | Flat `0 dB` magnitude, phase shift $\phi(\omega)$ for L/R phase alignment |
 
 > [!CAUTION]
-> **Enum Order Difference vs. Legacy `huylo::EqFilterType` (`types.hpp:159`)**:
-> Legacy `huylo::EqFilterType` had `LowShelf = 0, Peak = 1, HighShelf = 2`. In `s40-firmware` ([`biquad_sos.h`](../dsp/include/s40/dsp/biquad_sos.h)), **`S40_BIQUAD_PEAKING = 0`, `S40_BIQUAD_LOW_SHELF = 1`, `S40_BIQUAD_HIGH_SHELF = 2`**. Always translate via an explicit `switch` inside `S40CustomGattDriver`.
+> **Enum Order Difference vs. Legacy `phon::EqFilterType` (`types.hpp:159`)**:
+> Legacy `phon::EqFilterType` had `LowShelf = 0, Peak = 1, HighShelf = 2`. In `phon-fw` ([`biquad_sos.h`](../dsp/include/s40/dsp/biquad_sos.h)), **`S40_BIQUAD_PEAKING = 0`, `S40_BIQUAD_LOW_SHELF = 1`, `S40_BIQUAD_HIGH_SHELF = 2`**. Always translate via an explicit `switch` inside `S40CustomGattDriver`.
 
 ---
 
@@ -160,7 +160,7 @@ Instead of storing bulky compressed voice prompts in NOR flash, [`../dsp/src/cue
 | `15` | `0x00004000` (`bit 14`) | `S40_CUE_LOW_BATTERY` | Gentle warm double chime (`E4-C4`) | Discharge crosses `15%` or `5%` threshold |
 | `16` | `0x00008000` (`bit 15`) | `S40_CUE_DFU_OR_OTA` | Service ascending triad (`D5-F#5-A5`) | MaskROM DFU jump (blocking) or OTA start |
 
-### 5.2 Companion App Earcon Settings UX (`S40_OP_SET_CUE_CONFIG = 0x42`, `GET = 0x43`)
+### 5.2 Companion App Earcon Settings UX (`PHON_OP_SET_CUE_CONFIG = 0x42`, `GET = 0x43`)
 
 Expose an **"Audio Cues & Earcons"** card in Settings backed by opcodes `0x43` (hydrate on connect) and `0x42` (`[enabled:u8, volume_pct:u8 (0..100), enabled_mask_le32:u32_le]`):
 - **Master Toggle (`enabled`)**: Instant "Silent Library / Sleeping Partner Mode" muting all earcons without losing individual bitmask preferences.
@@ -177,7 +177,7 @@ Expose an **"Audio Cues & Earcons"** card in Settings backed by opcodes `0x43` (
 
 ## 6. Hybrid ANC, Transparency & Physical `PB01` Button Synchronization
 
-| Parameter | `s40-firmware` Wire Value (`anc_mgr.h`) | Hardware `JL_ANC` (`0x00F10500`) Action |
+| Parameter | `phon-fw` Wire Value (`anc_mgr.h`) | Hardware `JL_ANC` (`0x00F10500`) Action |
 | :--- | :---: | :--- |
 | **`mode = S40_ANC_OFF`** | `0` | Powers down FF/FB/Trans IIR paths (`fade_gain = 0x0000`) + plays `S40_CUE_ANC_OFF` |
 | **`mode = S40_ANC_ON`** | `1` | Factory calibrated Stereo Hybrid `FF + FB + CMP` (`375 kHz`, `ANCIF` `0x1FE000` + `ANCIF1` `0x1FE100`) + plays `S40_CUE_ANC_ON` |
@@ -188,4 +188,4 @@ Expose an **"Audio Cues & Earcons"** card in Settings backed by opcodes `0x43` (
 | **`depth = S40_ANC_DEPTH_DEEP`** | `3` | `Q14 = 0x4000` (`16384` = `0.00 dB` full factory Hybrid ANC depth) |
 | **`wind_cancel`** | `0` or `1` | Attenuates low-frequency exterior FF mic (`ADC0/ADC1`) wind buffeting |
 
-Pressing the physical `[ANC]` button on the S40 earcup (`PB01` `3.0 kΩ` ladder step in [`../app/src/headset_app.c`](../app/src/headset_app.c)) cycles `OFF (0) → ANC ON (1) → TRANSPARENCY (2) → ADAPTIVE (3) → OFF (0)`, plays the corresponding velvet/shimmer cue, and immediately pushes `0x7F` **`S40_EVT_ANC_MODE_CHANGED` (`0x03`)** on characteristic `...0003`.
+Pressing the physical `[ANC]` button on the S40 earcup (`PB01` `3.0 kΩ` ladder step in [`../app/src/headset_app.c`](../app/src/headset_app.c)) cycles `OFF (0) → ANC ON (1) → TRANSPARENCY (2) → ADAPTIVE (3) → OFF (0)`, plays the corresponding velvet/shimmer cue, and immediately pushes `0x7F` **`PHON_EVT_ANC_MODE_CHANGED` (`0x03`)** on characteristic `...0003`.

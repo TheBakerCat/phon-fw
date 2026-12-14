@@ -1,7 +1,7 @@
 # Tri-Mode Audio (`LDAC` / `LE Audio 2-CIS` / `Auracast 2-BIS`) & Cross-OS Cooperation
 
 **Authoritative Firmware Sources**:
-- [`../proto/include/s40/proto/gatt_wire.h`](../proto/include/s40/proto/gatt_wire.h)
+- [`../deps/phon-proto/include/phon/proto/gatt_wire.h`](../deps/phon-proto/include/phon/proto/gatt_wire.h)
 - [`../services/include/s40/services/bt_audio_mgr.h`](../services/include/s40/services/bt_audio_mgr.h) & [`../services/src/bt_audio_mgr.c`](../services/src/bt_audio_mgr.c)
 - [`../platform/br50/hal_bt_radio.c`](../platform/br50/hal_bt_radio.c)
 
@@ -9,9 +9,9 @@
 
 ## 1. Zero-Reboot Tri-Mode Audio State Machine
 
-In stock S40 firmware (`v1.0.3.0`), Spatial Audio consumed `~55–70 KB` of `JL7083F6`'s `383 KB` usable SRAM, leaving insufficient heap to toggle Sony LDAC (`50 KB` A2DP ring + `~22 KB` decoder) without writing a VM flag and forcing a full MCU reboot (`ldac_reboot_pending = true` in [`../../core/include/huylo/types.hpp`](../../core/include/huylo/types.hpp)).
+In stock S40 firmware (`v1.0.3.0`), Spatial Audio consumed `~55–70 KB` of `JL7083F6`'s `383 KB` usable SRAM, leaving insufficient heap to toggle Sony LDAC (`50 KB` A2DP ring + `~22 KB` decoder) without writing a VM flag and forcing a full MCU reboot (`ldac_reboot_pending = true` in [`../../core/include/phon/types.hpp`](../../core/include/phon/types.hpp)).
 
-By compiling out `rcsp_stack.a`, Spatial Audio, and TWS relay, `s40-firmware` recovers **`>134 KB` of free SRAM headroom** and switches between all four audio modes **at runtime in `< 80 ms` with zero MCU reboot and zero BLE GATT disconnect**:
+By compiling out `rcsp_stack.a`, Spatial Audio, and TWS relay, `phon-fw` recovers **`>134 KB` of free SRAM headroom** and switches between all four audio modes **at runtime in `< 80 ms` with zero MCU reboot and zero BLE GATT disconnect**:
 
 ```mermaid
 stateDiagram-v2
@@ -47,12 +47,12 @@ stateDiagram-v2
 
 A major ecosystem pain point today is that **only Android 14/15/16+ (on select Pixel/Samsung/flagship devices) provides a system-level Auracast Broadcast Assistant UI**, whereas **iOS, iPadOS, macOS, Windows 11, Linux, and older Android phones have zero OS UI to browse or join Auracast transmitters** (airport gates, gym TVs, cinema assistive audio, lecture halls, or friend's shared streams).
 
-`s40-firmware` solves this completely by running **both** standard Bluetooth SIG **`BASS 0x184F` (Scan Delegator)** and **autonomous on-headphone EA+PA scanning exposed over Custom GATT `S40_OP_AURACAST_CONTROL (0x04)`** side-by-side (`services/src/auracast_mgr.c`)!
+`phon-fw` solves this completely by running **both** standard Bluetooth SIG **`BASS 0x184F` (Scan Delegator)** and **autonomous on-headphone EA+PA scanning exposed over Custom GATT `PHON_OP_AURACAST_CONTROL (0x04)`** side-by-side (`services/src/auracast_mgr.c`)!
 
 ```mermaid
 sequenceDiagram
     participant User as User (Any OS: iOS / macOS / Win / Linux / Android)
-    participant App as Companion App (huylo::core)
+    participant App as Companion App (phon::core)
     participant FW as S40 Firmware (0002 / 0003 + BASS 0x184F)
     participant TX as Auracast Transmitter (TV / Airport / Laptop)
 
@@ -75,8 +75,8 @@ sequenceDiagram
 ### 2.1 Path A: Cooperating with Android 14+ Native `BluetoothLeBroadcastAssistant` (`BASS 0x184F`)
 
 On Android 14+ (`Build.VERSION.SDK_INT >= 34`) when LE Audio is active:
-1. **System Settings Coexistence**: If the user joins or leaves an Auracast stream directly from Android's System Settings QR scanner / Hearing Devices sheet, Android writes to `s40-firmware`'s **`0x184F` BASS Control Point** (`s40_auracast_on_bass_write`).
-2. **Automatic App UI Mirroring**: `services/src/auracast_mgr.c` and `platform/br50/hal_bt_radio.c` simultaneously update both `BASS` `Broadcast Receive State` **and** our Custom GATT `0003` **`S40_EVT_AURACAST_STATE` (`0x05`)** notification!
+1. **System Settings Coexistence**: If the user joins or leaves an Auracast stream directly from Android's System Settings QR scanner / Hearing Devices sheet, Android writes to `phon-fw`'s **`0x184F` BASS Control Point** (`s40_auracast_on_bass_write`).
+2. **Automatic App UI Mirroring**: `services/src/auracast_mgr.c` and `platform/br50/hal_bt_radio.c` simultaneously update both `BASS` `Broadcast Receive State` **and** our Custom GATT `0003` **`PHON_EVT_AURACAST_STATE` (`0x05`)** notification!
    - If `auracast_state == S40_AURACAST_STATE_CODE_REQ (3)` (`bass_enc_state == 0x01`), either Android's system dialog *or* our companion app can prompt for the password and submit the 16-byte `Broadcast_Code` via `AURACAST_CONTROL` `ACT_JOIN (0x03)`!
    - Even on Android 14+, **still expose our in-app Custom GATT Auracast scanner**, because many Android OEM builds hide the system Broadcast Assistant behind developer flags or restrict it when connected via Classic A2DP!
 
@@ -86,14 +86,14 @@ On Android 14+ (`Build.VERSION.SDK_INT >= 34`) when LE Audio is active:
    - Send `0x04` with `[0x01]` (`S40_AURACAST_ACT_SCAN_START`). The `JL7083F6` radio scans Extended + Periodic Advertisements (`0x1852` / `0x1851`) directly on the headphones — **zero host OS Periodic Advertising API support required!**
 2. **Fetch Discovered Transmitters (`1.0 s` poll for `5–8 s`)**:
    - Send `0x04` with `[0x04]` (`S40_AURACAST_ACT_GET_SOURCES`).
-   - Parse up to `8` `s40_auracast_source_entry_t` records (`32 B` each):
+   - Parse up to `8` `phon_auracast_source_entry_t` records (`32 B` each):
      - `broadcast_id` (`u32_le`, 24-bit `0x000001..0xFFFFFF`)
      - `rssi_dbm` (`int8_t`, e.g. `-48 dBm` — sort strongest RSSI first)
      - `encrypted` (`uint8_t`: `0` = Open Public Stream, `1` = Password / `Broadcast_Code` required, render lock icon)
      - `broadcast_name[26]` (UTF-8, NUL-terminated; fallback to `"Auracast #XXXXXX"` in hex if empty)
 3. **Format the 16-Byte `Broadcast_Code` Correctly (Bluetooth SIG BAP §C.1 Rules!)**:
    - When `encrypted == 1`, a human-entered UTF-8 passcode string `S` (`1..16` UTF-8 bytes) is converted into `uint8_t broadcast_code[16]` by **copying the UTF-8 bytes starting at index `0` and padding any remaining bytes `[len..15]` with `0x00`**!
-   - *Verify endianness carefully*: Over GATT (`BASS 0x184F` and our `S40_OP_AURACAST_CONTROL` `ACT_JOIN`), `auracast_sink_set_broadcast_code(code)` expects the 16-byte array in normal string order (`"MyPass"` → `4D 79 50 61 73 73 00 00 00 00 00 00 00 00 00 00`). Reject UTF-8 passcodes longer than `16` bytes before sending.
+   - *Verify endianness carefully*: Over GATT (`BASS 0x184F` and our `PHON_OP_AURACAST_CONTROL` `ACT_JOIN`), `auracast_sink_set_broadcast_code(code)` expects the 16-byte array in normal string order (`"MyPass"` → `4D 79 50 61 73 73 00 00 00 00 00 00 00 00 00 00`). Reject UTF-8 passcodes longer than `16` bytes before sending.
 4. **Join Stream (`ACT_JOIN = 0x03`)**:
    - Open stream (`6 B` payload): `[0x03, bid_b0, bid_b1, bid_b2, 0x00, 0x00]`.
    - Encrypted stream (`22 B` payload): `[0x03, bid_b0, bid_b1, bid_b2, 0x00, 0x01, code[0..15]]`.
@@ -114,13 +114,13 @@ BLUETOOTH:UUID:184F;BN:R2F0ZSAxMiBUVg==;BI:1A2B3C;BC:V2VsY29tZTEyMw==;AS:1;;
 ```
 
 - Case-insensitive scheme prefix: `BLUETOOTH:` containing `UUID:184F;` (semicolon-delimited `KEY:VALUE` fields, terminated by `;;`).
-- Key tags needed by `huylo::core`:
+- Key tags needed by `phon::core`:
   - **`BI:<hex>`** (*Broadcast_ID*, **required for direct join**): Up to 6 hex digits representing the 24-bit `uint32_t` `Broadcast_ID` (e.g. `BI:1A2B3C` → `0x001A2B3C`; `0` is invalid).
   - **`BN:<base64>`** (*Broadcast_Name*, optional): Standard RFC 4648 Base64-encoded UTF-8 name (`R2F0ZSAxMiBUVg==` → `"Gate 12 TV"`).
   - **`BC:<base64>`** (*Broadcast_Code*, optional): Standard Base64-encoded UTF-8 passcode (`V2VsY29tZTEyMw==` → `"Welcome123"` → zero-pad to `16` bytes `uint8_t[16]`, set `encrypted = true`!).
   - `AD:<12-hex>`, `AT:<0|1>`, `AS:<hex>`, `PI:<hex>`, `SM:<base64>` (Advertiser Address — **redact in logs per Zero-PII!** — Address Type, Advertising SID, PA Interval, Standard/Public Metadata).
 
-### 3.2 Reference C++20 Parser for `huylo::core`
+### 3.2 Reference C++20 Parser for `phon::core`
 
 ```cpp
 struct AuracastQrPayload {
@@ -191,4 +191,4 @@ struct AuracastQrPayload {
 }
 ```
 
-Once parsed, `S40CustomGattDriver` immediately sends a single `S40_OP_AURACAST_CONTROL` (`0x04`) `ACT_JOIN (0x03)` frame with `out.broadcast_id` and `out.broadcast_code` — joining the encrypted stereo broadcast in `< 300 ms` on **any** phone or desktop OS!
+Once parsed, `S40CustomGattDriver` immediately sends a single `PHON_OP_AURACAST_CONTROL` (`0x04`) `ACT_JOIN (0x03)` frame with `out.broadcast_id` and `out.broadcast_code` — joining the encrypted stereo broadcast in `< 300 ms` on **any** phone or desktop OS!

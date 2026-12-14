@@ -1,5 +1,5 @@
 /*
- * Minimal LTO Root Symbol List for Clean-Slate Haylou S40 Firmware (JL7083F6 / br50)
+ * Minimal LTO Root Symbol List for Phon S40 Firmware (JL7083F6 / br50)
  * Preprocessed via `clang -E -P -D__LD__` into `build-br50/s40_used_list.used`.
  *
  * Explicitly omits RCSP, SPP, TWS, SpatialAudio, SomatosensoryControl, update.a,

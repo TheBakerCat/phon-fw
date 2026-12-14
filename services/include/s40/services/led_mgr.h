@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Bi-Color Red/White LED Manager (F2)
+ * Phon S40 Firmware — Bi-Color Red/White LED Manager (F2)
  *
  * Confirmed stock v1.0.3.0 hardware (board_cfg_hw_data @ 0x040AF815):
  *   Red = PC03 (IO_PORTC_03, BRIGHT_BY_HIGH), White = PB04 (IO_PORTB_04, BRIGHT_BY_HIGH),

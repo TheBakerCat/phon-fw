@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Bluetooth Audio & Auracast Manager
+ * Phon S40 Firmware — Bluetooth Audio & Auracast Manager
  *
  * SPDX-License-Identifier: Apache-2.0
  */

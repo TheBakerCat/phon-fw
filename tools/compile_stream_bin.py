@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Deterministic Zero-GUI Plaintext `stream.bin` Compiler & Verifier for Haylou S40.
+Deterministic Zero-GUI Plaintext `stream.bin` Compiler & Verifier for Phon S40.
 
 Target SoC : JieLi JL7083F6 (JL708N / br50)
 Runtime    : media.a (jlstream_file_parse.c.o) plaintext TLV loader (magic != 'JS')
@@ -148,7 +148,7 @@ def build_eq_blob(
 
 def build_s40_factory_target_eq_blob() -> bytes:
     """
-    Haylou S40 v1.0.3.0 factory acoustic driver-resonance correction curve
+    Phon S40 factory acoustic driver-resonance correction curve
     extracted verbatim from stock stream.bin `MusicEq` Mode 5 ('Custom EQ' base).
     """
     return build_eq_blob(
@@ -212,7 +212,7 @@ def build_limiter_32bit_blob(threshold_milli_db: int = -500) -> bytes:
     )
 
 
-# Calibrated Haylou S40 v1.0.3.0 hardware node blobs (preserved verbatim)
+# Calibrated Phon S40 v1.0.3.0 hardware node blobs (preserved verbatim)
 BLOB_VOL_TONE    = bytes.fromhex("001000d3ffffff010000000008000000")
 BLOB_VOL_KTONE   = bytes.fromhex("001000d3ffffff010000000006000000")
 # Media volume curve: -36..+4 dB across 16 steps (gain_max=25967 < 32767 s16-safe;
@@ -866,7 +866,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     default_out = repo_root / "assets" / "stream.bin"
 
     parser = argparse.ArgumentParser(
-        description="Deterministic plaintext TLV stream.bin compiler & verifier for Haylou S40."
+        description="Deterministic plaintext TLV stream.bin compiler & verifier for Phon S40."
     )
     parser.add_argument(
         "-o",

@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Smart ANC v2 & Fit Calibration Service
+ * Phon S40 Firmware — Smart ANC v2 & Fit Calibration Service
  *
  * SPDX-License-Identifier: Apache-2.0
  */

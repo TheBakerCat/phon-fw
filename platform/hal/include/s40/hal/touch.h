@@ -3,7 +3,7 @@
 
 /*
  * Capacitive Touch HAL (P11 LPCTM0 oscillator readout).
- * Confirmed on Haylou S40 (HW-1): PB00 = LPCTM0 channel 0 (idle ~1221 kHz,
+ * Confirmed on Phon S40 (HW-1): PB00 = LPCTM0 channel 0 (idle ~1221 kHz,
  * palm cover ~808 kHz, delta ~413 kHz).
  */
 

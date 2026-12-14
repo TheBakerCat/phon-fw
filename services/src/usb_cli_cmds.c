@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Interactive USB-C CDC CLI Commands
+ * Phon S40 Firmware — Interactive USB-C CDC CLI Commands
  *
  * Implements CDC CLI parser supporting:
  *   help, status, dfu, rollback, crash, crash clear, dump_maskrom,
@@ -44,7 +44,7 @@ static struct {
     uint32_t offset;
     uint32_t next_ms;
     uint16_t crc;
-    s40_h1000_hdr_t header;
+    phon_h1000_hdr_t header;
 } g_status;
 
 void s40_usb_console_status_cancel(void)
@@ -69,7 +69,7 @@ void s40_usb_console_status_poll(void)
     g_status.offset += take;
     if (g_status.offset < g_status.header.el) { return; }
 
-    s40_h1000_hdr_t current;
+    phon_h1000_hdr_t current;
     const bool valid = s40_ota_get_active_bank_base() == g_status.base &&
         s40_ota_read_h1000_header(g_status.base, &current) == S40_OK &&
         memcmp(&current, &g_status.header, sizeof(current)) == 0 &&
@@ -89,7 +89,7 @@ static bool cmd_eq(const char *cmd, size_t len, const char *lit)
 
 int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t resp_max)
 {
-    static s40_crash_record_t s_cli_crash;
+    static phon_crash_record_t s_cli_crash;
     if (cmd_line == NULL || resp_buf == NULL || resp_max == 0u) {
         return S40_ERR_ARG;
     }
@@ -464,7 +464,7 @@ int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t 
             return S40_OK;
         }
         const uint32_t base = s40_ota_get_active_bank_base();
-        s40_h1000_hdr_t hdr;
+        phon_h1000_hdr_t hdr;
         memset(&hdr, 0, sizeof(hdr));
         if (s40_ota_read_h1000_header(base, &hdr) != S40_OK) {
             (void)snprintf(resp_buf, resp_max,

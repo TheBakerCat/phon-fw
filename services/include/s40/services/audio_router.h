@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — 24-Bit Audio Router & Cue Player
+ * Phon S40 Firmware — 24-Bit Audio Router & Cue Player
  *
  * SPDX-License-Identifier: Apache-2.0
  */

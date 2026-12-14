@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Stage-1 12-Band Factory Acoustic Driver Compensation Curve
+ * Phon S40 Stage-1 12-Band Factory Acoustic Driver Compensation Curve
  *
  * Extracted verbatim from stock S40 v1.0.3.0 stream.bin (MusicEq, uuid=0x737B,
  * subid=48, mode=5 'Custom EQ' base @ +0x12c1, global_gain = 0.00 dB).

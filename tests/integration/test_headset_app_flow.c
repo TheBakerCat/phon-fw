@@ -7,7 +7,7 @@
  *   3. BT pairing & connect events -> BT_PAIRING & BT_CONNECTED cues
  *   4. GATT ANC, 64-band PEQ @ 96 kHz, and 0x42/0x43 Cue config over sim radio
  *   5. PB01 [ANC] button -> cycles ANC + plays S40_CUE_ANC_ON + GATT event
- *   6. 3D Head Nod waveform -> S40_CUE_GESTURE_TICK + S40_EVT_GESTURE_DETECTED
+ *   6. 3D Head Nod waveform -> S40_CUE_GESTURE_TICK + PHON_EVT_GESTURE_DETECTED
  *   7. Low-battery 15% crossing -> S40_CUE_LOW_BATTERY
  *   8. Lay-flat stillness -> P11 WOM deep sleep -> WOM pickup wake
  *   9. Dual-Bank GATT OTA -> Bank 2 UBoot switch -> reboot -> tentative confirm
@@ -52,10 +52,10 @@ extern uint32_t s40_sim_prepare_poweroff_count(void);
 static int send_gatt(uint8_t seq, uint8_t op, const uint8_t *pl, uint16_t plen,
                      uint8_t *rsp, uint16_t *rlen)
 {
-    uint8_t req[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t req[PHON_GATT_MAX_FRAME_SIZE];
     int flen = s40_gatt_build_frame(seq, op, pl, plen, req, sizeof(req));
     CHECK(flen > 0, "Build GATT frame");
-    *rlen = S40_GATT_MAX_FRAME_SIZE;
+    *rlen = PHON_GATT_MAX_FRAME_SIZE;
     return s40_sim_gatt_send_cmd(req, (uint16_t)flen, rsp, rlen);
 }
 
@@ -93,14 +93,14 @@ int main(void)
     uint8_t *status_flash = s40_sim_flash_raw_ptr();
     uint8_t *payload = status_flash + S40_FLASH_BANK1_BASE + S40_FLASH_BANK_HDR_SIZE;
     for (unsigned i = 0u; i < 1536u; ++i) { payload[i] = (uint8_t)(i ^ 0xa5u); }
-    s40_h1000_hdr_t header;
+    phon_h1000_hdr_t header;
     memset(&header, 0xff, sizeof(header));
     header.el = 1536u;
     header.seq = 10u;
     header.ecrc = s40_crc16_xmodem(payload, header.el);
     header.eh = s40_crc16_xmodem((const uint8_t *)&header + 2u, sizeof(header) - 2u);
     s40_jl_crypt(status_flash + S40_FLASH_BANK1_BASE, (const uint8_t *)&header, sizeof(header),
-                 S40_H1000_JL_CRYPT_KEY);
+                 PHON_H1000_JL_CRYPT_KEY);
 
     char cdc_out[1024];
     (void)s40_sim_usb_drain_cdc_tx(cdc_out, sizeof(cdc_out));
@@ -185,11 +185,11 @@ int main(void)
     CHECK(!s40_bt_audio_is_in_call(), "SCO close clears call audio activity");
 
     /* 4. GATT ANC, PEQ, and Cue Config commands */
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     uint16_t rlen = 0u;
     uint8_t cue_cfg[6] = {1u, 75u, 0xFFu, 0xFFu, 0x00u, 0x00u};
-    CHECK(send_gatt(1u, S40_OP_SET_CUE_CONFIG, cue_cfg, 6u, rsp, &rlen) == 0, "SET_CUE_CONFIG");
-    CHECK(send_gatt(2u, S40_OP_GET_CUE_CONFIG, NULL, 0u, rsp, &rlen) == 0 && rsp[9] == 75u,
+    CHECK(send_gatt(1u, PHON_OP_SET_CUE_CONFIG, cue_cfg, 6u, rsp, &rlen) == 0, "SET_CUE_CONFIG");
+    CHECK(send_gatt(2u, PHON_OP_GET_CUE_CONFIG, NULL, 0u, rsp, &rlen) == 0 && rsp[9] == 75u,
           "GET_CUE_CONFIG verified vol_pct=75");
 
     /* 5. PB01 [ANC] button press -> cycles OFF -> ON -> TRANS -> ADAPTIVE -> OFF -> ON */
@@ -250,7 +250,7 @@ int main(void)
     /* 6. 3D Head Nod waveform -> S40_CUE_GESTURE_TICK + GATT gesture notify */
     uint8_t sleep_cfg[6] = {2u, 0u, 3u, 0u, 62u,
                             (uint8_t)(S40_GESTURE_MASK_NOD | S40_GESTURE_MASK_PICKUP)};
-    CHECK(send_gatt(3u, S40_OP_SLEEP_AND_GESTURE_CFG, sleep_cfg, 6u, rsp, &rlen) == 0, "SLEEP_CFG");
+    CHECK(send_gatt(3u, PHON_OP_SLEEP_AND_GESTURE_CFG, sleep_cfg, 6u, rsp, &rlen) == 0, "SLEEP_CFG");
 
     for (uint32_t step = 0u; step < 48u; step++) {
         float t = (float)step * 0.010f;
@@ -262,7 +262,7 @@ int main(void)
     uint8_t evt_id = 0u, evt_pl[16];
     (void)s40_sim_gatt_get_last_telemetry(&evt_id, evt_pl, sizeof(evt_pl), NULL);
     CHECK(s40_cues_get_last_played() == S40_CUE_GESTURE_TICK, "Head Nod played GESTURE_TICK");
-    CHECK(evt_id == S40_EVT_GESTURE_DETECTED && evt_pl[0] == (uint8_t)S40_GESTURE_NOD,
+    CHECK(evt_id == PHON_EVT_GESTURE_DETECTED && evt_pl[0] == (uint8_t)S40_GESTURE_NOD,
           "Head Nod notified over GATT");
 
     /* 7. Low-battery 15% crossing during 1s app_tick -> S40_CUE_LOW_BATTERY */
@@ -311,35 +311,35 @@ int main(void)
     uint8_t old_header[S40_FLASH_BANK_HDR_SIZE];
     memcpy(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header));
     const uint32_t erase_before = s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE);
-    (void)send_gatt(10u, S40_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING,
+    (void)send_gatt(10u, PHON_OP_OTA_BEGIN, begin_pl, sizeof(begin_pl), rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[7] == PHON_GATT_STATUS_PENDING,
           "OTA_BEGIN waits for the app loop");
     uint8_t early_data[5] = {0u, 0u, 0u, 0u, 0x5Au};
-    CHECK(send_gatt(11u, S40_OP_OTA_DATA, early_data, sizeof(early_data), rsp, &rlen) != 0 &&
-          rsp[7] == S40_GATT_STATUS_ERR_STATE, "OTA data rejected before preparation");
-    (void)send_gatt(12u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[7] == S40_GATT_STATUS_PENDING &&
+    CHECK(send_gatt(11u, PHON_OP_OTA_DATA, early_data, sizeof(early_data), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_STATE, "OTA data rejected before preparation");
+    (void)send_gatt(12u, PHON_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[7] == PHON_GATT_STATUS_PENDING &&
           s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before &&
           memcmp(old_header, &flash[S40_FLASH_BANK2_BASE], sizeof(old_header)) == 0,
           "Pending preparation leaves the passive header intact");
     s40_app_tick_at(s40_hal_uptime_ms());
-    CHECK(send_gatt(13u, S40_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) == 0 &&
-          rsp[7] == S40_GATT_STATUS_OK && rlen == S40_GATT_OVERHEAD_SIZE + 5u &&
-          s40_wire_rd_le16(&rsp[8]) == S40_GATT_OTA_WINDOW_BYTES &&
-          s40_wire_rd_le16(&rsp[10]) == S40_GATT_OTA_MAX_CHUNK_BYTES &&
+    CHECK(send_gatt(13u, PHON_OP_OTA_BEGIN, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK && rlen == PHON_GATT_OVERHEAD_SIZE + 5u &&
+          s40_wire_rd_le16(&rsp[8]) == PHON_GATT_OTA_WINDOW_BYTES &&
+          s40_wire_rd_le16(&rsp[10]) == PHON_GATT_OTA_MAX_CHUNK_BYTES &&
           s40_sim_flash_get_erase_count(S40_FLASH_BANK2_BASE) == erase_before + 1u,
           "App loop prepares OTA and reports its transport limits");
     for (size_t off = 0u; off < sizeof(ota_img); off += 420u) {
         CHECK(s40_sim_gatt_send_ota_chunk(&ota_img[off], 420u) == 0, "Fast 0004 OTA chunk");
     }
-    (void)send_gatt(14u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 14u &&
-          rsp[7] == S40_GATT_STATUS_PENDING, "OTA_FINALIZE waits for the app loop");
+    (void)send_gatt(14u, PHON_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 14u &&
+          rsp[7] == PHON_GATT_STATUS_PENDING, "OTA_FINALIZE waits for the app loop");
     CHECK(!s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, NULL),
           "Bank 2 remains uncommitted before the app loop");
-    (void)send_gatt(15u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
-    CHECK(rlen == S40_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 15u &&
-          rsp[7] == S40_GATT_STATUS_PENDING, "Repeated finalize remains pending");
+    (void)send_gatt(15u, PHON_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen);
+    CHECK(rlen == PHON_GATT_OVERHEAD_SIZE + 1u && rsp[3] == 15u &&
+          rsp[7] == PHON_GATT_STATUS_PENDING, "Repeated finalize remains pending");
     s40_app_tick_at(s40_hal_uptime_ms());
     CHECK(s40_ota_finalize_status() == S40_ERR_BUSY &&
           !s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, NULL),
@@ -348,9 +348,9 @@ int main(void)
         s40_app_tick_at(s40_hal_uptime_ms());
     }
     CHECK(s40_ota_finalize_status() == S40_OK, "App loop completes finalize within the tick bound");
-    CHECK(send_gatt(16u, S40_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0 &&
-          rlen == S40_GATT_OVERHEAD_SIZE + 5u && rsp[3] == 16u &&
-          rsp[7] == S40_GATT_STATUS_OK && s40_wire_rd_le32(&rsp[8]) == sizeof(ota_img),
+    CHECK(send_gatt(16u, PHON_OP_OTA_FINALIZE, NULL, 0u, rsp, &rlen) == 0 &&
+          rlen == PHON_GATT_OVERHEAD_SIZE + 5u && rsp[3] == 16u &&
+          rsp[7] == PHON_GATT_STATUS_OK && s40_wire_rd_le32(&rsp[8]) == sizeof(ota_img),
           "App loop completes finalize and reports the written offset");
     CHECK(s40_sim_flash_get_erase_count(S40_FLASH_TENTATIVE_META_ADDR) == 1u &&
           s40_sim_flash_get_erase_count(S40_FLASH_VM_ADDR) == 0u,

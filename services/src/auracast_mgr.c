@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Auracast 2-BIS & BASS 0x184F Manager
+ * Phon S40 Firmware — Auracast 2-BIS & BASS 0x184F Manager
  *
  * Manages Auracast broadcast source discovery, 2-BIS encrypted/open sync, call
  * preemption recovery, and Bluetooth SIG BASS Scan Delegator events over HAL.
@@ -17,7 +17,7 @@
 
 #define S40_BROADCAST_ID_MAX      0x00FFFFFFu
 #define S40_AURA_MAX_DISCOVERED   8u
-#define S40_EVT_ID_AURACAST_STATE 0x05u
+#define PHON_EVT_ID_AURACAST_STATE 0x05u
 #define S40_BIS_ERR_BAD_CODE      0x3Du
 
 typedef struct {
@@ -55,7 +55,7 @@ static void emit_aura_notify(void)
         g_aura.encrypted ? 1u : 0u,
         g_aura.bass_enc_state
     };
-    (void)s40_hal_gatt_notify_telemetry(S40_EVT_ID_AURACAST_STATE, p, sizeof(p));
+    (void)s40_hal_gatt_notify_telemetry(PHON_EVT_ID_AURACAST_STATE, p, sizeof(p));
 }
 
 int s40_bt_auracast_scan_control(bool start_scan)

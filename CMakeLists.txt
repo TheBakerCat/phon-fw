@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.18)
 
-# Haylou S40 / Portable Open Firmware (JL708N br50 & JL701N br28)
+# Phon S40 / Portable Open Firmware (JL708N br50 & JL701N br28)
 #
 # 3-Layer Modular Architecture (preserving existing #include "s40/..." paths):
 #   1. Platform : platform/hal (pure C11 contract), platform/common_util,
@@ -9,13 +9,13 @@ cmake_minimum_required(VERSION 3.18)
 #                 + compatible bsp/ proxy layer
 #   3. Core     : s40_core aggregate (drivers, dsp, services, proto, app)
 
-project(s40_firmware VERSION 3.0.0 LANGUAGES C ASM)
+project(phon_fw VERSION 3.0.0 LANGUAGES C ASM)
 
 option(S40_TARGET_BR50       "Build for JL7083F6 br50 / pi32v2 silicon"    OFF)
 option(S40_TARGET_BR28       "Build for JL701N br28 / pi32v2 silicon"      OFF)
 option(S40_ENABLE_SANITIZERS "Enable ASan + UBSan in host verification mode" ON)
 option(S40_AUDIO_TRACE       "Build BR50 audio and RTOS profiling probes" OFF)
-set(S40_BOARD "haylou_s40" CACHE STRING "Target board descriptor under boards/")
+set(S40_BOARD "phon_s40" CACHE STRING "Target board descriptor under boards/")
 
 if(S40_TARGET_BR50 AND S40_TARGET_BR28)
     message(FATAL_ERROR "S40_TARGET_BR50 and S40_TARGET_BR28 are mutually exclusive")
@@ -42,6 +42,11 @@ endif()
 
 include(cmake/s40_package.cmake)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# Shared Wire Protocol Submodule (deps/phon-proto)
+set(PHON_PROTO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(PHON_PROTO_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(deps/phon-proto)
 
 # ---------------------------------------------------------------------------
 # Layer 1 — Platform (pure C11 HAL contract + common_util + silicon/sim backend)

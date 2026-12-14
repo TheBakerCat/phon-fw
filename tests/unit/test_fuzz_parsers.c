@@ -12,7 +12,7 @@
 #include "s40/dsp/ir_loader.h"
 #include "s40/hal/flash_layout.h"
 #include "s40/proto/gatt_router.h"
-#include "s40/proto/gatt_wire.h"
+#include "phon/proto/gatt_wire.h"
 #include "s40/services/ota_dualbank.h"
 #include "s40/sim/sim_harness.h"
 
@@ -126,9 +126,9 @@ static void fuzz_gatt_router_20k(void)
         0x477FFF00u, /* 65535.0f */
     };
 
-    uint8_t raw[S40_GATT_MAX_FRAME_SIZE + 16u];
-    uint8_t pl[S40_GATT_MAX_PAYLOAD];
-    uint8_t rsp[S40_GATT_MAX_FRAME_SIZE];
+    uint8_t raw[PHON_GATT_MAX_FRAME_SIZE + 16u];
+    uint8_t pl[PHON_GATT_MAX_PAYLOAD];
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
     s40_gatt_parsed_frame_t parsed;
 
     for (uint32_t it = 0u; it < 20000u; it++) {
@@ -139,30 +139,30 @@ static void fuzz_gatt_router_20k(void)
             rx_len = (uint16_t)(rng_u32(&rng) % (sizeof(raw) + 1u));
             fill_rand(&rng, raw, rx_len);
             if ((it & 7u) == 0u && rx_len >= 2u) {
-                raw[0] = S40_GATT_MAGIC_0;
-                raw[1] = S40_GATT_MAGIC_1;
+                raw[0] = PHON_FRAME_MAGIC_0;
+                raw[1] = PHON_FRAME_MAGIC_1;
             }
             (void)s40_gatt_parse_frame(raw, rx_len, &parsed);
         } else {
             /* Valid S4 CRC envelope around fuzzed opcodes, float NaNs, >64 PEQ bands */
             const uint8_t op = k_ops[rng_u32(&rng) % (sizeof(k_ops) / sizeof(k_ops[0]))];
-            uint16_t plen = (uint16_t)(rng_u32(&rng) % (S40_GATT_MAX_PAYLOAD + 1u));
-            if (op == S40_OP_PEQ_SET_BANDS_BATCH && plen > 32u) {
+            uint16_t plen = (uint16_t)(rng_u32(&rng) % (PHON_GATT_MAX_PAYLOAD + 1u));
+            if (op == PHON_OP_PEQ_SET_BANDS_BATCH && plen > 32u) {
                 plen = (uint16_t)((rng_u32(&rng) % 30u) * 16u + 16u);
-                if (plen > S40_GATT_MAX_PAYLOAD) { plen = S40_GATT_MAX_PAYLOAD; }
+                if (plen > PHON_GATT_MAX_PAYLOAD) { plen = PHON_GATT_MAX_PAYLOAD; }
             }
             fill_rand(&rng, pl, plen);
             /* Inject NaN/Inf bit patterns & out-of-range PEQ indices */
-            if (plen >= 16u && (op == S40_OP_PEQ_SET_PREAMP || op == S40_OP_PEQ_SET_BANDS_BATCH || op == S40_OP_PEQ_STUDIO_CMD)) {
+            if (plen >= 16u && (op == PHON_OP_PEQ_SET_PREAMP || op == PHON_OP_PEQ_SET_BANDS_BATCH || op == PHON_OP_PEQ_STUDIO_CMD)) {
                 const uint32_t wf = k_weird_f32[rng_u32(&rng) % 6u];
                 memcpy(&pl[4], &wf, 4u);
                 if (plen >= 12u) { memcpy(&pl[8], &wf, 4u); }
-                if (op == S40_OP_PEQ_SET_BANDS_BATCH) {
+                if (op == PHON_OP_PEQ_SET_BANDS_BATCH) {
                     pl[0] = (uint8_t)(65u + (rng_u32(&rng) & 0x7Fu)); /* > 64 bands */
                 }
             }
             int flen = s40_gatt_build_frame((uint8_t)it, op, pl, plen, raw, sizeof(raw));
-            CHECK_TRUE(flen > 0 && (size_t)flen <= S40_GATT_MAX_FRAME_SIZE, "build_frame bounds");
+            CHECK_TRUE(flen > 0 && (size_t)flen <= PHON_GATT_MAX_FRAME_SIZE, "build_frame bounds");
             rx_len = (uint16_t)flen;
             if ((it & 15u) == 15u && rx_len > 1u) {
                 raw[rng_u32(&rng) % rx_len] ^= 0x5Au; /* corrupt frame byte */
@@ -218,16 +218,16 @@ static void fuzz_ota_and_tentative_10k(void)
             const uint16_t eh = s40_crc16_xmodem(&dec[2], 30u);
             memcpy(&dec[0], &eh, 2u);
         }
-        s40_jl_crypt(&nor[S40_FLASH_BANK2_BASE], dec, 32u, S40_H1000_JL_CRYPT_KEY);
+        s40_jl_crypt(&nor[S40_FLASH_BANK2_BASE], dec, 32u, PHON_H1000_JL_CRYPT_KEY);
 
-        s40_h1000_hdr_t hdr;
+        phon_h1000_hdr_t hdr;
         (void)s40_ota_read_h1000_header(S40_FLASH_BANK2_BASE, &hdr);
         (void)s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, &hdr);
 
         /* Mutate tentative boot record @ 0x1F3000 */
         fill_rand(&rng, &nor[S40_FLASH_TENTATIVE_META_ADDR], 32u);
         if ((it & 7u) == 0u) {
-            const uint32_t magic = S40_TENTATIVE_MAGIC;
+            const uint32_t magic = PHON_TENTATIVE_MAGIC;
             memcpy(&nor[S40_FLASH_TENTATIVE_META_ADDR], &magic, 4u);
         }
         (void)s40_tentative_is_pending();

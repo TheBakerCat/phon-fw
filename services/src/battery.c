@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — 12-Point LiPo Telemetry & Low-Bat (E4)
+ * Phon S40 Firmware — 12-Point LiPo Telemetry & Low-Bat (E4)
  *
  * Implements 12-point S40 LiPo curve interpolation (3100..4120 mV), ratiometric
  * MBG08 (800 mV) SARADC trimmed oversampling, 3-zone R_int load sag compensation
@@ -52,7 +52,7 @@
 #define S40_BAT_VBUS_SETTLE_TICKS   2u
 #define S40_BAT_VBUS_CAL_TICKS      20u
 #define S40_BAT_FULL_CONFIRM_TICKS  8u
-#define S40_EVT_ID_BATTERY_CHANGED  0x02u
+#define PHON_EVT_ID_BATTERY_CHANGED  0x02u
 
 typedef struct {
     bool                initialized, charging, vbus_present, full_latched, vbus_reseed_pending;
@@ -374,7 +374,7 @@ s40_battery_alert_t s40_battery_feed_adc_sample(uint16_t vbat_raw, uint16_t vbg_
             g_bat.reported_pct, (uint8_t)(g_bat.terminal_mv & 0xFFu),
             (uint8_t)((g_bat.terminal_mv >> 8u) & 0xFFu), s40_battery_get_charging_flags()
         };
-        (void)s40_hal_gatt_notify_telemetry(S40_EVT_ID_BATTERY_CHANGED, evt, sizeof(evt));
+        (void)s40_hal_gatt_notify_telemetry(PHON_EVT_ID_BATTERY_CHANGED, evt, sizeof(evt));
     }
     return alert;
 }

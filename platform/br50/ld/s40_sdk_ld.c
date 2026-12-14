@@ -1,6 +1,6 @@
 // *INDENT-OFF*
 /*
- * Clean-Slate Linker Script Template for Haylou S40 (JL7083F6 / JL708N / br50)
+ * Clean-Slate Linker Script Template for Phon S40 (JL7083F6 / JL708N / br50)
  * Preprocessed out-of-tree into `build-br50/s40_sdk.ld`.
  *
  * Memory Budget Invariants:

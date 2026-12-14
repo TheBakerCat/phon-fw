@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Smart ANC v2 Coordinator Service
+ * Phon S40 Firmware — Smart ANC v2 Coordinator Service
  *
  * Streams 4-ch 46,875 Hz ANC DMA into smart_anc_dsp + fit_calib, updates
  * per-channel FF/FB gains, Anti-Shock DRC, Hum/Hood/VoiceBoost overlays,

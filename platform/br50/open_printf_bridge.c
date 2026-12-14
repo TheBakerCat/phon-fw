@@ -164,5 +164,5 @@ int dlog_print(const void *str_tab, uint32_t arg_bit_map_and_num, const char *fo
     return 0;
 }
 
-const char lib_utils_version[] = "openfw-fmt-1.0";
+const char lib_utils_version[] = "phon-fmt-1.0";
 const char *get_lib_utils_version(void) { return lib_utils_version; }

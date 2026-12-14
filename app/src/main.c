@@ -1,5 +1,5 @@
 /*
- * Haylou S40 Clean-Slate Open Firmware — Portable Firmware Entry Point
+ * Phon S40 Firmware — Portable Firmware Entry Point
  *
  * Provides default weak app_main() bringing up s40_early_boot(), s40_app_init(),
  * and s40_app_tick(); platform RTOS trampolines may override app_main() strongly
