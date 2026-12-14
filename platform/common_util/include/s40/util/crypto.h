@@ -58,6 +58,23 @@ int s40_aes128_ccm_decrypt(const uint8_t key[16],
                            const uint8_t *tag, size_t tag_len,
                            uint8_t *plain);
 
+/*
+ * Bluetooth LE Link-Layer AES-128-CCM (Bluetooth Core Spec Vol 6 Part E §2.1):
+ *   ble_key:    16-byte session key SK in BLE LSB-first order (key[0]=LSO .. key[15]=MSO)
+ *   nonce:      13-byte CCM nonce (pktCtr[0..3], pktCtr[4]|(dir<<7), IV[0..7])
+ *   header:     optional AAD bytes (1-byte masked LL header when header_len==1)
+ *   in / out:   len payload bytes (may be NULL when len==0)
+ *   tag_out:    16-byte full CBC-MAC ^ S0 output (BLE 4-byte MIC is tag_out[0..3])
+ *   decrypt:    false = encrypt (in=pt -> out=ct), true = decrypt (in=ct -> out=pt)
+ *   Returns 0 on success, -1 on invalid parameters.
+ */
+int s40_aes128_ccm_ble(const uint8_t ble_key[16],
+                       const uint8_t nonce[13],
+                       const uint8_t *header, size_t header_len,
+                       const uint8_t *in, uint8_t *out, size_t len,
+                       uint8_t tag_out[16], size_t tag_len,
+                       bool decrypt);
+
 typedef struct {
     uint32_t state[8];
     uint64_t total_bits;

@@ -374,6 +374,42 @@ int s40_aes128_ccm_decrypt(const uint8_t key[16],
     return 0;
 }
 
+int s40_aes128_ccm_ble(const uint8_t ble_key[16],
+                       const uint8_t nonce[13],
+                       const uint8_t *header, size_t header_len,
+                       const uint8_t *in, uint8_t *out, size_t len,
+                       uint8_t tag_out[16], size_t tag_len,
+                       bool decrypt)
+{
+    if (ble_key == NULL || nonce == NULL || tag_out == NULL ||
+        (len > 0u && (in == NULL || out == NULL)) ||
+        (header_len > 0u && header == NULL) ||
+        !ccm_valid_params(13u, tag_len, len)) {
+        return -1;
+    }
+
+    uint8_t nist_key[16];
+    for (size_t i = 0u; i < 16u; i++) {
+        nist_key[i] = ble_key[15u - i];
+    }
+
+    s40_aes128_ctx_t aes;
+    s40_aes128_init(&aes, nist_key);
+
+    uint8_t mac[16], s0[16];
+    if (!decrypt) {
+        ccm_compute_cbc_mac(&aes, nonce, 13u, header, header_len, in, len, tag_len, mac);
+        ccm_ctr_crypt(&aes, nonce, 13u, in, out, len, s0);
+    } else {
+        ccm_ctr_crypt(&aes, nonce, 13u, in, out, len, s0);
+        ccm_compute_cbc_mac(&aes, nonce, 13u, header, header_len, out, len, tag_len, mac);
+    }
+    for (size_t i = 0u; i < 16u; i++) {
+        tag_out[i] = (uint8_t)(mac[i] ^ s0[i]);
+    }
+    return 0;
+}
+
 /* =========================================================================
  * 4. SHA-256 (FIPS 180-4) & HMAC-SHA-256 (RFC 4231)
  * ========================================================================= */

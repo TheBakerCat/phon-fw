@@ -118,6 +118,70 @@ static void test_rfc3610_aes_ccm(void)
     CHECK_TRUE(dec[0] == 0u && dec[22] == 0u, "RFC 3610 CCM zeroed plaintext on auth fail");
 }
 
+/* 3b. Bluetooth Core Spec v5.4 Vol 6 Part C §1.2 BLE Link-Layer AES-128-CCM */
+static void test_ble_ccm_core_spec_and_zero_len(void)
+{
+    /*
+     * Vol 6 Part C §1.2 Start Encryption sample:
+     *   SK (MSB first) = 99AD1B52 26A37E3E 058E3B8E 27C2C666
+     *   BLE LSB-first key[0..15] = 66 C6 C2 27 8E 3B 8E 05 3E 7E A3 26 52 1B AD 99
+     *   IVm (LSO first) = 24 AB DC BA, IVs (LSO first) = BE BA AF DE
+     *   Packet 0 (Central -> Peripheral, dir=1, pktCtr=0):
+     *     Header = 0x03 (LL_START_ENC_RSP), PT = {0x06}
+     *     Expected CT = {0x9F}, Expected MIC = {0xCD, 0xA7, 0xF4, 0x48}
+     */
+    const uint8_t ble_key[16] = {
+        0x66,0xc6,0xc2,0x27,0x8e,0x3b,0x8e,0x05,
+        0x3e,0x7e,0xa3,0x26,0x52,0x1b,0xad,0x99
+    };
+    const uint8_t nonce_c2p_0[13] = {
+        0x00,0x00,0x00,0x00,0x80,
+        0x24,0xab,0xdc,0xba,0xbe,0xba,0xaf,0xde
+    };
+    const uint8_t hdr_ll = 0x03u;
+    const uint8_t pt0[1] = { 0x06u };
+    const uint8_t exp_ct0[1] = { 0x9fu };
+    const uint8_t exp_mic0[4] = { 0xcd,0xa7,0xf4,0x48 };
+    uint8_t ct0[1] = {0}, dec0[1] = {0}, tag_enc[16] = {0}, tag_dec[16] = {0};
+
+    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_ll, 1u,
+                                  pt0, ct0, 1u, tag_enc, 4u, false) == 0,
+               "BLE CCM Vol6 PartC enc rc");
+    CHECK_TRUE(ct0[0] == exp_ct0[0], "BLE CCM Vol6 PartC Packet0 ciphertext");
+    CHECK_TRUE(memcmp(tag_enc, exp_mic0, 4u) == 0, "BLE CCM Vol6 PartC Packet0 MIC");
+    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_ll, 1u,
+                                  ct0, dec0, 1u, tag_dec, 4u, true) == 0,
+               "BLE CCM Vol6 PartC dec rc");
+    CHECK_TRUE(dec0[0] == pt0[0], "BLE CCM Vol6 PartC Packet0 plaintext");
+    CHECK_TRUE(memcmp(tag_dec, exp_mic0, 4u) == 0, "BLE CCM Vol6 PartC Packet0 dec MIC");
+
+    /* Zero-length PDU (LLID=1, len=0): must never fail and enc/dec MIC must match */
+    const uint8_t hdr_cont = 0x01u;
+    uint8_t tag_z_enc[16] = {0}, tag_z_dec[16] = {0};
+    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_cont, 1u,
+                                  NULL, NULL, 0u, tag_z_enc, 4u, false) == 0,
+               "BLE CCM zero-length enc rc");
+    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_cont, 1u,
+                                  NULL, NULL, 0u, tag_z_dec, 4u, true) == 0,
+               "BLE CCM zero-length dec rc");
+    CHECK_TRUE(memcmp(tag_z_enc, tag_z_dec, 16u) == 0, "BLE CCM zero-length tag parity");
+
+    /* Full 251-byte DLE payload roundtrip */
+    uint8_t pt251[251], ct251[251], dec251[251];
+    for (size_t i = 0u; i < sizeof(pt251); i++) {
+        pt251[i] = (uint8_t)(i * 37u + 11u);
+    }
+    const uint8_t hdr_start = 0x02u;
+    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_start, 1u,
+                                  pt251, ct251, sizeof(pt251), tag_enc, 4u, false) == 0,
+               "BLE CCM 251B enc rc");
+    CHECK_TRUE(s40_aes128_ccm_ble(ble_key, nonce_c2p_0, &hdr_start, 1u,
+                                  ct251, dec251, sizeof(ct251), tag_dec, 4u, true) == 0,
+               "BLE CCM 251B dec rc");
+    CHECK_TRUE(memcmp(dec251, pt251, sizeof(pt251)) == 0, "BLE CCM 251B roundtrip");
+    CHECK_TRUE(memcmp(tag_enc, tag_dec, 16u) == 0, "BLE CCM 251B tag parity");
+}
+
 /* 4. NIST FIPS 180-4 SHA-256 & RFC 4231 HMAC-SHA-256 */
 static void test_nist_sha256_and_hmac(void)
 {
@@ -256,6 +320,7 @@ int main(void)
     test_nist_fips197_aes128();
     test_rfc4493_aes_cmac();
     test_rfc3610_aes_ccm();
+    test_ble_ccm_core_spec_and_zero_len();
     test_nist_sha256_and_hmac();
     test_bt_core_spec_p256_ecdh_and_ecdsa();
 
