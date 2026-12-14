@@ -40,7 +40,7 @@ test:
   stage: test
   image: docker.io/debian:bookworm-slim
   before_script:
-    - apt-get update && apt-get install -y --no-install-recommends clang cmake make ninja-build python3
+    - apt-get update && apt-get install -y --no-install-recommends clang libclang-rt-14-dev cmake make ninja-build python3
   script:
     - CC=clang ASAN_OPTIONS=detect_leaks=0 make test
     - python3 -m py_compile tools/*.py tests/*.py

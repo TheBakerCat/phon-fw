@@ -3,6 +3,7 @@ FROM debian:bookworm-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     clang \
+    libclang-rt-14-dev \
     cmake \
     ninja-build \
     python3 \
