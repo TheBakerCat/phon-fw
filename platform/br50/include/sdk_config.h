@@ -14,7 +14,7 @@
 #define TCFG_LOWPOWER_VDDIOM_LEVEL              7   /* 2.8 V */
 #define TCFG_LOWPOWER_VDDIOW_LEVEL              6   /* 2.7 V */
 #define TCFG_LOWPOWER_VDDIO_KEEP                1
-#define TCFG_LOWPOWER_LOWPOWER_SEL              0   /* Keep PORTUSB alive; P11 & soft_poweroff stay active */
+#define TCFG_LOWPOWER_LOWPOWER_SEL              1   /* SLEEP_EN / pdown; USB protected by s40_usb_lp_target */
 #define TCFG_AUTO_POWERON_ENABLE                1
 
 #define TCFG_CHARGESTORE_ENABLE                 0
@@ -71,7 +71,7 @@
 #define CONFIG_FLASH_SIZE                       0x200000
 #define TCFG_VM_SIZE                            32
 
-/* Real Composite USB-C Device Stack: CDC ACM (EP1) + Custom Vendor HID (EP4) */
+/* Real Composite USB-C Device Stack: UAC 1.0 Speaker (EP3) + CDC ACM (EP1/2) + Custom HID (EP4) */
 #define FUSB_MODE                               1
 #define TCFG_PC_ENABLE                          1
 #define TCFG_USB_SLAVE_ENABLE                   1
@@ -79,14 +79,20 @@
 #define TCFG_USB_SLAVE_CDC_ENABLE               1
 #define TCFG_USB_CUSTOM_HID_ENABLE              1
 #define TCFG_USB_SLAVE_HID_ENABLE               0
-#define TCFG_USB_SLAVE_AUDIO_SPK_ENABLE         0
+#define TCFG_USB_SLAVE_AUDIO_SPK_ENABLE         1
 #define TCFG_USB_SLAVE_AUDIO_MIC_ENABLE         0
 #define TCFG_USB_SLAVE_MSD_ENABLE               0
 #define TCFG_USB_HOST_ENABLE                    0
 #define TCFG_UDISK_ENABLE                       0
 #define TCFG_PC_UPDATE                          0
 #define USB_MALLOC_ENABLE                       1
+#define USB_EP_PROTECT                          1   /* 1024 B ISO DMA buffer for 24-bit 48/96 kHz */
 #define USB_AUDIO_VERSION                       0x10
+#define UAC_24BIT_IN_4BYTE                      0   /* 3-byte packed 24-bit (Windows + macOS + Linux) */
+#define SPK_AUDIO_RATE_NUM                      3   /* 44.1 / 48 / 96 kHz */
+#define SPK_AUDIO_RES                           16
+#define SPK_AUDIO_RES_2                         24
+#define SPK_CHANNEL                             2
 
 #define CDC_INTR_EP_ENABLE                      1
 #define CDC_INTR_EP_IN                          2

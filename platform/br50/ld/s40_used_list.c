@@ -66,8 +66,6 @@ resample_node_adapter
 bt_audio_sync_node_adapter
 clk_sync_node_adapter
 tone_file_plug
-key_tone_file_plug
-ring_file_plug
 eq_node_adapter
 s40_peq_node_adapter
 limiter_node_adapter
@@ -81,7 +79,6 @@ msbc_encoder_plug
 aac_dec_plug
 ldac_dec_plug
 lc3_dec_plug
-lc3_encoder_plug
 capture_sync_adapter
 cvsd_encoder_plug
 cvsd_decoder_plug

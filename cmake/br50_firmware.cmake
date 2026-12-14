@@ -124,6 +124,7 @@ set(S40_BR50_SDK_INCLUDES
     "${JIELI_SDK_ROOT}/audio/effect"
     "${JIELI_SDK_ROOT}/audio/interface/include"
     "${JIELI_SDK_ROOT}/audio/framework/include"
+    "${JIELI_SDK_ROOT}/audio/framework/plugs/source"
     "${JIELI_SDK_ROOT}/apps/common"
     "${JIELI_SDK_ROOT}/apps/common/clock_manager"
     "${JIELI_SDK_ROOT}/apps/common/include"
@@ -175,6 +176,7 @@ set(S40_SDK_GLUE_SOURCES
     "${JIELI_SDK_ROOT}/audio/framework/nodes/volume_node.c"
     "${S40_A2DP_SOURCE}"
     "${JIELI_SDK_ROOT}/audio/framework/plugs/source/a2dp_streamctrl.c"
+    "${JIELI_SDK_ROOT}/audio/framework/plugs/source/pc_spk_file.c"
     "${JIELI_SDK_ROOT}/audio/framework/plugs/source/esco_file.c"
     "${JIELI_SDK_ROOT}/audio/framework/nodes/esco_tx_node.c"
     "${JIELI_SDK_ROOT}/apps/common/bt_common/bt_fre_offset_storage.c"
@@ -214,40 +216,61 @@ set_source_files_properties(
         INCLUDE_DIRECTORIES "${S40_A2DP_SOURCE_DIR}"
 )
 
-# Pruned essential static archives ONLY:
-# ZERO rcsp_stack.a, ZERO update.a, ZERO SomatosensoryControl.a,
-# ZERO lib_eq_design_coeff.a, ZERO SpatialAudio.a / 3DSpatial.a / spatial_*.a
+# Pruned essential static archives ONLY (R0 audited against s40_sdk.map):
+#   Permanently excluded closed blobs:
+#     rcsp_stack.a, update.a, SomatosensoryControl.a, lib_eq_design_coeff.a,
+#     SpatialAudio.a / 3DSpatial.a / spatial_*.a
+#   Pruned in R0 (verified 0 B in s40_sdk.map & unneeded for roadmap):
+#     - bt_hash_enc.a      : RCSP adv-only (ble_rcsp_adv.c)
+#     - sbc_eng_lib.a      : unused energy detector (codec is lib_sbc_msbc.a + HW)
+#     - lib_iir_filter.a   : closed spatial/virtual_bass only (we use C11 SOS + JL_EQ)
+#     - lib_resample_cal.a : legacy duplicate of lib_resample_fast_cal.a
+#     - device.a           : MSD/MTP/SD block-device table (unused by USB CDC/HID/UAC/SFC)
+#   Retained for active stack & upcoming roadmap (Multipoint, Fast Pair, FMDN,
+#   LE Audio, UAC, JL_FFT, BT stack, and SDK internal ABI stability):
+#     cpu, system, btctrler, btstack, le_audio_profile, codecs/media/ANC/PLC/AEC,
+#     vm, fs, cfg_tool, crypto_toolbox_Osize, cbuf, lbuf, printf, ascii,
+#     math_fast_func, lib_gain_mix.
+option(S40_OPEN_LDAC_DEC "Use independent open C11 LDAC decoder instead of closed lib_ldac_dec.a" ON)
+set(S40_LDAC_SDK_LIB "")
+if(NOT S40_OPEN_LDAC_DEC)
+    set(S40_LDAC_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_ldac_dec.a")
+endif()
+# NOTE: dsp/src/lc3_dec.c currently uses experimental non-BT-SIG entropy tables.
+# Keep S40_OPEN_LC3_DEC=OFF by default so production LE Audio uses verified lib_lc3_codec.a.
+option(S40_OPEN_LC3_DEC "Use experimental open C11 LC3 decoder instead of closed lib_lc3_codec.a" OFF)
+set(S40_LC3_SDK_LIB "")
+if(NOT S40_OPEN_LC3_DEC)
+    set(S40_LC3_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_lc3_codec.a")
+endif()
+option(S40_OPEN_AUDIO_GRAPH "Enable opt-in OpenFW audio graph scaffolding alongside jlstream" OFF)
+
+#   Replaced in R2 by open C11 s40_dsp (limiter_plc.c + open_limiter_plc_bridge.c):
+#     - lib_limiter.a        (2,782 B ROM) -> s40_limiter_t (32-bit Q23 brickwall lookahead)
+#     - lib_advaudio_plc.a   (4,310 B ROM) -> s40_plc_t (A2DP/LC3 stereo/mono Q23/i16 PLC)
+#     - lib_esco_audio_plc.a (5,374 B ROM) -> s40_plc_t (HFP/eSCO mSBC/CVSD PLC)
+#   Replaced in R3 (when S40_OPEN_LDAC_DEC=ON) by open C11 s40_dsp (ldac_dec.c + open_ldac_bridge.c):
+#     - lib_ldac_dec.a + s40_ldac_tst_lean.o (~16.3 KB ROM, eliminates 600s demo timeout)
+#   Replaced in R0b/R5b by open_r0b_util_bridge.c + open_crypto_bridge.c + common_util/r0b_compat.c:
+#     - ascii.a, math_fast_func.a, lib_gain_mix.a, cbuf.a, lbuf.a (0 B under TWS=0)
+#     - crypto_toolbox_Osize.a(sha256.c.o, hmac.c.o, rijndael.c.o, aes_cmac.c.o, endian.c.o)
+#   Replaced in Stage 3 (R0c/R5c) by common_util/{crypto,crypto_bt,fmt,icsd_compat}.c +
+#   open_{crypto,icsd,printf}_bridge.c:
+#     - crypto_toolbox_Osize.a (all remaining members: uECC_new, bigint, Crypto_hash)
+#     - printf.a, lib_icsd_common_v2.a, aec.a, lib_resample_fast_cal.a
 set(S40_PRUNED_SDK_LIBS
     "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/system.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/device.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/btstack.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/bt_hash_enc.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/le_audio_profile.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_lc3_codec.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_ldac_dec.a"
+    ${S40_LC3_SDK_LIB}
+    ${S40_LDAC_SDK_LIB}
     "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_bt_aac_dec_rom_ext.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/sbc_eng_lib.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_sbc_msbc.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_jl_codec_common.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_limiter.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_gain_mix.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_iir_filter.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_resample_cal.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_resample_fast_cal.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_advaudio_plc.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_esco_audio_plc.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/aec.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/math_fast_func.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_icsd_common_v2.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/vm.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/crypto_toolbox_Osize.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/cbuf.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lbuf.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/printf.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/ascii.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/fs.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/cfg_tool.a"
 )
@@ -261,6 +284,7 @@ set(S40_APP_BIN  "${CMAKE_CURRENT_BINARY_DIR}/app.bin")
 set(S40_OUT_UFW  "${CMAKE_CURRENT_BINARY_DIR}/s40_custom.ufw")
 set(S40_OUT_OTA  "${CMAKE_CURRENT_BINARY_DIR}/s40_custom.s40ota")
 set(S40_SFC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/s40_vm_sfc.o")
+set(S40_LEA_ISO_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/s40_lea_iso.o")
 set(S40_AUDIO_PATCH_MODE lean)
 set(S40_GRAPH_MEMBERS jlstream jlstream_multi_thread)
 set(S40_OPTIONAL_AUDIO_OBJECTS "")
@@ -289,7 +313,12 @@ foreach(_member IN LISTS S40_GRAPH_MEMBERS)
 endforeach()
 
 option(S40_LDAC_BENCH "Disable the SDK LDAC demo timeout for development" ON)
-if(S40_LDAC_BENCH)
+set(S40_LDAC_OBJECT "")
+if(S40_OPEN_LDAC_DEC)
+    target_sources(s40_platform_br50 PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_ldac_bridge.c"
+    )
+elseif(S40_LDAC_BENCH)
     set(S40_LDAC_ARCHIVE "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_ldac_dec.a")
     set(S40_LDAC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/s40_ldac_tst_${S40_AUDIO_PATCH_MODE}.o")
     add_custom_command(
@@ -336,15 +365,30 @@ add_custom_command(
     VERBATIM
 )
 
+add_custom_command(
+    OUTPUT "${S40_LEA_ISO_OBJECT}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_s40_lea_iso.py"
+            "${PI32V2_TOOLCHAIN_DIR}/bin/ar" "${CMAKE_C_COMPILER}"
+            "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a" "${S40_LEA_ISO_OBJECT}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_s40_lea_iso.py"
+            "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a"
+    COMMENT "Preparing the br50 btctrler hci_controller object with CIS ISO length fix hook"
+    VERBATIM
+)
+
 # Build -I arg list for the preprocessor invocations
 set(S40_INC_ARGS "")
 foreach(_inc IN LISTS S40_BR50_SDK_INCLUDES)
     list(APPEND S40_INC_ARGS "-I${_inc}")
 endforeach()
-# Also include each v2 package's public headers
-foreach(_pkg platform/hal platform/br50 bsp drivers dsp services proto app)
+# Also include each package's public headers (platform / board / core)
+foreach(_pkg platform/hal platform/common_util platform/br50 boards "boards/${S40_BOARD}" bsp drivers dsp services proto app)
     list(APPEND S40_INC_ARGS "-I${CMAKE_CURRENT_SOURCE_DIR}/${_pkg}/include")
 endforeach()
+
+target_sources(s40_platform_br50 PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/gfps_gatt.c"
+)
 
 # 1. Preprocess platform/br50/ld/s40_used_list.c & platform/br50/ld/s40_sdk_ld.c into build-br50/
 add_custom_command(
@@ -366,12 +410,67 @@ add_custom_command(
 set(_S40_BR50_BACKEND_INPUT
     "$<IF:$<STREQUAL:$<TARGET_PROPERTY:s40_platform_br50,TYPE>,OBJECT_LIBRARY>,$<TARGET_OBJECTS:s40_platform_br50>,$<TARGET_LINKER_FILE:s40_platform_br50>>"
 )
+add_library(s40_open_crypto_bridge OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_crypto_bridge.c"
+)
+target_include_directories(s40_open_crypto_bridge PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/common_util/include"
+)
+target_compile_definitions(s40_open_crypto_bridge PRIVATE ${S40_BR50_DEFINES})
+
+add_library(s40_open_r0b_util_bridge OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_r0b_util_bridge.c"
+)
+target_include_directories(s40_open_r0b_util_bridge PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/common_util/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/include"
+)
+target_include_directories(s40_open_r0b_util_bridge SYSTEM PRIVATE ${S40_BR50_SDK_INCLUDES})
+target_compile_definitions(s40_open_r0b_util_bridge PRIVATE ${S40_BR50_DEFINES})
+
+add_library(s40_open_icsd_bridge OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_icsd_bridge.c"
+)
+target_include_directories(s40_open_icsd_bridge PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/common_util/include"
+)
+target_compile_definitions(s40_open_icsd_bridge PRIVATE ${S40_BR50_DEFINES})
+
+add_library(s40_open_printf_bridge OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_printf_bridge.c"
+)
+target_include_directories(s40_open_printf_bridge PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/common_util/include"
+)
+target_compile_definitions(s40_open_printf_bridge PRIVATE ${S40_BR50_DEFINES})
+
+set(S40_LC3_BRIDGE_OBJ "")
+if(S40_OPEN_LC3_DEC)
+    list(APPEND S40_BR50_DEFINES S40_OPEN_LC3_DEC=1)
+    target_compile_definitions(s40_sdk_glue PRIVATE S40_OPEN_LC3_DEC=1)
+    add_library(s40_open_lc3_bridge OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_lc3_bridge.c"
+    )
+    target_include_directories(s40_open_lc3_bridge PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/dsp/include"
+    )
+    target_include_directories(s40_open_lc3_bridge SYSTEM PRIVATE ${S40_BR50_SDK_INCLUDES})
+    target_compile_definitions(s40_open_lc3_bridge PRIVATE ${S40_BR50_DEFINES})
+    set(S40_LC3_BRIDGE_OBJ "$<TARGET_OBJECTS:s40_open_lc3_bridge>")
+endif()
+
 add_custom_command(
     OUTPUT "${S40_OUT_ELF}" "${S40_OUT_MAP}"
     COMMAND "${PI32V2_LTO_WRAPPER}"
             -o "${S40_OUT_ELF}"
             $<TARGET_OBJECTS:s40_sdk_glue>
+            $<TARGET_OBJECTS:s40_open_crypto_bridge>
+            $<TARGET_OBJECTS:s40_open_r0b_util_bridge>
+            $<TARGET_OBJECTS:s40_open_icsd_bridge>
+            $<TARGET_OBJECTS:s40_open_printf_bridge>
+            ${S40_LC3_BRIDGE_OBJ}
             "${S40_SFC_OBJECT}"
+            "${S40_LEA_ISO_OBJECT}"
             ${S40_OPTIONAL_AUDIO_OBJECTS}
             ${S40_GRAPH_OBJECTS}
             ${S40_LDAC_OBJECT}
@@ -402,6 +501,8 @@ add_custom_command(
             $<TARGET_LINKER_FILE:s40_dsp>
             $<TARGET_LINKER_FILE:s40_drivers>
             $<TARGET_LINKER_FILE:s40_bsp>
+            $<TARGET_LINKER_FILE:${S40_BOARD_TARGET}>
+            $<TARGET_LINKER_FILE:s40_common_util>
             ${S40_PRUNED_SDK_LIBS}
             --end-group
             -T "${S40_GEN_LD}"
@@ -413,8 +514,13 @@ add_custom_command(
             "${PI32V2_SYS_LIB_DIR}/libcompiler-rt.a"
     DEPENDS
         s40_sdk_glue $<TARGET_OBJECTS:s40_sdk_glue>
-        s40_app s40_proto s40_services s40_dsp s40_drivers s40_bsp s40_platform_br50
-        "${S40_GEN_USED}" "${S40_GEN_LD}" "${S40_SFC_OBJECT}"
+        s40_open_crypto_bridge $<TARGET_OBJECTS:s40_open_crypto_bridge>
+        s40_open_r0b_util_bridge $<TARGET_OBJECTS:s40_open_r0b_util_bridge>
+        s40_open_icsd_bridge $<TARGET_OBJECTS:s40_open_icsd_bridge>
+        s40_open_printf_bridge $<TARGET_OBJECTS:s40_open_printf_bridge>
+        ${S40_LC3_BRIDGE_OBJ}
+        s40_app s40_proto s40_services s40_dsp s40_drivers s40_bsp ${S40_BOARD_TARGET} s40_common_util s40_platform_br50
+        "${S40_GEN_USED}" "${S40_GEN_LD}" "${S40_SFC_OBJECT}" "${S40_LEA_ISO_OBJECT}"
         ${S40_OPTIONAL_AUDIO_OBJECTS} ${S40_GRAPH_OBJECTS} ${S40_LDAC_OBJECT}
     COMMAND_EXPAND_LISTS
     COMMENT "Linking JL7083F6 (br50 / pi32v2 r3 +fprev1) s40_sdk.elf"

@@ -9,6 +9,7 @@ target_include_directories(s40_bsp PUBLIC
 )
 
 target_link_libraries(s40_bsp PUBLIC
+    s40_board
     s40_hal
 )
 

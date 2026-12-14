@@ -650,11 +650,13 @@ def verify_ufw_container(ufw: bytes, expected_preserve_ancif: bool | None = None
     """Comprehensive structural, cipher, JLFS, `h1000`, and `1:1` round-trip verifier."""
     verify_xip_zero_rollback_invariant()
     orig_sha = hashlib.sha256(ufw).hexdigest()
+    assert len(ufw) >= 0x0600, "UFW image too small for header + directory"
 
     h0 = jl_crypt(ufw[:0x40], 0xFFFF)
     hcrc0, dir_crc, flen, n_ent, _ver, _data_off = struct.unpack_from("<HHIHHI", h0, 0)
     assert hcrc0 == crc16_xmodem(h0[2:]), "UFW outer header CRC mismatch"
     assert flen == len(ufw), "UFW length mismatch"
+    assert 0x40 + n_ent * 0x50 <= 0x0600 and 0x40 + n_ent * 0x50 <= len(ufw), "UFW directory out of bounds"
     assert dir_crc == crc16_xmodem(ufw[0x40 : 0x40 + n_ent * 0x50]), "UFW dir_crc mismatch"
     assert ufw[-16:].startswith(b"JLUFW\x00"), "Missing JLUFW trailer"
 
@@ -664,9 +666,12 @@ def verify_ufw_container(ufw: bytes, expected_preserve_ancif: bool | None = None
         ent = jl_crypt(ufw[0x40 + i * 0x50 : 0x40 + (i + 1) * 0x50], 0xFFFF)
         b0, _b1, idx, dcrc, _u6 = struct.unpack_from("<BBHHH", ent, 0)
         d_off, d_len, d_plen, e_off, e_len, addr_f = struct.unpack_from("<IIIIII", ent, 8)
+        assert d_off <= len(ufw) and d_off + d_plen <= len(ufw) and d_len <= d_plen, "UFW entry span out of bounds"
+        assert e_off + e_len <= d_plen, "UFW entry crypt span out of bounds"
         name = ent[64:80].split(b"\x00")[0].decode("utf-8", errors="replace")
         entries.append((i, b0, idx, dcrc, d_off, d_len, d_plen, e_off, e_len, addr_f, name))
         if b0 == 0xFF and name == "tail.bin":
+            assert d_len >= 32, "tail.bin too short for chip key"
             tail_blob = ufw[d_off : d_off + d_len]
             chip_key = derive_chip_key_from_tail(tail_blob[:32])
 

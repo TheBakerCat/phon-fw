@@ -14,10 +14,13 @@
 #include "syscfg_id.h"
 #include "btstack/le/ble_api.h"
 
-/* Non-LEA BLE GATT slave features; omit LL_FEAT_CONN_PARAM_REQ_PROC (bit 1) since btstack does not reply to LL_CONNECTION_PARAM_REQ. */
+/* BLE 5.4 GATT + LE Audio CIS/BIS features; omit bit 1 (LL_FEAT_CONN_PARAM_REQ_PROC)
+ * since btstack does not reply to LL_CONNECTION_PARAM_REQ. */
 #define S40_CLEAN_LE_FEATURES_MASK ( \
     (UINT64_C(1) << 0)  | (UINT64_C(1) << 5)  | (UINT64_C(1) << 8)  | \
-    (UINT64_C(1) << 12) | (UINT64_C(1) << 14) | (UINT64_C(1) << 39) )
+    (UINT64_C(1) << 12) | (UINT64_C(1) << 14) | (UINT64_C(1) << 25) | \
+    (UINT64_C(1) << 29) | (UINT64_C(1) << 31) | (UINT64_C(1) << 32) | \
+    (UINT64_C(1) << 36) | (UINT64_C(1) << 39) )
 
 /* 1. Controller & Stack Modules: Full Classic + LE active with ZERO RCSP/SPP */
 const int config_btctler_modules                        = 0x03; /* CLASSIC | LE */
@@ -125,9 +128,17 @@ const uint64_t config_btctler_le_features               = S40_CLEAN_LE_FEATURES_
 const int config_btctler_le_slave_multilink             = 1;
 const int config_btctler_le_master_multilink            = 0;
 const int config_btctler_le_hw_nums                     = 8;
-const int CONFIG_JL_UNICAST_ENABLE                      = 1;
+/* Standard Android/BAP LE Audio Unicast requires CONFIG_JL_UNICAST_ENABLE = 0
+ * (1 is JieLi proprietary dongle mode only). */
+const int CONFIG_JL_UNICAST_ENABLE                      = 0;
 const int CONFIG_JL_AURACAST_ENABLE                     = 1;
 const u8  lea_auracast_sink_en                          = 1;
+/* Strong override for weak=0 in le_audio_profile.a(hci_iso.c.o) so HCI_LE_Setup_ISO_Data_Path
+ * (0x206e) and Auracast BIG sync HCI commands execute in controller. */
+u8        lea_cfg_support_ll_hci_cmd_in_lea_lib         = 1;
+/* Server-only LE Audio profiles: BAS_S | DIS_S | PACS_S | ASCS_S | VCS_S | CSIS_S |
+ * BASS_S | TMAP_S | MICS_S | UNICAST | AURACAST (CSIS_S + TMAP_S required by Android). */
+u32 lea_cfg_support_profile                             = 0x0002u | 0x0008u | 0x0020u | 0x0080u | 0x2000u | 0x8000u | 0x20000u | 0x200000u | 0x800000u | 0x4000000u | 0x8000000u;
 const int config_btctler_le_slave_conn_update_winden    = 2500;
 const int config_bb_optimized_ctrl                      = (1 << 21) | (1 << 11) | (1 << 12) | (1 << 13);
 const bool config_le_high_priority                      = false;
@@ -149,14 +160,14 @@ const int CONFIG_BTSTACK_SUPPORT_LDAC                   = 1;
 const int CONFIG_BTSTACK_SUPPORT_LHDC                   = 0;
 const int CONFIG_BTSTACK_SUPPORT_APTX                   = 0;
 const int CONFIG_BTSTACK_SUPPORT_LHDC_V5                = 0;
-const int CONFIG_BTSTACK_SUPPORT_LC3                    = 0;
+const int CONFIG_BTSTACK_SUPPORT_LC3                    = 0; /* Classic A2DP a2dp_5lc3_sink_codec only; BLE LE Audio uses CONFIG_BTSTACK_LE_AUDIO_ENABLE=1 + media.a(lc3_dec) preserving _MALLOC_SIZE >= 220 KB */
 const int config_btstask_auto_exit_sniff                = 1;
 const int CONFIG_BTSTACK_LE_AUDIO_ENABLE                = 1;
 const int config_le_sm_support_enable                   = 1;
 const int config_le_sm_sub_sc_enable                    = 1;
 const int config_le_sm_sub_sc_bridge_edr_enable         = 0; /* Disable CTKD so Classic A2DP stays isolated from BLE GATT */
 const int config_le_hci_connection_num                  = 2;
-const int config_le_gatt_server_num                     = 2;
+const int config_le_gatt_server_num                     = 6; /* Primary GATT + Swift Pair + Fast Pair + Find My Apple/Google + spare */
 const int config_le_gatt_client_num                     = 1;
 
 uint8_t a2dp_profile_support                            = 1;

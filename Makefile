@@ -11,16 +11,18 @@ SHELL := /bin/bash
 FW_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 WS_DIR := $(abspath $(FW_DIR)/..)
 SDK_DIR ?= $(abspath $(WS_DIR)/../../git-repos/jieli-gitlab/ai_test/jl708n/SDK)
+BR28_SDK_DIR ?= $(abspath $(WS_DIR)/../../git-repos/jieli-gitlab/JL-Studio/jl701n_le_audio_2.0.0/SDK)
 TOOLCHAIN_CACHE ?= $(WS_DIR)/.agent-tmp/toolchain/jieli
 DOCKER_IMAGE ?= s40-pi32v2-builder:latest
 
 HOST_BUILD_DIR ?= build-host
 BR50_BUILD_DIR ?= build-br50
+BR28_BUILD_DIR ?= build-br28
 Q32S_WORK_DIR ?= $(WS_DIR)/.agent-tmp/p11_q32s_build
 LDAC_BENCH ?= ON
 AUDIO_TRACE ?= OFF
 
-.PHONY: all test check stream toolchain q32s-wom fw pack clean
+.PHONY: all test check stream toolchain q32s-wom fw fw-br28 pack clean
 
 all: test
 
@@ -71,6 +73,21 @@ fw:
 				-DJIELI_SDK_ROOT=/sdk && \
 				cmake --build $(BR50_BUILD_DIR)"; \
 	fi
+
+fw-br28:
+	@bash "$(FW_DIR)/tools/setup_toolchain.sh" --check >/dev/null || bash "$(FW_DIR)/tools/setup_toolchain.sh"
+	@docker run --rm --platform linux/amd64 \
+		--ulimit nofile=65536:65536 \
+		-v "$(TOOLCHAIN_CACHE):/opt/jieli:ro" \
+		-v "$(BR28_SDK_DIR):/sdk-br28:ro" \
+		-v "$(FW_DIR):/ws/s40-firmware" \
+		-w /ws/s40-firmware \
+		"$(DOCKER_IMAGE)" \
+		bash -c "cmake -S . -B $(BR28_BUILD_DIR) -GNinja \
+			-DS40_TARGET_BR28=ON \
+			-DCMAKE_TOOLCHAIN_FILE=cmake/pi32v2-toolchain.cmake \
+			-DJIELI_BR28_SDK_ROOT=/sdk-br28 && \
+			cmake --build $(BR28_BUILD_DIR)"
 
 pack:
 	python3 "$(FW_DIR)/tools/pack_s40_fw.py" --output-dir "$(FW_DIR)/$(BR50_BUILD_DIR)"

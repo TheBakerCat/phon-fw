@@ -89,7 +89,7 @@ const int ESCO_PLC_FADE_IN_POINTS                    = 32;
 const int ESCO_PLC_ADV_ENABLE                        = 1;
 
 /* LC3 24-Bit Unicast (2-CIS) & Auracast (2-BIS) Constants */
-const int LC3_CODEC_STKBUF_RELEASE_ENABLE             = 1;
+const int LC3_CODEC_STKBUF_RELEASE_ENABLE             = 0; /* Keep ~5.3 KB stbuf across stream instead of 100 Hz zalloc/free */
 const int LC3_DECODE_O24bit_ENABLE                    = 1;
 const int LC3_ENCODE_I24bit_ENABLE                    = 1;
 const int LC3_SUPPORT_CH                              = 2;
@@ -180,7 +180,7 @@ int audio_general_init(void)
 
 /* Exact Haylou S40 5-Differential-Mic Platform Configuration (ADC0..ADC4) */
 struct audio_adc_private_param adc_private_param = {
-    .performance_mode = ADC_MODE_HIGH_PERFORMANCE,
+    .performance_mode = ADC_MODE_HIGH_PERFORMANCE, /* Full analog bias headroom for ADC2 talk mic & ANC */
     .mic_ldo_vsel     = 0,   /* 1.5 V base / factory trim on PD09 per S40 v1.0.3.0 */
     .adca_reserved0   = 0,
     .adcb_reserved0   = 0,
@@ -220,9 +220,12 @@ void s40_br50_media_cfg_anchor(void) {}
 int jlstream_event_notify(enum stream_event event, int arg)
 {
     if (event == STREAM_EVENT_LOAD_DECODER) {
-        const struct stream_decoder_info *info = (const void *)(uintptr_t)arg;
+        struct stream_decoder_info *info = (struct stream_decoder_info *)(uintptr_t)arg;
         if (info->coding_type == AUDIO_CODING_AAC) {
             audio_overlay_load_code(AUDIO_CODING_AAC);
+        }
+        if (info->scene == STREAM_SCENE_A2DP && info->coding_type == AUDIO_CODING_LDAC) {
+            info->task_name = "a2dp_dec";
         }
     } else if (event == STREAM_EVENT_GET_NODE_PARM) {
         struct eff_default_parm *param = (void *)(uintptr_t)arg;

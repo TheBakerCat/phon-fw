@@ -149,21 +149,21 @@ def build_eq_blob(
 def build_s40_factory_target_eq_blob() -> bytes:
     """
     Haylou S40 v1.0.3.0 factory acoustic driver-resonance correction curve
-    extracted verbatim from stock stream.bin `MusicEq` Mode 0 ('NARMAL').
+    extracted verbatim from stock stream.bin `MusicEq` Mode 5 ('Custom EQ' base).
     """
     return build_eq_blob(
-        global_gain_db=-6.0,
+        global_gain_db=0.0,
         bands=[
             (0,    30,  0.0, 0.70),  # HPF 30 Hz subsonic protection
-            (4,   135,  3.0, 2.00),  # Low-Shelf +3.0 dB @ 135 Hz (S=2.0)
-            (2,   150, -5.5, 0.45),  # Peaking -5.5 dB @ 150 Hz
-            (2,   265, -5.0, 0.70),  # Peaking -5.0 dB @ 265 Hz
-            (2,   700, -1.5, 1.00),  # Peaking -1.5 dB @ 700 Hz
+            (4,   130,  2.0, 1.50),  # Low-Shelf +2.0 dB @ 130 Hz (S=1.5)
+            (2,   130, -5.5, 0.45),  # Peaking -5.5 dB @ 130 Hz
+            (2,   265, -5.5, 0.70),  # Peaking -5.5 dB @ 265 Hz
+            (2,   700, -2.0, 1.00),  # Peaking -2.0 dB @ 700 Hz
             (2,  1100, -2.5, 1.10),  # Peaking -2.5 dB @ 1100 Hz
             (2,  2500, -2.0, 2.20),  # Peaking -2.0 dB @ 2500 Hz
-            (2,  6200, -7.0, 3.30),  # Peaking -7.0 dB @ 6200 Hz (40mm breakup notch)
+            (2,  6200, -8.0, 3.00),  # Peaking -8.0 dB @ 6200 Hz (40mm breakup notch)
             (2,  8000, -1.5, 4.00),  # Peaking -1.5 dB @ 8000 Hz
-            (2, 10100, -1.0, 4.00),  # Peaking -1.0 dB @ 10100 Hz
+            (2, 10000, -5.0, 4.00),  # Peaking -5.0 dB @ 10000 Hz
             (7,    40,  0.0, 0.70),  # HP_ADV order=0 (bypassed)
             (8, 18000,  0.0, 0.70),  # LP_ADV order=0 (bypassed)
         ],
@@ -215,7 +215,10 @@ def build_limiter_32bit_blob(threshold_milli_db: int = -500) -> bytes:
 # Calibrated Haylou S40 v1.0.3.0 hardware node blobs (preserved verbatim)
 BLOB_VOL_TONE    = bytes.fromhex("001000d3ffffff010000000008000000")
 BLOB_VOL_KTONE   = bytes.fromhex("001000d3ffffff010000000006000000")
-BLOB_VOL_MEDIA   = bytes.fromhex("001000d3ffffff010000000010000000")
+# Media volume curve: -36..+4 dB across 16 steps (gain_max=25967 < 32767 s16-safe;
+# protected downstream by 24-bit Q23 MusicEq -> 32-bit lookahead MusicLimiter @ -0.5 dBFS).
+# Restores stock S40 60-70% comfortable loudness + generous headroom without clipping.
+BLOB_VOL_MEDIA   = struct.pack("<BHiBii", 0, 16, -36, 1, 4, 16)
 BLOB_VOL_LINEIN  = bytes.fromhex("006400d3ffffff010000000032000000")
 BLOB_VOL_CALL    = bytes.fromhex("000f00ddffffff01fbffffff0f000000")
 BLOB_BT_SYNC     = bytes.fromhex("0100")

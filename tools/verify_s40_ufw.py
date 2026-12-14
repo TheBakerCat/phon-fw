@@ -35,6 +35,11 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="Optional companion .s40ota image to verify (auto-checked if sibling .s40ota exists)",
     )
+    ap.add_argument(
+        "--signing-key-file",
+        default="",
+        help="Optional 32-byte P-256 signing key file (auto-uses .agent-tmp/ota-test.key if present)",
+    )
     args = ap.parse_args(argv)
 
     ufw_path = Path(args.ufw)
@@ -53,7 +58,11 @@ def main(argv: list[str] | None = None) -> int:
 
     ota_path = Path(args.ota) if args.ota else ufw_path.with_suffix(".s40ota")
     if ota_path.is_file():
-        priv = pack.derive_dev_private_key()
+        key_path = Path(args.signing_key_file) if args.signing_key_file else (TOOLS_DIR.parent / ".agent-tmp/ota-test.key")
+        if key_path.is_file() and key_path.stat().st_size == 32:
+            priv = int.from_bytes(key_path.read_bytes(), "big")
+        else:
+            priv = pack.derive_dev_private_key()
         pub = pack.p256_public_key_xy(priv)
         ota_info = pack.verify_s40ota_image(ota_path.read_bytes(), pub)
         ecrc_val = ota_info.get("ecrc", ota_info.get("expected_crc16", 0))
