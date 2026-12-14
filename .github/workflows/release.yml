@@ -182,16 +182,17 @@ jobs:
           python3 tools/verify_phon_ufw.py --board "${{ matrix.board }}" --signing-key-file "$KEY_FILE" "${BUILD_DIR}/${{ matrix.board }}.ufw"
           if [ "${{ matrix.soc }}" = "br50" ]; then
             python3 - <<'PY'
-            import os, pathlib, re
-            map_path = pathlib.Path(f"build-{os.environ['SOC']}/{os.environ['ELF_NAME']}.map")
-            text = map_path.read_text(errors="replace")
-            m = re.search(r"0x([0-9a-fA-F]+)\s+_MALLOC_SIZE\b", text)
-            assert m, "_MALLOC_SIZE symbol not found in linker map"
-            malloc_size = int(m.group(1), 16)
-            print(f"_MALLOC_SIZE = 0x{malloc_size:x} ({malloc_size} B)")
-            assert malloc_size >= 225280, f"_MALLOC_SIZE too small: {malloc_size} < 225280"
-            assert "gptimer.c.o" not in text, "Unexpected gptimer.c.o linked in BR50 firmware"
-            PY
+          import os, pathlib, re
+          map_path = pathlib.Path(f"build-{os.environ['SOC']}/{os.environ['ELF_NAME']}.map")
+          text = map_path.read_text(errors="replace")
+          m = re.search(r"0x([0-9a-fA-F]+)\s+_MALLOC_SIZE\b", text)
+          assert m, "_MALLOC_SIZE symbol not found in linker map"
+          malloc_size = int(m.group(1), 16)
+          print(f"_MALLOC_SIZE = 0x{malloc_size:x} ({malloc_size} B)")
+          assert malloc_size >= 225280, f"_MALLOC_SIZE too small: {malloc_size} < 225280"
+          assert "gptimer.c.o" not in text, "Unexpected gptimer.c.o linked in BR50 firmware"
+          assert "aes_hw.c.o" not in text, "Unexpected btctrler aes_hw.c.o linked in BR50 firmware"
+          PY
           fi
         env:
           SOC: ${{ matrix.soc }}
