@@ -5,6 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "s40/hal/led.h"
+#include "s40/hal/touch.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif

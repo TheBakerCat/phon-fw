@@ -178,7 +178,7 @@ int s40_icm_init(void)
     uint8_t whoami = 0u;
     if (s40_icm_reg_read_u8(S40_ICM_REG_WHO_AM_I, &whoami) != S40_OK ||
         (whoami != S40_IMU_WHOAMI_ICM42607P && whoami != S40_IMU_WHOAMI_ICM42670P)) {
-        g_s40_icm.online = false;
+        (void)s40_icm_power_down();
         g_s40_icm.whoami = 0u;
         return S40_ERR_IO;
     }

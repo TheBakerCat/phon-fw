@@ -55,10 +55,8 @@ int s40_icm_read_fifo(s40_icm_sample_t *out_samples, size_t max_samples,
         return S40_ERR_IO;
     }
 
-    uint16_t pkt_cnt = (uint16_t)((uint16_t)cnt_le[0] | ((uint16_t)cnt_le[1] << 8));
-    if (pkt_cnt > max_samples) {
-        pkt_cnt = (uint16_t)max_samples;
-    }
+    uint16_t orig_cnt = (uint16_t)((uint16_t)cnt_le[0] | ((uint16_t)cnt_le[1] << 8));
+    uint16_t pkt_cnt  = (orig_cnt > max_samples) ? (uint16_t)max_samples : orig_cnt;
 
     uint32_t step_us = 10000u;
     if (g_s40_icm.rate_mode == S40_ICM_RATE_400HZ) {
@@ -89,7 +87,7 @@ int s40_icm_read_fifo(s40_icm_sample_t *out_samples, size_t max_samples,
             (int16_t)((uint16_t)pkt[9]  | ((uint16_t)pkt[10] << 8)),
             (int16_t)((uint16_t)pkt[11] | ((uint16_t)pkt[12] << 8))
         };
-        const uint32_t off_ms = ((uint32_t)(pkt_cnt - 1u - i) * step_us) / 1000u;
+        const uint32_t off_ms = ((uint32_t)(orig_cnt - 1u - i) * step_us) / 1000u;
         const uint32_t ts_ms  = (now_ms >= off_ms) ? (now_ms - off_ms) : 0u;
         s40_icm_transform_raw(acc, gyro, has_gyro, ts_ms, &out_samples[valid++]);
     }

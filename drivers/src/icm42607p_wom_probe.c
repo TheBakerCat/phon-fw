@@ -11,6 +11,12 @@
 
 #include <string.h>
 
+static bool pin_is_reserved_periph(uint8_t pin)
+{
+    return (pin == S40_PIN_LED_RED) || (pin == S40_PIN_LED_WHITE) ||
+           (pin == S40_PIN_TOUCH_RIGHT);
+}
+
 int s40_icm_probe_int_pin(int *out_int_line)
 {
     if (!g_s40_icm.online) {
@@ -23,9 +29,11 @@ int s40_icm_probe_int_pin(int *out_int_line)
     size_t cand_cnt = 0u;
     const uint8_t *cands = s40_led_probe_candidates(&cand_cnt);
 
-    /* 1. Temporarily set ONLY verified unmapped candidates to digital input + 10k pull-up */
+    /* 1. Temporarily set ONLY truly free unmapped candidates (skip LED/Touch) */
     for (size_t i = 0u; i < cand_cnt; i++) {
-        s40_hal_gpio_configure(cands[i], S40_GPIO_IN_PU10K);
+        if (!pin_is_reserved_periph(cands[i])) {
+            s40_hal_gpio_configure(cands[i], S40_GPIO_IN_PU10K);
+        }
     }
 
     /* 2. Mask all interrupt sources so INT1/INT2 outputs reflect idle polarity */
@@ -66,7 +74,7 @@ int s40_icm_probe_int_pin(int *out_int_line)
         }
 
         for (size_t i = 0u; i < cand_cnt && i < S40_LED_PROBE_CANDIDATE_COUNT; i++) {
-            if (sig[i] == 0x2Au) {
+            if (!pin_is_reserved_periph(cands[i]) && sig[i] == 0x2Au) {
                 found_pin  = (int)cands[i];
                 found_line = line;
                 break;
@@ -74,9 +82,12 @@ int s40_icm_probe_int_pin(int *out_int_line)
         }
     }
 
-    /* 4. Restore INT_CONFIG to open-drain idle and restore unmapped pins to High-Z */
+    /* 4. Restore INT_CONFIG to open-drain idle and restore probed pins to High-Z */
     (void)s40_icm_reg_write_u8(S40_ICM_REG_INT_CONFIG, 0x00u);
     for (size_t i = 0u; i < cand_cnt; i++) {
+        if (pin_is_reserved_periph(cands[i])) {
+            continue;
+        }
         if ((int)cands[i] == found_pin) {
             s40_hal_gpio_configure(cands[i], S40_GPIO_IN_PD10K);
         } else {

@@ -1,8 +1,9 @@
 /*
- * Haylou S40 PB01 4-Button ADKEY Resistor-Ladder Decoder & Edge/Long-Press Tracker
+ * Board-Driven ADKEY Resistor-Ladder Decoder & Edge/Long-Press Tracker
  */
 
 #include "s40/bsp/adkey.h"
+#include "s40/board/descriptor.h"
 #include "s40/hal/adc.h"
 
 #include <string.h>
@@ -27,24 +28,15 @@ void s40_adkey_reset(void)
 
 uint32_t s40_adkey_decode_raw(uint16_t adc_10bit)
 {
-    if (adc_10bit <= S40_ADKEY_ADC_KEY0_MAX) {
-        return S40_KEY_POWER_PLAY;
+    const s40_board_descriptor_t *board = s40_board_descriptor();
+    if (board == NULL || board->adkey_windows == NULL) {
+        return S40_KEY_NONE;
     }
-    if (adc_10bit >= S40_ADKEY_ADC_CHORD_ANC_VOLM_LO &&
-        adc_10bit <= S40_ADKEY_ADC_CHORD_ANC_VOLM_HI) {
-        return S40_CHORD_ANC_PLUS_VOLDOWN;
-    }
-    if (adc_10bit >= S40_ADKEY_ADC_KEY1_VOLP_LO &&
-        adc_10bit <= S40_ADKEY_ADC_KEY1_VOLP_HI) {
-        return S40_KEY_VOL_UP;
-    }
-    if (adc_10bit >= S40_ADKEY_ADC_KEY2_VOLM_LO &&
-        adc_10bit <= S40_ADKEY_ADC_KEY2_VOLM_HI) {
-        return S40_KEY_VOL_DOWN;
-    }
-    if (adc_10bit >= S40_ADKEY_ADC_KEY3_ANC_LO &&
-        adc_10bit <= S40_ADKEY_ADC_KEY3_ANC_HI) {
-        return S40_KEY_ANC;
+    for (size_t i = 0u; i < board->adkey_window_count; ++i) {
+        const s40_adkey_window_t *w = &board->adkey_windows[i];
+        if (adc_10bit >= w->adc_min && adc_10bit <= w->adc_max) {
+            return w->key_mask;
+        }
     }
     return S40_KEY_NONE;
 }
@@ -56,13 +48,18 @@ uint32_t s40_adkey_read_mask(void)
 
 void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
 {
+    const s40_board_descriptor_t *board = s40_board_descriptor();
+    const uint32_t power_long_ms  = board->adkey_power_long_ms;
+    const uint32_t volume_long_ms = board->adkey_volume_long_ms;
+    const uint32_t chord_mask     = board->adkey_rescue_chord_mask;
+
     const uint32_t cur      = s40_adkey_read_mask();
     const uint32_t pressed  = cur & ~g_adkey.prev_mask;
     const uint32_t released = g_adkey.prev_mask & ~cur;
     uint32_t short_clicks   = released;
     uint32_t volume_long_presses = 0u;
     bool power_long_3s      = false;
-    const bool is_chord     = (cur == S40_CHORD_ANC_PLUS_VOLDOWN);
+    const bool is_chord     = (cur == chord_mask);
 
     if (is_chord) {
         g_adkey.chord_latched = true;
@@ -78,7 +75,7 @@ void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
             g_adkey.volume_down_ms = now_ms;
             g_adkey.volume_long_fired = false;
         } else if (!g_adkey.volume_long_fired &&
-                   (now_ms - g_adkey.volume_down_ms) >= S40_ADKEY_VOLUME_LONG_MS) {
+                   (now_ms - g_adkey.volume_down_ms) >= volume_long_ms) {
             g_adkey.volume_long_fired = true;
             volume_long_presses = cur;
         }
@@ -93,7 +90,7 @@ void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
             g_adkey.pwr_down_ms     = now_ms;
             g_adkey.pwr_long_fired  = false;
         } else if (!g_adkey.pwr_long_fired &&
-                   (now_ms - g_adkey.pwr_down_ms) >= S40_ADKEY_POWER_LONG_MS) {
+                   (now_ms - g_adkey.pwr_down_ms) >= power_long_ms) {
             g_adkey.pwr_long_fired = true;
             power_long_3s          = true;
         }
@@ -107,7 +104,7 @@ void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
 
     const bool rescue_chord = g_adkey.chord_latched;
     if (rescue_chord) {
-        short_clicks &= ~(uint32_t)S40_CHORD_ANC_PLUS_VOLDOWN;
+        short_clicks &= ~chord_mask;
         if (cur == S40_KEY_NONE) {
             g_adkey.chord_latched = false;
         }
@@ -116,12 +113,12 @@ void s40_adkey_scan(uint32_t now_ms, s40_adkey_event_t *out_evt)
     g_adkey.prev_mask = cur;
 
     if (out_evt != NULL) {
-        out_evt->held_mask      = cur;
-        out_evt->pressed_edges  = pressed;
-        out_evt->released_edges = released;
-        out_evt->short_clicks   = short_clicks;
+        out_evt->held_mask           = cur;
+        out_evt->pressed_edges       = pressed;
+        out_evt->released_edges      = released;
+        out_evt->short_clicks        = short_clicks;
         out_evt->volume_long_presses = volume_long_presses;
-        out_evt->power_long_3s  = power_long_3s;
-        out_evt->rescue_chord   = rescue_chord;
+        out_evt->power_long_3s       = power_long_3s;
+        out_evt->rescue_chord        = rescue_chord;
     }
 }
