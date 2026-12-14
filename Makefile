@@ -88,6 +88,14 @@ fw:
 		if [ -n "$(PHON_OTA_KEY_FILE)" ] && [ -f "$(PHON_OTA_KEY_FILE)" ]; then \
 			DOCKER_EXTRA_ARGS+=(-v "$(PHON_OTA_KEY_FILE):/ws/ota.key:ro" -e PHON_OTA_KEY_FILE=/ws/ota.key); \
 		fi; \
+		HOST_GIT_EXACT="$$(git -C "$(FW_DIR)" describe --tags --exact-match 2>/dev/null || true)"; \
+		HOST_GIT_NEAREST="$$(git -C "$(FW_DIR)" describe --tags --abbrev=0 2>/dev/null || true)"; \
+		HOST_GIT_SHA="$$(git -C "$(FW_DIR)" rev-parse --short=7 HEAD 2>/dev/null || true)"; \
+		HOST_GIT_DIRTY="$$(test -n "$$(git -C "$(FW_DIR)" status --porcelain 2>/dev/null)" && echo 1 || echo 0)"; \
+		DOCKER_EXTRA_ARGS+=(-e "PHON_GIT_EXACT_TAG=$$HOST_GIT_EXACT" -e "PHON_GIT_NEAREST_TAG=$$HOST_GIT_NEAREST" -e "PHON_GIT_SHA=$$HOST_GIT_SHA" -e "PHON_GIT_DIRTY=$$HOST_GIT_DIRTY"); \
+		if [ -n "$$PHON_FW_VERSION" ]; then \
+			DOCKER_EXTRA_ARGS+=(-e "PHON_FW_VERSION=$$PHON_FW_VERSION"); \
+		fi; \
 		docker run --rm --platform linux/amd64 \
 			--ulimit nofile=65536:65536 \
 			-v "$(JIELI_BR50_SDK_DIR):/sdk:ro" \

@@ -40,6 +40,8 @@ phon_gatt_status_t s40_op_rollback(const uint8_t *p, uint16_t plen, uint8_t *r, 
 phon_gatt_status_t s40_op_dfu(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 phon_gatt_status_t s40_op_crash_dump(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 phon_gatt_status_t s40_op_hw1_probe(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+phon_gatt_status_t s40_op_switch_bank(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
+phon_gatt_status_t s40_op_read_device_logs(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 
 phon_gatt_status_t s40_op_smart_anc_set_cfg(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);
 phon_gatt_status_t s40_op_smart_anc_get_cfg(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);

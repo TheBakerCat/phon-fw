@@ -13,6 +13,7 @@
 #include "s40/services/crash_store.h"
 #include "s40/bsp/led_probe.h"
 #include "s40/services/ota_dualbank.h"
+#include "s40/services/usb_console.h"
 #include "s40/hal/flash.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/pm.h"
@@ -389,4 +390,43 @@ phon_gatt_status_t s40_op_hw1_probe(const uint8_t *p, uint16_t plen, uint8_t *r,
     }
 
     return PHON_GATT_STATUS_ERR_INVALID_ARG;
+}
+
+phon_gatt_status_t s40_op_switch_bank(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    (void)r; (void)rl;
+    if (plen != 5u || (p[0] != 1u && p[0] != 2u) ||
+        s40_wire_rd_le32(&p[1]) != PHON_SWITCH_BANK_MAGIC_LE) {
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
+    }
+    const uint8_t target_bank = p[0];
+    uint8_t prev_active = 1u;
+    s40_ota_get_bank_status(&prev_active, NULL, NULL, NULL, NULL);
+    const int rc = s40_ota_switch_to_bank(target_bank);
+    if (rc == S40_ERR_ARG) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+    if (rc == S40_ERR_IO)  { return PHON_GATT_STATUS_ERR_HW_FAIL; }
+    if (rc != S40_OK)      { return PHON_GATT_STATUS_ERR_STATE; }
+    s40_proto_kv_flush_now();
+    if (target_bank != prev_active) {
+        s40_hal_pm_reboot_system();
+    }
+    return PHON_GATT_STATUS_OK;
+}
+
+phon_gatt_status_t s40_op_read_device_logs(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    if (plen != 0u && plen != 4u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+
+    const uint16_t off = (plen == 4u) ? s40_wire_rd_le16(&p[0]) : 0u;
+    uint16_t req = (plen == 4u) ? s40_wire_rd_le16(&p[2]) : 256u;
+    if (req > (PHON_GATT_MAX_PAYLOAD - 5u)) { req = (uint16_t)(PHON_GATT_MAX_PAYLOAD - 5u); }
+
+    uint32_t total_u32 = 0u;
+    const uint32_t got = s40_log_read_snapshot(off, (char *)&r[*rl + 4u], req, &total_u32);
+    const uint16_t total = (total_u32 > 0xFFFFu) ? 0xFFFFu : (uint16_t)total_u32;
+    const uint16_t slice = (got <= 0xFFFFu) ? (uint16_t)got : 0xFFFFu;
+    s40_wire_wr_le16(&r[*rl], total); *rl += 2u;
+    s40_wire_wr_le16(&r[*rl], slice); *rl += 2u;
+    *rl += slice;
+    return PHON_GATT_STATUS_OK;
 }

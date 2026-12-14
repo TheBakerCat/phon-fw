@@ -45,6 +45,9 @@ int s40_ota_verify_signature(const uint8_t hash32[32], const uint8_t sig64[64]);
 /* Dual-Bank NOR OTA Engine (ota_dualbank.c) */
 uint32_t s40_ota_get_active_bank_base(void);
 uint32_t s40_ota_get_passive_bank_base(void);
+void s40_ota_get_bank_status(uint8_t *out_active_bank, bool *out_b1_valid, bool *out_b2_valid,
+                             uint16_t *out_b1_seq, uint16_t *out_b2_seq);
+int s40_ota_switch_to_bank(uint8_t target_bank);
 int s40_ota_read_h1000_header(uint32_t bank_base, phon_h1000_hdr_t *out_dec_hdr);
 bool s40_ota_read_and_validate_h1000(uint32_t bank_base, phon_h1000_hdr_t *out_dec_hdr);
 bool s40_ota_validate_rollback_bank(uint32_t bank_base);
@@ -70,6 +73,7 @@ int s40_tentative_check_ota_allowed(void);
 int s40_tentative_confirm_running_bank(void);
 int s40_tentative_early_boot_guard(void);
 int s40_tentative_check_timeout(uint32_t elapsed_boot_ms);
+int s40_tentative_clear_stale_for_bank(uint32_t target_bank_base);
 int s40_ota_force_rollback(void);
 
 #ifdef __cplusplus

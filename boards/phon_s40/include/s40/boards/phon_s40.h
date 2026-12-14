@@ -23,6 +23,7 @@ extern "C" {
  * 1. Silicon & Board Identity Constants
  * ========================================================================== */
 #define S40_BOARD_NAME                  "phon_s40"
+#define S40_MODEL_NAME                  "Haylou S40"
 #define S40_SOC_PART_NUMBER             "JL7083F6"
 #define S40_SOC_SERIES                  "JL708N"
 

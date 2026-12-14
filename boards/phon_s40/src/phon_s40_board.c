@@ -24,6 +24,7 @@ static const s40_adkey_window_t k_phon_s40_adkey_windows[] = {
 
 const s40_board_descriptor_t k_s40_board_phon_s40 = {
     .board_name              = S40_BOARD_NAME,
+    .model_name              = S40_MODEL_NAME,
     .soc_part_number         = S40_SOC_PART_NUMBER,
     .soc_series              = S40_SOC_SERIES,
 

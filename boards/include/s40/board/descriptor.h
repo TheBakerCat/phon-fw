@@ -23,6 +23,7 @@ typedef struct {
 
 typedef struct {
     const char *board_name;
+    const char *model_name;
     const char *soc_part_number;
     const char *soc_series;
 

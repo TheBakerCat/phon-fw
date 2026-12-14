@@ -1094,6 +1094,251 @@ static void test_device_name_0x06(void)
           "0x06 name persists in Flash KV across reboot");
 }
 
+static void test_build_info_0x07(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(5u);
+    s40_gatt_router_reset();
+
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+    uint8_t extra = 0x01u;
+    CHECK(exec_cmd(220u, PHON_OP_GET_BUILD_INFO, &extra, 1u, rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x07 rejects non-empty payload");
+
+    CHECK(exec_cmd(221u, PHON_OP_GET_BUILD_INFO, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK,
+          "0x07 GET_BUILD_INFO succeeds");
+    const uint8_t expected_bflags =
+        (uint8_t)((S40_FW_IS_RELEASE ? PHON_BUILD_FLAG_RELEASE : 0u) |
+                  (S40_FW_IS_DIRTY ? PHON_BUILD_FLAG_DIRTY : 0u));
+    CHECK(rsp[8] == (uint8_t)S40_FW_VER_MAJOR &&
+          rsp[9] == (uint8_t)S40_FW_VER_MINOR &&
+          rsp[10] == (uint8_t)S40_FW_VER_PATCH &&
+          rsp[11] == expected_bflags &&
+          rsp[12] == 1u &&
+          rsp[13] == PHON_BANK_FLAG_BANK1_VALID &&
+          s40_wire_rd_le16(&rsp[14]) == 5u &&
+          s40_wire_rd_le16(&rsp[16]) == 0u,
+          "0x07 fixed build & bank status header matches");
+
+    const uint8_t ver_len = rsp[18];
+    size_t exp_ver_len = strlen(S40_FW_BUILD_STR);
+    if (exp_ver_len > PHON_BUILD_STR_MAX_BYTES) { exp_ver_len = PHON_BUILD_STR_MAX_BYTES; }
+    CHECK(ver_len == exp_ver_len &&
+          memcmp(&rsp[19], S40_FW_BUILD_STR, ver_len) == 0,
+          "0x07 returns compiled build string");
+
+    const uint8_t model_len = rsp[19u + ver_len];
+    CHECK(model_len == strlen("Haylou S40") &&
+          memcmp(&rsp[20u + ver_len], "Haylou S40", model_len) == 0,
+          "0x07 returns Haylou S40 model name");
+
+    CHECK(exec_cmd(222u, PHON_OP_GET_DEVICE_STATE, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[8] == (uint8_t)S40_FW_VER_MAJOR &&
+          rsp[9] == (uint8_t)S40_FW_VER_MINOR &&
+          rsp[10] == (uint8_t)S40_FW_VER_PATCH,
+          "0x01 GET_DEVICE_STATE emits S40_FW_VER_*");
+
+    /* Verify 0x07 and 0x38 are allowed while OTA is busy */
+    uint8_t ota_begin_pl[39];
+    memset(ota_begin_pl, 0, sizeof(ota_begin_pl));
+    s40_wire_wr_le32(&ota_begin_pl[0], 4096u);
+    s40_wire_wr_le16(&ota_begin_pl[4], 0x1234u);
+    (void)exec_cmd(223u, PHON_OP_OTA_BEGIN, ota_begin_pl, sizeof(ota_begin_pl), rsp, &rlen);
+    CHECK(s40_gatt_ota_is_busy(), "OTA busy armed");
+    CHECK(exec_cmd(224u, PHON_OP_GET_BUILD_INFO, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK,
+          "0x07 allowed while OTA busy");
+    uint8_t log_req[4] = { 0u, 0u, 64u, 0u };
+    CHECK(exec_cmd(225u, PHON_OP_READ_DEVICE_LOGS, log_req, sizeof(log_req), rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK,
+          "0x38 allowed while OTA busy");
+    uint8_t ota_abort[1] = { 0xABu };
+    CHECK(exec_cmd(226u, PHON_OP_OTA_BEGIN, ota_abort, 1u, rsp, &rlen) == 0, "OTA abort");
+}
+
+static void test_switch_bank_0x37(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(3u);
+    s40_gatt_router_reset();
+
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+
+    /* Reject malformed args & empty passive bank */
+    uint8_t bad_short[4] = { 2u, 'B', 'N', 'K' };
+    CHECK(exec_cmd(230u, PHON_OP_SWITCH_BANK, bad_short, sizeof(bad_short), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x37 rejects short payload");
+
+    uint8_t bad_bank[5] = { 3u, 'B', 'N', 'K', '!' };
+    CHECK(exec_cmd(231u, PHON_OP_SWITCH_BANK, bad_bank, sizeof(bad_bank), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x37 rejects invalid bank index 3");
+
+    uint8_t bad_magic[5] = { 2u, 'B', 'A', 'D', '!' };
+    CHECK(exec_cmd(232u, PHON_OP_SWITCH_BANK, bad_magic, sizeof(bad_magic), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x37 rejects invalid magic");
+
+    uint8_t sw_b2[5] = { 2u, 'B', 'N', 'K', '!' };
+    uint8_t sw_b1[5] = { 1u, 'B', 'N', 'K', '!' };
+    CHECK(exec_cmd(233u, PHON_OP_SWITCH_BANK, sw_b2, sizeof(sw_b2), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_STATE,
+          "0x37 rejects switching to empty Bank 2");
+
+    /* Flash valid firmware into Bank 2 (seq = 4) and confirm it */
+    static uint8_t img[4608];
+    for (size_t i = 0u; i < sizeof(img); ++i) { img[i] = (uint8_t)(i * 17u + 3u); }
+    uint8_t sha[32];
+    s40_sha256_compute(img, sizeof(img), sha);
+    s40_ota_set_require_signature(false);
+    CHECK(s40_ota_begin(sizeof(img), s40_crc16_xmodem(img, sizeof(img)), sha, NULL) == S40_OK &&
+          s40_ota_write_chunk(0u, img, sizeof(img)) == S40_OK &&
+          s40_ota_finalize_and_arm_tentative() == S40_OK,
+          "Stage valid Bank 2 image");
+    s40_ota_set_require_signature(true);
+
+    s40_sim_flash_select_bank_like_uboot();
+    CHECK(s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE, "Booted into Bank 2");
+    CHECK(s40_tentative_early_boot_guard() == S40_OK, "Early boot guard armed");
+    CHECK(exec_cmd(234u, PHON_OP_SWITCH_BANK, sw_b1, sizeof(sw_b1), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_STATE,
+          "0x37 rejected while tentative boot is pending");
+    CHECK(s40_tentative_confirm_running_bank() == S40_OK, "Confirm Bank 2");
+
+    /* Same-bank switch is a safe no-op with zero reboots */
+    const uint32_t reboots0 = s40_sim_get_reboot_count();
+    CHECK(exec_cmd(235u, PHON_OP_SWITCH_BANK, sw_b2, sizeof(sw_b2), rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK &&
+          s40_sim_get_reboot_count() == reboots0,
+          "0x37 to active Bank 2 is a safe no-op");
+
+    /* Switch Bank 2 (seq=4) -> Bank 1 (seq=5), non-destructive */
+    CHECK(exec_cmd(236u, PHON_OP_SWITCH_BANK, sw_b1, sizeof(sw_b1), rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK &&
+          s40_sim_get_reboot_count() == reboots0 + 1u &&
+          s40_ota_get_active_bank_base() == S40_FLASH_BANK1_BASE,
+          "0x37 switches Bank 2 -> Bank 1 and reboots");
+
+    phon_h1000_hdr_t h1, h2;
+    CHECK(s40_ota_read_and_validate_h1000(S40_FLASH_BANK1_BASE, &h1) && h1.seq == 5u &&
+          s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, &h2) && h2.seq == 4u,
+          "Both Bank 1 (seq=5) and Bank 2 (seq=4) remain 100% valid");
+    CHECK(exec_cmd(237u, PHON_OP_GET_BUILD_INFO, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[12] == 1u &&
+          rsp[13] == (PHON_BANK_FLAG_BANK1_VALID | PHON_BANK_FLAG_BANK2_VALID) &&
+          s40_wire_rd_le16(&rsp[14]) == 5u &&
+          s40_wire_rd_le16(&rsp[16]) == 4u,
+          "0x07 reports Bank 1 active, both valid, seq 5 & 4");
+
+    /* Switch back Bank 1 (seq=5) -> Bank 2 (seq=6), non-destructive */
+    CHECK(exec_cmd(238u, PHON_OP_SWITCH_BANK, sw_b2, sizeof(sw_b2), rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK &&
+          s40_sim_get_reboot_count() == reboots0 + 2u &&
+          s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE,
+          "0x37 switches back Bank 1 -> Bank 2 and reboots");
+    CHECK(s40_ota_read_and_validate_h1000(S40_FLASH_BANK1_BASE, &h1) && h1.seq == 5u &&
+          s40_ota_read_and_validate_h1000(S40_FLASH_BANK2_BASE, &h2) && h2.seq == 6u,
+          "Both Bank 1 (seq=5) and Bank 2 (seq=6) remain 100% valid after switchback");
+}
+
+static void test_read_device_logs_0x38(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    s40_gatt_router_reset();
+    (void)s40_usb_console_init();
+
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+    uint8_t bad_arg[1] = { 0u };
+    CHECK(exec_cmd(240u, PHON_OP_READ_DEVICE_LOGS, bad_arg, sizeof(bad_arg), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x38 rejects invalid arg length");
+
+    s40_sim_set_uptime_ms(12345u);
+    s40_log("alpha line\n");
+    s40_sim_advance_ms(678u);
+    s40_log("[+00013.023] already_ts\n");
+    s40_log("[00013.023] zero_ts\n");
+    s40_log("beta line\n");
+
+    char assembled[4096];
+    uint32_t off = 0u;
+    uint16_t expected_total = 0u;
+    for (unsigned page = 0u; page < 32u; ++page) {
+        uint8_t req[4];
+        s40_wire_wr_le16(&req[0], (uint16_t)off);
+        s40_wire_wr_le16(&req[2], 24u);
+        CHECK(exec_cmd(241u, PHON_OP_READ_DEVICE_LOGS, req, sizeof(req), rsp, &rlen) == 0 &&
+              rsp[7] == PHON_GATT_STATUS_OK,
+              "0x38 paginated read succeeds");
+        const uint16_t total = s40_wire_rd_le16(&rsp[8]);
+        const uint16_t slice = s40_wire_rd_le16(&rsp[10]);
+        if (page == 0u) { expected_total = total; }
+        CHECK(total == expected_total && total > 0u, "0x38 total remains stable across pages");
+        CHECK(off + slice <= sizeof(assembled) - 1u, "0x38 fits assembled buffer");
+        if (slice == 0u) { break; }
+        memcpy(&assembled[off], &rsp[12], slice);
+        off += slice;
+        if (off >= total) { break; }
+    }
+    assembled[off] = '\0';
+    CHECK(off == expected_total, "0x38 reassembled full log snapshot");
+    CHECK(strstr(assembled, "[00012.345] alpha line\n") != NULL &&
+          strstr(assembled, "[+00013.023] already_ts\n") != NULL &&
+          strstr(assembled, "[00013.023] zero_ts\n") != NULL &&
+          strstr(assembled, "[00013.023] beta line\n") != NULL &&
+          strstr(assembled, "] [+") == NULL &&
+          strstr(assembled, "] [0") == NULL,
+          "0x38 timestamps added once at start-of-line without double prefixing");
+
+    /* Snapshot read must not advance g_log_read_pos */
+    char ring_drain[512];
+    const size_t drained = s40_usb_console_read_log_ring(ring_drain, sizeof(ring_drain));
+    CHECK(drained == expected_total &&
+          memcmp(ring_drain, assembled, drained) == 0,
+          "0x38 snapshot does not consume USB console read cursor");
+
+    /* Ring wrap-around safety (> 4096 bytes) */
+    for (unsigned i = 0u; i < 160u; ++i) {
+        s40_sim_advance_ms(5u);
+        s40_log("wrap-%04u-payload-0123456789abcdef\n", i);
+    }
+    off = 0u;
+    expected_total = 0u;
+    for (unsigned page = 0u; page < 32u; ++page) {
+        uint8_t req[4];
+        s40_wire_wr_le16(&req[0], (uint16_t)off);
+        s40_wire_wr_le16(&req[2], 502u);
+        CHECK(exec_cmd(242u, PHON_OP_READ_DEVICE_LOGS, req, sizeof(req), rsp, &rlen) == 0 &&
+              rsp[7] == PHON_GATT_STATUS_OK,
+              "0x38 wrapped ring paginated read succeeds");
+        const uint16_t total = s40_wire_rd_le16(&rsp[8]);
+        const uint16_t slice = s40_wire_rd_le16(&rsp[10]);
+        if (page == 0u) { expected_total = total; }
+        CHECK(total == 4095u && total == expected_total, "4KB ring capped at 4095 live bytes");
+        if (slice == 0u) { break; }
+        memcpy(&assembled[off], &rsp[12], slice);
+        off += slice;
+        if (off >= total) { break; }
+    }
+    assembled[off] = '\0';
+    CHECK(off == 4095u && strstr(assembled, "wrap-0159-payload-0123456789abcdef\n") != NULL,
+          "0x38 wrapped ring preserves latest entries intact");
+
+    uint8_t oob_req[4];
+    s40_wire_wr_le16(&oob_req[0], 4095u);
+    s40_wire_wr_le16(&oob_req[2], 128u);
+    CHECK(exec_cmd(243u, PHON_OP_READ_DEVICE_LOGS, oob_req, sizeof(oob_req), rsp, &rlen) == 0 &&
+          s40_wire_rd_le16(&rsp[8]) == 4095u && s40_wire_rd_le16(&rsp[10]) == 0u,
+          "0x38 offset == total returns slice=0");
+}
+
 int main(void)
 {
     test_crc_and_error_framing();
@@ -1108,6 +1353,9 @@ int main(void)
     test_peq_studio_get_bands_and_persist_0x14();
     test_stage2_kv_anc_cues_ota_busy_abort_and_a2dp_notify();
     test_device_name_0x06();
+    test_build_info_0x07();
+    test_switch_bank_0x37();
+    test_read_device_logs_0x38();
     printf("PASS: test_gatt_proto\n");
     return 0;
 }

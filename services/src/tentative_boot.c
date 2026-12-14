@@ -214,3 +214,17 @@ int s40_tentative_check_timeout(uint32_t elapsed_boot_ms)
     g_next_tentative_check_ms = limit_ms;
     return S40_OK;
 }
+
+int s40_tentative_clear_stale_for_bank(uint32_t target_bank_base)
+{
+    phon_tentative_meta_t meta;
+    const int rc = s40_load_tentative_meta(&meta);
+    if (rc == S40_ERR_IO) {
+        return rc;
+    }
+    if (rc != S40_OK || meta.target_bank_base != target_bank_base ||
+        meta.state_bits == PHON_TENTATIVE_STATE_CONFIRMED) {
+        return S40_OK;
+    }
+    return s40_write_tentative_state(PHON_TENTATIVE_STATE_CONFIRMED);
+}

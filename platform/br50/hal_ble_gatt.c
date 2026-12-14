@@ -25,6 +25,7 @@
 #include "app_ble_spp_api.h"
 
 #define S40_ATT_HDL_GAP_NAME 0x0003u
+#define S40_ATT_HDL_FW_REV   0x0007u
 #define S40_ATT_HDL_BAS_LVL 0x000Au
 #define S40_ATT_HDL_BAS_CCC 0x000Bu
 #define S40_ATT_HDL_CMD_VAL 0x000Eu
@@ -77,7 +78,7 @@ static const uint8_t k_s40_att_profile_db[] = {
     0x08,0x00,0x02,0x01,0x03,0x00,0x00,0x2A,
     0x0A,0x00,0x02,0x00,0x05,0x00,0x00,0x28,0x0A,0x18,
     0x0D,0x00,0x02,0x00,0x06,0x00,0x03,0x28,0x02,0x07,0x00,0x26,0x2A,
-    0x0D,0x00,0x02,0x00,0x07,0x00,0x26,0x2A,'1','.','0','.','0',
+    0x08,0x00,0x02,0x01,0x07,0x00,0x26,0x2A,
     0x0A,0x00,0x02,0x00,0x08,0x00,0x00,0x28,0xF0,0xFF,
     0x0D,0x00,0x02,0x00,0x09,0x00,0x03,0x28,0x12,0x0A,0x00,0xF1,0xFF,
     0x09,0x00,0x12,0x01,0x0A,0x00,0xF1,0xFF,0x64,
@@ -108,12 +109,27 @@ static const uint8_t k_s40_att_profile_db[] = {
     0x00,0x00
 };
 
+#ifndef S40_FW_BUILD_STR
+#define S40_FW_BUILD_STR "dev"
+#endif
+
 static uint16_t s40_att_read_cb(void *hdl, uint16_t con_handle, uint16_t att_handle,
                                 uint16_t offset, uint8_t *buffer, uint16_t buffer_size)
 {
     (void)con_handle;
     if (s40_br50_gfps_handles_att(att_handle)) {
         return s40_br50_gfps_att_read(hdl, att_handle, offset, buffer, buffer_size);
+    }
+    if (att_handle == S40_ATT_HDL_FW_REV) {
+        const char *rev = S40_FW_BUILD_STR;
+        const uint16_t tot = (rev != NULL) ? (uint16_t)strlen(rev) : 0u;
+        if (offset >= tot) { return 0u; }
+        uint16_t rem = (uint16_t)(tot - offset);
+        if (buffer != NULL) {
+            if (rem > buffer_size) { rem = buffer_size; }
+            memcpy(buffer, rev + offset, rem);
+        }
+        return rem;
     }
     if (att_handle == S40_ATT_HDL_GAP_NAME) {
         const char *name = s40_hal_bt_get_device_name();

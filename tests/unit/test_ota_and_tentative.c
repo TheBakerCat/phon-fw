@@ -354,6 +354,50 @@ static void test_staged_ota_drain_and_vm_write_block(void)
     s40_ota_set_require_signature(true);
 }
 
+static void test_bank_status_and_stale_tentative_switch(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(10u);
+
+    uint8_t active = 0u;
+    bool b1_ok = false, b2_ok = false;
+    uint16_t b1_seq = 0u, b2_seq = 0u;
+    s40_ota_get_bank_status(&active, &b1_ok, &b2_ok, &b1_seq, &b2_seq);
+    CHECK(active == 1u && b1_ok && !b2_ok && b1_seq == 10u && b2_seq == 0u,
+          "Initial bank status shows Bank 1 active seq=10, Bank 2 invalid");
+
+    /* Stage valid Bank 2 image (seq=11) */
+    static uint8_t img[4096];
+    fill_fw(img, sizeof(img));
+    uint8_t sha[32];
+    s40_sha256_compute(img, sizeof(img), sha);
+    s40_ota_set_require_signature(false);
+    CHECK(s40_ota_begin(sizeof(img), s40_crc16_xmodem(img, sizeof(img)), sha, NULL) == S40_OK &&
+          s40_ota_write_chunk(0u, img, sizeof(img)) == S40_OK &&
+          s40_ota_finalize_and_arm_tentative() == S40_OK,
+          "Stage Bank 2 image");
+    s40_ota_set_require_signature(true);
+
+    /* Simulate stale ROLLED_BACK tentative state for Bank 2 while active is still Bank 1 */
+    uint8_t *nor = s40_sim_flash_raw_ptr();
+    const uint32_t state_addr = S40_FLASH_TENTATIVE_META_ADDR +
+                                (uint32_t)offsetof(phon_tentative_meta_t, state_bits);
+    nor[state_addr] &= PHON_TENTATIVE_STATE_ROLLED_BACK;
+
+    CHECK(s40_ota_switch_to_bank(2u) == S40_OK, "Switch to Bank 2 promotes seq and clears stale meta");
+    CHECK(nor[state_addr] == PHON_TENTATIVE_STATE_CONFIRMED,
+          "Stale tentative metadata pointing to Bank 2 marked CONFIRMED");
+    s40_sim_flash_select_bank_like_uboot();
+    CHECK(s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE, "UBoot selects Bank 2");
+    CHECK(s40_tentative_early_boot_guard() == S40_OK &&
+          s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE,
+          "Early boot guard does not falsely roll back switched Bank 2");
+
+    s40_ota_get_bank_status(&active, &b1_ok, &b2_ok, &b1_seq, &b2_seq);
+    CHECK(active == 2u && b1_ok && b2_ok && b1_seq == 10u && b2_seq == 11u,
+          "Both banks valid with Bank 2 active seq=11");
+}
+
 int main(void)
 {
     test_signed_dualbank_ota_and_readback_guard();
@@ -362,6 +406,7 @@ int main(void)
     test_interrupted_legacy_rollback_retries();
     test_crash_store_ring();
     test_staged_ota_drain_and_vm_write_block();
+    test_bank_status_and_stale_tentative_switch();
     printf("PASS: test_ota_and_tentative\n");
     return 0;
 }

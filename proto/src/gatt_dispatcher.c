@@ -24,6 +24,25 @@
 
 #include <string.h>
 
+#ifndef S40_FW_VER_MAJOR
+#define S40_FW_VER_MAJOR PHON_FW_VER_MAJOR
+#endif
+#ifndef S40_FW_VER_MINOR
+#define S40_FW_VER_MINOR PHON_FW_VER_MINOR
+#endif
+#ifndef S40_FW_VER_PATCH
+#define S40_FW_VER_PATCH PHON_FW_VER_PATCH
+#endif
+#ifndef S40_FW_IS_RELEASE
+#define S40_FW_IS_RELEASE 0
+#endif
+#ifndef S40_FW_IS_DIRTY
+#define S40_FW_IS_DIRTY 0
+#endif
+#ifndef S40_FW_BUILD_STR
+#define S40_FW_BUILD_STR "dev"
+#endif
+
 extern void s40_smart_anc_pack_telem_wire(const s40_smart_anc_telem_t *t, uint8_t *out);
 
 static phon_gatt_status_t op_get_state(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
@@ -36,9 +55,9 @@ static phon_gatt_status_t op_get_state(const uint8_t *p, uint16_t plen, uint8_t 
     uint8_t aura_st = s40_bt_auracast_get_state(&bid);
     uint32_t sr = s40_bt_audio_get_sample_rate_hz();
 
-    r[(*rl)++] = PHON_FW_VER_MAJOR;
-    r[(*rl)++] = PHON_FW_VER_MINOR;
-    r[(*rl)++] = PHON_FW_VER_PATCH;
+    r[(*rl)++] = (uint8_t)S40_FW_VER_MAJOR;
+    r[(*rl)++] = (uint8_t)S40_FW_VER_MINOR;
+    r[(*rl)++] = (uint8_t)S40_FW_VER_PATCH;
     r[(*rl)++] = (s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE) ? 2u : 1u;
     r[(*rl)++] = bat_pct;
     s40_wire_wr_le16(&r[*rl], bat_mv); *rl += 2u;
@@ -218,6 +237,57 @@ static phon_gatt_status_t op_device_name(const uint8_t *p, uint16_t plen, uint8_
     return PHON_GATT_STATUS_OK;
 }
 
+static phon_gatt_status_t op_get_build_info(const uint8_t *p, uint16_t plen,
+                                            uint8_t *r, uint16_t *rl)
+{
+    (void)p;
+    if (plen != 0u) { return PHON_GATT_STATUS_ERR_INVALID_ARG; }
+
+    uint8_t active_bank = 1u;
+    bool b1_valid = false;
+    bool b2_valid = false;
+    uint16_t b1_seq = 0u;
+    uint16_t b2_seq = 0u;
+    s40_ota_get_bank_status(&active_bank, &b1_valid, &b2_valid, &b1_seq, &b2_seq);
+
+    uint8_t build_flags = 0u;
+    if (S40_FW_IS_RELEASE != 0) { build_flags |= PHON_BUILD_FLAG_RELEASE; }
+    if (S40_FW_IS_DIRTY != 0)   { build_flags |= PHON_BUILD_FLAG_DIRTY; }
+
+    uint8_t bank_flags = 0u;
+    if (b1_valid) { bank_flags |= PHON_BANK_FLAG_BANK1_VALID; }
+    if (b2_valid) { bank_flags |= PHON_BANK_FLAG_BANK2_VALID; }
+
+    const char *ver_str = S40_FW_BUILD_STR;
+    size_t ver_len = (ver_str != NULL) ? strlen(ver_str) : 0u;
+    if (ver_len > PHON_BUILD_STR_MAX_BYTES) { ver_len = PHON_BUILD_STR_MAX_BYTES; }
+
+    const s40_board_descriptor_t *bd = s40_board_descriptor();
+    const char *model_str = (bd != NULL && bd->model_name != NULL) ? bd->model_name : "";
+    size_t model_len = strlen(model_str);
+    if (model_len > PHON_MODEL_NAME_MAX_BYTES) { model_len = PHON_MODEL_NAME_MAX_BYTES; }
+
+    r[(*rl)++] = (uint8_t)S40_FW_VER_MAJOR;
+    r[(*rl)++] = (uint8_t)S40_FW_VER_MINOR;
+    r[(*rl)++] = (uint8_t)S40_FW_VER_PATCH;
+    r[(*rl)++] = build_flags;
+    r[(*rl)++] = active_bank;
+    r[(*rl)++] = bank_flags;
+    s40_wire_wr_le16(&r[*rl], b1_seq); *rl += 2u;
+    s40_wire_wr_le16(&r[*rl], b2_seq); *rl += 2u;
+    r[(*rl)++] = (uint8_t)ver_len;
+    if (ver_len > 0u) {
+        memcpy(&r[*rl], ver_str, ver_len);
+        *rl = (uint16_t)(*rl + ver_len);
+    }
+    r[(*rl)++] = (uint8_t)model_len;
+    if (model_len > 0u) {
+        memcpy(&r[*rl], model_str, model_len);
+        *rl = (uint16_t)(*rl + model_len);
+    }
+    return PHON_GATT_STATUS_OK;
+}
+
 static const struct { uint8_t op; s40_op_fn_t fn; } k_ops[] = {
     { PHON_OP_GET_DEVICE_STATE,       op_get_state        },
     { PHON_OP_SET_ANC_MODE,           op_set_anc          },
@@ -225,6 +295,7 @@ static const struct { uint8_t op; s40_op_fn_t fn; } k_ops[] = {
     { PHON_OP_AURACAST_CONTROL,       op_auracast         },
     { PHON_OP_GET_CAPABILITIES,       op_get_capabilities },
     { PHON_OP_DEVICE_NAME,            op_device_name      },
+    { PHON_OP_GET_BUILD_INFO,         op_get_build_info   },
     { PHON_OP_PEQ_SET_PREAMP,         s40_op_peq_preamp           },
     { PHON_OP_PEQ_SET_BANDS_BATCH,    s40_op_peq_batch            },
     { PHON_OP_PEQ_COMMIT,             s40_op_peq_commit           },
@@ -247,6 +318,8 @@ static const struct { uint8_t op; s40_op_fn_t fn; } k_ops[] = {
     { PHON_OP_REBOOT_MASKROM_DFU,     s40_op_dfu         },
     { PHON_OP_READ_CRASH_DUMP,        s40_op_crash_dump  },
     { PHON_OP_HW1_DIAG_PROBE,         s40_op_hw1_probe   },
+    { PHON_OP_SWITCH_BANK,            s40_op_switch_bank },
+    { PHON_OP_READ_DEVICE_LOGS,       s40_op_read_device_logs },
     { PHON_OP_SET_CUE_CONFIG,         op_set_cues        },
     { PHON_OP_GET_CUE_CONFIG,         op_get_cues        }
 };
@@ -258,6 +331,7 @@ static bool gatt_op_allowed_while_ota_busy(const s40_gatt_parsed_frame_t *req)
     switch (op) {
     case PHON_OP_GET_DEVICE_STATE:
     case PHON_OP_GET_CAPABILITIES:
+    case PHON_OP_GET_BUILD_INFO:
     case PHON_OP_SMART_ANC_GET_CFG:
     case PHON_OP_SMART_ANC_GET_TELEM:
     case PHON_OP_OTA_BEGIN:
@@ -267,6 +341,7 @@ static bool gatt_op_allowed_while_ota_busy(const s40_gatt_parsed_frame_t *req)
     case PHON_OP_REBOOT_MASKROM_DFU:
     case PHON_OP_READ_CRASH_DUMP:
     case PHON_OP_HW1_DIAG_PROBE:
+    case PHON_OP_READ_DEVICE_LOGS:
     case PHON_OP_GET_CUE_CONFIG:
         return true;
     case PHON_OP_DEVICE_NAME:

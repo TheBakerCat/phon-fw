@@ -37,6 +37,7 @@ typedef enum {
     S40_BANK_JOB_IDLE,
     S40_BANK_JOB_PREPARE,
     S40_BANK_JOB_ROLLBACK,
+    S40_BANK_JOB_SWITCH,
 } s40_bank_job_t;
 
 static s40_bank_job_t g_bank_job;
@@ -177,6 +178,107 @@ bool s40_ota_read_and_validate_h1000(uint32_t bank_base, phon_h1000_hdr_t *out_d
 bool s40_ota_validate_rollback_bank(uint32_t bank_base)
 {
     return s40_ota_validate_bank(bank_base, NULL, true);
+}
+
+void s40_ota_get_bank_status(uint8_t *out_active_bank, bool *out_b1_valid, bool *out_b2_valid,
+                             uint16_t *out_b1_seq, uint16_t *out_b2_seq)
+{
+    const uint8_t active = (s40_ota_get_active_bank_base() == S40_FLASH_BANK2_BASE) ? 2u : 1u;
+    phon_h1000_hdr_t h1;
+    phon_h1000_hdr_t h2;
+    const bool v1 = (s40_ota_read_h1000_header(S40_FLASH_BANK1_BASE, &h1) == S40_OK);
+    const bool v2 = (s40_ota_read_h1000_header(S40_FLASH_BANK2_BASE, &h2) == S40_OK);
+    if (out_active_bank != NULL) { *out_active_bank = active; }
+    if (out_b1_valid != NULL) { *out_b1_valid = v1; }
+    if (out_b2_valid != NULL) { *out_b2_valid = v2; }
+    if (out_b1_seq != NULL) { *out_b1_seq = v1 ? h1.seq : 0u; }
+    if (out_b2_seq != NULL) { *out_b2_seq = v2 ? h2.seq : 0u; }
+}
+
+int s40_ota_switch_to_bank(uint8_t target_bank)
+{
+    if (target_bank != 1u && target_bank != 2u) {
+        return S40_ERR_ARG;
+    }
+    if (s40_tentative_is_pending()) {
+        return S40_ERR_STATE;
+    }
+
+    if (!s40_hal_ota_job_lock()) { return S40_ERR_IO; }
+    if (g_bank_job != S40_BANK_JOB_IDLE || g_finalize_result == S40_ERR_BUSY ||
+        g_stage.draining || g_stage.used != 0u || g_ota.active) {
+        s40_hal_ota_job_unlock();
+        return S40_ERR_STATE;
+    }
+    g_bank_job = S40_BANK_JOB_SWITCH;
+    s40_hal_ota_job_unlock();
+
+    const uint32_t active_base = s40_ota_get_active_bank_base();
+    const uint8_t active_bank = (active_base == S40_FLASH_BANK2_BASE) ? 2u : 1u;
+    if (target_bank == active_bank) {
+        s40_ota_release_bank();
+        return S40_OK;
+    }
+
+    const uint32_t passive_base = (target_bank == 2u) ? S40_FLASH_BANK2_BASE : S40_FLASH_BANK1_BASE;
+    phon_h1000_hdr_t active_hdr;
+    int rc = s40_ota_read_h1000_header(active_base, &active_hdr);
+    if (rc != S40_OK || active_hdr.seq >= 0xFFFFu) {
+        s40_ota_release_bank();
+        return (rc == S40_ERR_IO) ? S40_ERR_IO : S40_ERR_STATE;
+    }
+
+    phon_h1000_hdr_t target_hdr;
+    if (!s40_ota_validate_bank(passive_base, &target_hdr, true)) {
+        s40_ota_release_bank();
+        return S40_ERR_STATE;
+    }
+
+    if (!s40_hal_ota_job_lock()) {
+        s40_ota_release_bank();
+        return S40_ERR_IO;
+    }
+    if (g_stage.used != 0u || g_stage.draining) {
+        s40_hal_ota_job_unlock();
+        s40_ota_release_bank();
+        return S40_ERR_STATE;
+    }
+
+    rc = s40_hal_flash_read(passive_base, g_stage.buf, S40_FLASH_SECTOR_SIZE);
+    if (rc == S40_OK) {
+        const uint16_t old_seq = target_hdr.seq;
+        target_hdr.seq = (uint16_t)(active_hdr.seq + 1u);
+        uint8_t *plain = (uint8_t *)&target_hdr;
+        target_hdr.eh = s40_crc16_xmodem(&plain[2], 30u);
+        s40_jl_crypt(g_stage.buf, plain, PHON_H1000_HDR_BYTES, PHON_H1000_JL_CRYPT_KEY);
+
+        rc = s40_erase_passive_sector_checked(passive_base);
+        if (rc == S40_OK) {
+            rc = s40_hal_flash_write(passive_base, g_stage.buf, S40_FLASH_SECTOR_SIZE);
+        }
+        if (rc == S40_OK) {
+            for (uint32_t off = 0u; off < S40_FLASH_SECTOR_SIZE; off += S40_OTA_POLL_WRITE_BYTES) {
+                if (s40_hal_flash_read(passive_base + off, g_stage.drain,
+                                       S40_OTA_POLL_WRITE_BYTES) != S40_OK ||
+                    memcmp(&g_stage.buf[off], g_stage.drain, S40_OTA_POLL_WRITE_BYTES) != 0) {
+                    rc = S40_ERR_IO;
+                    break;
+                }
+            }
+        }
+        if (rc == S40_OK) {
+            s40_log("[OTA] Switch bank %u (0x%06x) seq %u->%u\n",
+                    (unsigned)target_bank, (unsigned)passive_base,
+                    (unsigned)old_seq, (unsigned)target_hdr.seq);
+        }
+    }
+    s40_hal_ota_job_unlock();
+
+    if (rc == S40_OK) {
+        rc = s40_tentative_clear_stale_for_bank(passive_base);
+    }
+    s40_ota_release_bank();
+    return rc;
 }
 
 /* Reserve bank mutations without holding the state mutex during NOR or crypto. */

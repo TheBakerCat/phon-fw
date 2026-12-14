@@ -26,6 +26,7 @@ void s40_usb_console_poll(bool vbus_present);
 void s40_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 size_t s40_usb_console_read_log_ring(char *out_buf, size_t max_len);
 size_t s40_log_peek_tail(char *out_buf, size_t max_len);
+uint32_t s40_log_read_snapshot(uint32_t offset, char *out_buf, uint32_t max_len, uint32_t *out_total_bytes);
 
 int s40_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t resp_max);
 void s40_usb_console_status_poll(void);
