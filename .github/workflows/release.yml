@@ -81,10 +81,18 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Install cross-build host utilities
+      - name: Ensure cross-build host utilities
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ca-certificates cmake curl ninja-build python3 xz-utils
+          set -euo pipefail
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null || ! command -v python3 >/dev/null || ! command -v curl >/dev/null || ! command -v xz >/dev/null; then
+            for i in 1 2 3; do
+              sudo apt-get update && sudo apt-get install -y --no-install-recommends ca-certificates cmake curl ninja-build python3 xz-utils && break
+              [ "$i" -lt 3 ] && sleep 5
+            done
+          fi
+          cmake --version
+          ninja --version
+          python3 --version
 
       - name: Cache JieLi pi32v2 toolchain
         id: cache-toolchain
