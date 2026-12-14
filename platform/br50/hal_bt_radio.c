@@ -94,6 +94,8 @@ static phon_bt_multipoint_policy_t g_mp_policy      = PHON_BT_MP_POLICY_CALL_PRI
 static uint8_t                    g_mp_active_slot = 0xFFu;
 static phon_bt_host_info_t         g_mp_hosts[PHON_BT_MAX_HOSTS];
 static bool                       g_mp_slot_valid[PHON_BT_MAX_HOSTS];
+static uint8_t                    g_mp_preempted_mac[6];
+static bool                       g_mp_preempted_valid;
 static bool                       g_bt_classic_ready;
 bool phon_br50_bt_is_ready(void)         { return g_bt_classic_ready; }
 static bool                       g_fp_keep_classic_discoverable;
@@ -578,6 +580,10 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
             uint8_t unmute_mac[6];
             bool do_unmute = false;
             spin_lock(&g_mp_lock);
+            if (g_mp_preempted_valid && phon_mp_mac_valid(addr) &&
+                memcmp(g_mp_preempted_mac, addr, 6u) == 0) {
+                g_mp_preempted_valid = false;
+            }
             const int slot = phon_mp_find_slot(addr);
             if (slot >= 0) {
                 phon_mp_clear_slot_and_compact_locked((uint8_t)slot, unmute_mac, &do_unmute);
@@ -585,6 +591,11 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
             spin_unlock(&g_mp_lock);
             if (do_unmute) {
                 (void)a2dp_media_unmute(unmute_mac);
+                void *other_dev = btstack_get_conn_device(unmute_mac);
+                if (other_dev != NULL &&
+                    btstack_get_device_a2dp_state(other_dev) == BT_MUSIC_STATUS_STARTING) {
+                    a2dp_media_close(unmute_mac);
+                }
             }
             if (phon_mp_mac_valid(addr)) {
                 /* Do not re-page a host that just disconnected (user-initiated or remote drop). */
@@ -629,6 +640,13 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
                                 g_mp_hosts[i].flags &= (uint8_t)~PHON_BT_HOST_FLAG_A2DP;
                             }
                         }
+                        if (pause_cnt > 0u) {
+                            memcpy(g_mp_preempted_mac, pause_macs[0], 6u);
+                            g_mp_preempted_valid = true;
+                        } else if (g_mp_preempted_valid &&
+                                   memcmp(g_mp_preempted_mac, addr, 6u) == 0) {
+                            g_mp_preempted_valid = false;
+                        }
                         g_mp_hosts[slot].flags |= PHON_BT_HOST_FLAG_A2DP;
                         phon_mp_set_active_slot_internal((uint8_t)slot);
                     }
@@ -639,7 +657,9 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
                     break;
                 }
                 for (uint8_t i = 0u; i < pause_cnt; ++i) {
-                    (void)bt_cmd_prepare_for_addr(pause_macs[i], USER_CTRL_AVCTP_OPID_PAUSE, 0u, NULL);
+                    /* Mute background A2DP without sending AVRCP PAUSE so transient
+                     * notifications from the interrupting host do not pause music on
+                     * the original host and allow seamless auto-return on MEDIA_STOP. */
                     a2dp_media_mute(pause_macs[i]);
                 }
                 (void)a2dp_media_unmute(addr);
@@ -648,13 +668,64 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
             break;
         }
         case BT_STATUS_A2DP_MEDIA_STOP: {
+            uint8_t resume_cands[PHON_BT_MAX_HOSTS][6];
+            uint8_t resume_cnt = 0u;
+            bool was_active_peer = false;
             spin_lock(&g_mp_lock);
             const int slot = phon_mp_find_slot(addr);
             if (slot >= 0) {
                 g_mp_hosts[slot].flags &= (uint8_t)~PHON_BT_HOST_FLAG_A2DP;
+                was_active_peer = (g_mp_active_slot == (uint8_t)slot);
+            }
+            if (was_active_peer && g_mp_enabled &&
+                g_mp_policy != PHON_BT_MP_POLICY_MANUAL_LOCK) {
+                if (g_mp_preempted_valid &&
+                    (!phon_mp_mac_valid(addr) || memcmp(g_mp_preempted_mac, addr, 6u) != 0)) {
+                    const int pslot = phon_mp_find_slot(g_mp_preempted_mac);
+                    if (pslot >= 0 &&
+                        (g_mp_hosts[pslot].flags & PHON_BT_HOST_FLAG_CONNECTED) != 0u) {
+                        memcpy(resume_cands[resume_cnt++], g_mp_preempted_mac, 6u);
+                    }
+                }
+                for (int i = 0; i < (int)PHON_BT_MAX_HOSTS && resume_cnt < PHON_BT_MAX_HOSTS; ++i) {
+                    if (i != slot && g_mp_slot_valid[i] &&
+                        (g_mp_hosts[i].flags & PHON_BT_HOST_FLAG_CONNECTED) != 0u) {
+                        bool dup = false;
+                        for (uint8_t j = 0u; j < resume_cnt; ++j) {
+                            if (memcmp(resume_cands[j], g_mp_hosts[i].mac, 6u) == 0) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup) {
+                            memcpy(resume_cands[resume_cnt++], g_mp_hosts[i].mac, 6u);
+                        }
+                    }
+                }
             }
             spin_unlock(&g_mp_lock);
             phon_br50_a2dp_post(PHON_A2DP_STOP, addr, 0u);
+            if (!g_classic_suppressed_for_lea && !phon_br50_lea_is_enabled()) {
+                for (uint8_t i = 0u; i < resume_cnt; ++i) {
+                    void *dev = btstack_get_conn_device(resume_cands[i]);
+                    if (dev != NULL &&
+                        btstack_get_device_a2dp_state(dev) == BT_MUSIC_STATUS_STARTING) {
+                        spin_lock(&g_mp_lock);
+                        const int rslot = phon_mp_find_slot(resume_cands[i]);
+                        if (rslot >= 0 &&
+                            (g_mp_hosts[rslot].flags & PHON_BT_HOST_FLAG_CONNECTED) != 0u) {
+                            g_mp_hosts[rslot].flags |= PHON_BT_HOST_FLAG_A2DP;
+                            phon_mp_set_active_slot_internal((uint8_t)rslot);
+                            g_mp_preempted_valid = false;
+                        }
+                        spin_unlock(&g_mp_lock);
+                        (void)a2dp_media_unmute(resume_cands[i]);
+                        a2dp_media_close(resume_cands[i]);
+                        phon_log("[PHON:MP auto-return active_slot=%d]\n", rslot);
+                        break;
+                    }
+                }
+            }
             break;
         }
         case BT_STATUS_AVRCP_VOL_CHANGE:
@@ -1176,6 +1247,7 @@ int phon_hal_bt_multipoint_switch_active(uint8_t slot)
         has_prev = true;
     }
     phon_mp_set_active_slot_internal(slot);
+    g_mp_preempted_valid = false;
     memcpy(target_mac, g_mp_hosts[slot].mac, 6u);
     spin_unlock(&g_mp_lock);
 
