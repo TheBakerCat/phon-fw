@@ -6,6 +6,7 @@
  * (jlstream, EQ_CORE_V1, FFT_EXT, 20-order JL_ANC, google_fps.a, LE Audio).
  */
 
+#include "phon/proto/gatt_wire.h"
 #include "s40/hal/audio_balance.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/audio_profile.h"
@@ -364,6 +365,24 @@ int s40_hal_bt_schedule_findmy_wake(bool enabled, uint16_t wake_interval_s, uint
 }
 
 bool s40_hal_bt_was_findmy_wake(void) { return false; }
+
+static char g_br28_dev_name[PHON_DEVICE_NAME_MAX_BYTES + 1u] = PHON_BLE_NAME_CLASSIC;
+
+const char *s40_hal_bt_get_device_name(void) { return g_br28_dev_name; }
+
+int s40_hal_bt_set_device_name(const char *utf8_name)
+{
+    if (utf8_name == NULL) { return S40_ERR_ARG; }
+    const size_t n = strlen(utf8_name);
+    if (n == 0u || n > PHON_DEVICE_NAME_MAX_BYTES) { return S40_ERR_ARG; }
+    for (size_t i = 0u; i < n; ++i) {
+        const uint8_t c = (uint8_t)utf8_name[i];
+        if (c < 0x20u || c == 0x7Fu) { return S40_ERR_ARG; }
+    }
+    memcpy(g_br28_dev_name, utf8_name, n);
+    g_br28_dev_name[n] = '\0';
+    return S40_OK;
+}
 
 /* ==========================================================================
  * USB CDC-ACM / Custom HID

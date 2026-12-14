@@ -3,6 +3,7 @@
  * Capture, Hybrid ANC State, USB-C Composite (CDC + Custom HID), and BT/BLE GATT.
  */
 
+#include "phon/proto/gatt_wire.h"
 #include "s40/sim/sim_harness.h"
 #include "s40/dsp/peq_engine.h"
 #include "s40/hal/audio_profile.h"
@@ -90,6 +91,7 @@ static struct {
     uint16_t                   findmy_wake_interval_s;
     uint8_t                    findmy_burst_s;
     bool                       findmy_was_wake;
+    char                       dev_name[PHON_DEVICE_NAME_MAX_BYTES + 1u];
 } g_io;
 
 void s40_sim_bt_audio_usb_reset(void)
@@ -98,6 +100,7 @@ void s40_sim_bt_audio_usb_reset(void)
     g_io.last_beacon_flags = PHON_BEACON_FLAG_CONNECTABLE;
     g_io.mp_enabled = true;
     g_io.mp_active_slot = 0xFFu;
+    strncpy(g_io.dev_name, PHON_BLE_NAME_CLASSIC, sizeof(g_io.dev_name) - 1u);
     s40_sim_smart_anc_reset();
 }
 
@@ -566,6 +569,28 @@ bool s40_hal_bt_was_findmy_wake(void)
     const bool v = g_io.findmy_was_wake;
     g_io.findmy_was_wake = false;
     return v;
+}
+
+const char *s40_hal_bt_get_device_name(void)
+{
+    if (g_io.dev_name[0] == '\0') {
+        strncpy(g_io.dev_name, PHON_BLE_NAME_CLASSIC, sizeof(g_io.dev_name) - 1u);
+    }
+    return g_io.dev_name;
+}
+
+int s40_hal_bt_set_device_name(const char *utf8_name)
+{
+    if (utf8_name == NULL) { return S40_ERR_ARG; }
+    const size_t n = strlen(utf8_name);
+    if (n == 0u || n > PHON_DEVICE_NAME_MAX_BYTES) { return S40_ERR_ARG; }
+    for (size_t i = 0u; i < n; ++i) {
+        const uint8_t c = (uint8_t)utf8_name[i];
+        if (c < 0x20u || c == 0x7Fu) { return S40_ERR_ARG; }
+    }
+    memcpy(g_io.dev_name, utf8_name, n);
+    g_io.dev_name[n] = '\0';
+    return S40_OK;
 }
 
 /* Simulator Inspection & Injection Helpers */

@@ -1035,6 +1035,65 @@ static void test_stage2_kv_anc_cues_ota_busy_abort_and_a2dp_notify(void)
           "0x02 permitted again after cooperative OTA abort");
 }
 
+static void test_device_name_0x06(void)
+{
+    s40_sim_reset_all();
+    s40_sim_flash_reset_with_bank1(1u);
+    s40_gatt_router_reset();
+
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+
+    /* 1. GET default device name */
+    CHECK(exec_cmd(210u, PHON_OP_DEVICE_NAME, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK,
+          "0x06 GET default name succeeds");
+    const uint16_t def_len = s40_wire_rd_le16(&rsp[5]) - 1u;
+    CHECK(def_len == strlen(PHON_BLE_NAME_CLASSIC) &&
+          memcmp(&rsp[8], PHON_BLE_NAME_CLASSIC, def_len) == 0,
+          "0x06 GET returns Phon-S40 default");
+
+    /* 2. SET trimmed UTF-8 name */
+    const char *raw_name = "  Studio S40 \xD0\x9C  ";
+    const char *expected = "Studio S40 \xD0\x9C";
+    CHECK(exec_cmd(211u, PHON_OP_DEVICE_NAME,
+                   (const uint8_t *)raw_name, (uint16_t)strlen(raw_name),
+                   rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK,
+          "0x06 SET trimmed UTF-8 name succeeds");
+    const uint16_t set_len = s40_wire_rd_le16(&rsp[5]) - 1u;
+    CHECK(set_len == strlen(expected) &&
+          memcmp(&rsp[8], expected, set_len) == 0,
+          "0x06 SET echoes trimmed active UTF-8 name");
+
+    /* 3. Reject empty/whitespace, control byte, and >28-byte payload */
+    const char *spaces = "   ";
+    CHECK(exec_cmd(212u, PHON_OP_DEVICE_NAME, (const uint8_t *)spaces, 3u, rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x06 rejects whitespace-only name");
+    const uint8_t ctrl[4] = { 'A', 'B', 0x07u, 'C' };
+    CHECK(exec_cmd(213u, PHON_OP_DEVICE_NAME, ctrl, 4u, rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x06 rejects control byte");
+    uint8_t too_long[PHON_DEVICE_NAME_MAX_BYTES + 1u];
+    memset(too_long, 'X', sizeof(too_long));
+    CHECK(exec_cmd(214u, PHON_OP_DEVICE_NAME, too_long, (uint16_t)sizeof(too_long), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x06 rejects >28B name");
+
+    /* 4. Flush to Flash KV, simulate reboot reset, and verify restore */
+    s40_proto_kv_flush_now();
+    CHECK(s40_hal_bt_set_device_name(PHON_BLE_NAME_CLASSIC) == S40_OK,
+          "reset RAM name to default before KV reload");
+    CHECK(strcmp(s40_hal_bt_get_device_name(), PHON_BLE_NAME_CLASSIC) == 0,
+          "RAM name reset to default before KV load");
+    s40_proto_restore_saved_device_name();
+    CHECK(exec_cmd(215u, PHON_OP_DEVICE_NAME, NULL, 0u, rsp, &rlen) == 0 &&
+          s40_wire_rd_le16(&rsp[5]) - 1u == strlen(expected) &&
+          memcmp(&rsp[8], expected, strlen(expected)) == 0,
+          "0x06 name persists in Flash KV across reboot");
+}
+
 int main(void)
 {
     test_crc_and_error_framing();
@@ -1048,6 +1107,7 @@ int main(void)
     test_smart_anc_dma_fit_hum_voice_and_speak();
     test_peq_studio_get_bands_and_persist_0x14();
     test_stage2_kv_anc_cues_ota_busy_abort_and_a2dp_notify();
+    test_device_name_0x06();
     printf("PASS: test_gatt_proto\n");
     return 0;
 }

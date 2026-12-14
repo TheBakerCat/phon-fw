@@ -30,6 +30,7 @@ bool s40_studio_get_driver_comp_enabled(void);
 void s40_proto_kv_mark_anc_dirty(void);
 void s40_proto_kv_mark_cue_dirty(void);
 void s40_proto_kv_mark_bt_mode_dirty(void);
+void s40_proto_kv_mark_device_name_dirty(void);
 
 void s40_gatt_ota_prepare_reset(void);
 phon_gatt_status_t s40_op_ota_begin(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl);

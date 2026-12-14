@@ -44,6 +44,7 @@ typedef struct {
 } s40_lea_dual_reasm_t;
 
 void s40_br50_lea_gatt_register(const uint8_t *user_profile_db);
+void s40_br50_lea_refresh_device_name(void);
 void s40_br50_lea_unicast_init(void);
 void s40_br50_lea_auracast_init(void);
 

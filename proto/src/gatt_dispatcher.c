@@ -19,6 +19,7 @@
 #include "s40/services/smart_anc.h"
 #include "s40/services/smart_sleep.h"
 #include "s40/bsp/board_pins.h"
+#include "s40/hal/bt_radio.h"
 #include "s40/hal/types.h"
 
 #include <string.h>
@@ -178,12 +179,52 @@ static phon_gatt_status_t op_get_cues(const uint8_t *p, uint16_t plen, uint8_t *
     return PHON_GATT_STATUS_OK;
 }
 
+static bool is_ascii_space(uint8_t c)
+{
+    return (c == ' ' || c == '\t' || c == '\r' || c == '\n');
+}
+
+static phon_gatt_status_t op_device_name(const uint8_t *p, uint16_t plen, uint8_t *r, uint16_t *rl)
+{
+    if (plen > 0u) {
+        size_t start = 0u;
+        size_t end = plen;
+        while (start < end && is_ascii_space(p[start])) { ++start; }
+        while (end > start && is_ascii_space(p[end - 1u])) { --end; }
+        const size_t n = end - start;
+        if (n == 0u || n > PHON_DEVICE_NAME_MAX_BYTES) {
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
+        }
+        char buf[PHON_DEVICE_NAME_MAX_BYTES + 1u];
+        for (size_t i = 0u; i < n; ++i) {
+            const uint8_t c = p[start + i];
+            if (c < 0x20u || c == 0x7Fu) {
+                return PHON_GATT_STATUS_ERR_INVALID_ARG;
+            }
+            buf[i] = (char)c;
+        }
+        buf[n] = '\0';
+        if (s40_hal_bt_set_device_name(buf) != S40_OK) {
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
+        }
+        s40_proto_kv_mark_device_name_dirty();
+    }
+    const char *active = s40_hal_bt_get_device_name();
+    if (active == NULL || active[0] == '\0') { active = PHON_BLE_NAME_CLASSIC; }
+    size_t len = strlen(active);
+    if (len > PHON_DEVICE_NAME_MAX_BYTES) { len = PHON_DEVICE_NAME_MAX_BYTES; }
+    memcpy(&r[*rl], active, len);
+    *rl = (uint16_t)(*rl + len);
+    return PHON_GATT_STATUS_OK;
+}
+
 static const struct { uint8_t op; s40_op_fn_t fn; } k_ops[] = {
     { PHON_OP_GET_DEVICE_STATE,       op_get_state        },
     { PHON_OP_SET_ANC_MODE,           op_set_anc          },
     { PHON_OP_SET_AUDIO_MODE,         op_set_audio        },
     { PHON_OP_AURACAST_CONTROL,       op_auracast         },
     { PHON_OP_GET_CAPABILITIES,       op_get_capabilities },
+    { PHON_OP_DEVICE_NAME,            op_device_name      },
     { PHON_OP_PEQ_SET_PREAMP,         s40_op_peq_preamp           },
     { PHON_OP_PEQ_SET_BANDS_BATCH,    s40_op_peq_batch            },
     { PHON_OP_PEQ_COMMIT,             s40_op_peq_commit           },
@@ -228,6 +269,8 @@ static bool gatt_op_allowed_while_ota_busy(const s40_gatt_parsed_frame_t *req)
     case PHON_OP_HW1_DIAG_PROBE:
     case PHON_OP_GET_CUE_CONFIG:
         return true;
+    case PHON_OP_DEVICE_NAME:
+        return req->payload_len == 0u;
     case PHON_OP_AURACAST_CONTROL:
         return sub == (uint8_t)PHON_AURACAST_ACT_GET_SOURCES;
     case PHON_OP_PEQ_STUDIO_CMD:

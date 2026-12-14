@@ -650,8 +650,24 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
             }
             if (g_cis_en) {
                 const uint32_t now_ms = s40_hal_uptime_ms();
-                g_lea_targeted_adv = true;
-                g_lea_targeted_until_ms = now_ms + S40_LEA_TARGETED_ADV_WINDOW_MS;
+                const uint8_t reason = packet[5];
+                /* Only use Targeted Announcement (fast auto-reconnect) on unexpected link-loss
+                 * (e.g. 0x08 supervision timeout). Respect intentional user/host disconnects
+                 * (0x13 remote user, 0x14 low resources, 0x15 power off, 0x16 local host) by
+                 * advertising General Announcement only so the phone stays disconnected until
+                 * the user chooses to reconnect. */
+                const bool intentional_disconn =
+                    (reason == 0x13u || reason == 0x14u || reason == 0x15u || reason == 0x16u);
+                if (intentional_disconn) {
+                    g_lea_targeted_adv = false;
+                    g_lea_targeted_until_ms = 0u;
+                    if (le_audio_set_requesting_a_connection_flag != NULL) {
+                        le_audio_set_requesting_a_connection_flag(0u);
+                    }
+                } else {
+                    g_lea_targeted_adv = true;
+                    g_lea_targeted_until_ms = now_ms + S40_LEA_TARGETED_ADV_WINDOW_MS;
+                }
                 g_lea_adv_restart_due_ms = now_ms + 50u;
                 g_lea_adv_restart_req = true;
             }
@@ -812,6 +828,10 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
         const bool newly_connected = (g_lea_con_handle != con_handle);
         g_lea_con_handle = con_handle;
         g_lea_targeted_adv = false;
+        g_lea_targeted_until_ms = 0u;
+        if (le_audio_set_requesting_a_connection_flag != NULL) {
+            le_audio_set_requesting_a_connection_flag(0u);
+        }
         if (*own_type == 0u) {
             *own_type = 1u;
             s40_log("[S40:LEA HCI 0x%02x con=0x%04x own_addr_type 0->1]\n",
@@ -1284,12 +1304,30 @@ void lea_profile_ase_disable_status(u16 con_hdl, u8 flag, u8 *param)
     }
     s40_lea_clear_stale_ase_cis_ids(con_hdl);
 }
+void s40_br50_lea_refresh_device_name(void)
+{
+    if (!g_lea_gatt_ready) { return; }
+    const char *base = s40_hal_bt_get_device_name();
+    if (base == NULL || base[0] == '\0') { base = PHON_BLE_NAME_CLASSIC; }
+    static char s_lea_name[32];
+    size_t blen = strlen(base);
+    if (blen > PHON_DEVICE_NAME_MAX_BYTES) { blen = PHON_DEVICE_NAME_MAX_BYTES; }
+    memcpy(s_lea_name, base, blen);
+    s_lea_name[blen] = ' ';
+    s_lea_name[blen + 1u] = 'L';
+    s_lea_name[blen + 2u] = 'E';
+    s_lea_name[blen + 3u] = '\0';
+    le_audio_name_reset((u8 *)s_lea_name, (u8)(blen + 3u));
+    if (g_cis_en && g_lea_con_handle == 0u) {
+        g_lea_adv_restart_due_ms = s40_hal_uptime_ms() + 50u;
+        g_lea_adv_restart_req = true;
+    }
+}
 void s40_br50_lea_gatt_register(const uint8_t *user_profile_db)
 {
     if (g_lea_gatt_ready) { return; }
     g_lea_gatt_ready = true;
-    static const char k_lea_name[] = PHON_BLE_NAME_LE;
-    le_audio_name_reset((u8 *)(uintptr_t)k_lea_name, (u8)(sizeof(k_lea_name) - 1u));
+    s40_br50_lea_refresh_device_name();
     if (!g_lea_hci_cb_reg) {
         g_lea_hci_cb_reg = true;
         g_lea_hci_cb.next = NULL;

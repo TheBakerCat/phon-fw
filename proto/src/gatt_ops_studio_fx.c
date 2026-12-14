@@ -19,6 +19,7 @@
 #include "s40/dsp/ir_loader.h"
 #include "s40/dsp/peq_studio.h"
 #include "s40/hal/audio_hw.h"
+#include "s40/hal/bt_radio.h"
 #include "s40/hal/flash.h"
 #include "s40/hal/flash_layout.h"
 #include "s40/hal/pm.h"
@@ -79,6 +80,7 @@ static uint16_t crc16_xmodem_update(uint16_t crc, const uint8_t *data, size_t le
 #define S40_KV_KEY_ANC_CFG      0x0007u
 #define S40_KV_KEY_CUE_CFG      0x0008u
 #define S40_KV_KEY_BT_MODE      0x0009u
+#define S40_KV_KEY_DEVICE_NAME  0x000Au
 #define S40_KV_DIRTY_PEQ        (1u << 0)
 #define S40_KV_DIRTY_PSYCHO     (1u << 1)
 #define S40_KV_DIRTY_PERIPH     (1u << 2)
@@ -87,6 +89,7 @@ static uint16_t crc16_xmodem_update(uint16_t crc, const uint8_t *data, size_t le
 #define S40_KV_DIRTY_ANC        (1u << 5)
 #define S40_KV_DIRTY_CUE        (1u << 6)
 #define S40_KV_DIRTY_BT_MODE    (1u << 7)
+#define S40_KV_DIRTY_DEV_NAME   (1u << 8)
 #define S40_KV_DEBOUNCE_MS      1500u
 #define S40_KV_SAVE_URGENT_MS   100u
 
@@ -140,7 +143,26 @@ void s40_proto_kv_mark_bt_mode_dirty(void)
     }
 }
 
+void s40_proto_kv_mark_device_name_dirty(void)
+{
+    kv_mark_dirty(S40_KV_DIRTY_DEV_NAME, true);
+}
+
 static bool kv_ensure_mounted(void);
+
+void s40_proto_restore_saved_device_name(void)
+{
+    if (!kv_ensure_mounted()) {
+        return;
+    }
+    char name_buf[PHON_DEVICE_NAME_MAX_BYTES + 1u];
+    size_t len = 0u;
+    if (s40_kv_get(&g_kv, S40_KV_KEY_DEVICE_NAME, name_buf, PHON_DEVICE_NAME_MAX_BYTES, &len) == S40_KV_OK &&
+        len >= 1u && len <= PHON_DEVICE_NAME_MAX_BYTES) {
+        name_buf[len] = '\0';
+        (void)s40_hal_bt_set_device_name(name_buf);
+    }
+}
 
 bool s40_proto_get_saved_bt_mode(uint8_t *out_mode)
 {
@@ -1404,6 +1426,8 @@ void s40_proto_restore_saved_configs(void)
         g_saved_bt_mode = bt_mode_byte;
         g_saved_bt_mode_valid = true;
     }
+    /* 8. Load saved persistent Bluetooth device name */
+    s40_proto_restore_saved_device_name();
 }
 
 static bool kv_flush_one_dirty(void)
@@ -1463,6 +1487,13 @@ static bool kv_flush_one_dirty(void)
         }
         g_kv_dirty_mask &= ~S40_KV_DIRTY_BT_MODE;
         (void)s40_kv_put(&g_kv, S40_KV_KEY_BT_MODE, &mode, sizeof(mode));
+    } else if ((mask & S40_KV_DIRTY_DEV_NAME) != 0u) {
+        const char *name = s40_hal_bt_get_device_name();
+        const size_t n = (name != NULL) ? strlen(name) : 0u;
+        g_kv_dirty_mask &= ~S40_KV_DIRTY_DEV_NAME;
+        if (n >= 1u && n <= PHON_DEVICE_NAME_MAX_BYTES) {
+            (void)s40_kv_put(&g_kv, S40_KV_KEY_DEVICE_NAME, name, n);
+        }
     } else {
         return false;
     }

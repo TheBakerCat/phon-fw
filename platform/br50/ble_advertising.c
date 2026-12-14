@@ -10,6 +10,7 @@
 #include "btctrler/ble/hci_ll.h"
 #include "app_ble_spp_api.h"
 #include "os/os_api.h"
+#include "s40/hal/bt_radio.h"
 #include "s40/hal/pm.h"
 #include "s40/hal/types.h"
 
@@ -33,10 +34,6 @@ static const uint8_t k_service_adv[] = {
     0x02, 0x01, 0x06,
     0x11, 0x07,
     PHON_UUID128_LE(PHON_GATT_SVC_SHORT_ID),
-};
-
-static const uint8_t k_local_name_ad[] = {
-    0x09, 0x09, 'P', 'h', 'o', 'n', '-', 'S', '4', '0',
 };
 
 #define PHON_FEATURE_HINT_LO ((uint8_t)(PHON_S40_FEATURE_FLAGS & 0xFFU))
@@ -247,6 +244,29 @@ static s40_gfps_adv_mode_t s40_ble_eval_gfps_locked(int8_t *out_tx_dbm)
  *                       scan_rsp = [Phon UUID128 18B] + [0x464F beacon 13B] = 31B exact.
  *   - Default (GFP off): k_service_adv (21B) + g_scan_rsp (13B).
  */
+static uint8_t s40_ble_encode_local_name_ad(uint8_t *dst, size_t max_total_bytes)
+{
+    if (dst == NULL || max_total_bytes < 3u) { return 0u; }
+    const char *dev_name = s40_hal_bt_get_device_name();
+    if (dev_name == NULL || dev_name[0] == '\0') { dev_name = PHON_BLE_NAME_CLASSIC; }
+    const size_t full_len = strlen(dev_name);
+    const size_t max_name = max_total_bytes - 2u;
+    size_t copy_len = full_len;
+    uint8_t ad_type = 0x09u; /* Complete Local Name */
+    if (copy_len > max_name) {
+        copy_len = max_name;
+        while (copy_len > 0u && (((uint8_t)dev_name[copy_len] & 0xC0u) == 0x80u)) {
+            --copy_len;
+        }
+        ad_type = 0x08u; /* Shortened Local Name */
+    }
+    if (copy_len == 0u) { return 0u; }
+    dst[0] = (uint8_t)(1u + copy_len);
+    dst[1] = ad_type;
+    memcpy(&dst[2], dev_name, copy_len);
+    return (uint8_t)(2u + copy_len);
+}
+
 /* Caller holds s40_br50_ble_state_lock(). */
 static void s40_ble_build_primary_payloads_locked(uint8_t out_adv[31], uint8_t *out_adv_len,
                                                   uint8_t out_rsp[31], uint8_t *out_rsp_len)
@@ -264,9 +284,9 @@ static void s40_ble_build_primary_payloads_locked(uint8_t out_adv[31], uint8_t *
         memcpy(&out_adv[13], &k_service_adv[3], 18u);
         *out_adv_len = 31u;
 
-        memcpy(&out_rsp[0], k_local_name_ad, sizeof(k_local_name_ad));
-        memcpy(&out_rsp[sizeof(k_local_name_ad)], g_scan_rsp, sizeof(g_scan_rsp));
-        *out_rsp_len = (uint8_t)(sizeof(k_local_name_ad) + sizeof(g_scan_rsp));
+        const uint8_t pos = s40_ble_encode_local_name_ad(out_rsp, 31u - sizeof(g_scan_rsp));
+        memcpy(&out_rsp[pos], g_scan_rsp, sizeof(g_scan_rsp));
+        *out_rsp_len = (uint8_t)(pos + sizeof(g_scan_rsp));
     } else if (mode == S40_GFPS_ADV_ACCOUNT_FILTER) {
         uint8_t flen = g_pair_cfg.fp_account_filter_len;
         if (flen > 16u) { flen = 16u; }
@@ -655,8 +675,8 @@ void s40_br50_ble_reconcile_adv_poll(void *primary_hdl, bool primary_connected, 
         memcpy(data.Advertising_Data, fp_adv, fp_len);
         ok = (app_ble_adv_data_set_5_0(fp_hdl, &data) == 0);
         if (ok) {
-            data.Advertising_Data_Length = sizeof(k_local_name_ad);
-            memcpy(data.Advertising_Data, k_local_name_ad, sizeof(k_local_name_ad));
+            data.Advertising_Data_Length =
+                s40_ble_encode_local_name_ad(data.Advertising_Data, sizeof(data.Advertising_Data));
             ok = (app_ble_rsp_data_set_5_0(fp_hdl, &data) == 0);
         }
     }

@@ -177,6 +177,7 @@ int s40_app_init(void)
     }
 
     s40_gatt_router_reset();
+    s40_proto_restore_saved_device_name();
     int bt_rc = s40_bt_audio_mgr_init(s40_gatt_handle_packet, s40_gatt_handle_ota_stream);
     if (bt_rc != 0) {
         s40_log("[APP] bt_audio_mgr_init warn=%d\n", bt_rc);

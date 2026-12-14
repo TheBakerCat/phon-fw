@@ -199,6 +199,8 @@ int s40_hal_bt_auracast_leave(void);
 void s40_hal_bt_notify_battery_1pct(uint8_t pct);
 void s40_hal_bt_update_beacon_status(uint8_t pct, uint8_t beacon_flags);
 int s40_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint16_t len);
+const char *s40_hal_bt_get_device_name(void);
+int s40_hal_bt_set_device_name(const char *utf8_name);
 
 /* D1: Dual-Mode Multipoint (1T2) */
 int     s40_hal_bt_multipoint_set_enabled(bool enabled);

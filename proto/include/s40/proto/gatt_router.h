@@ -89,6 +89,7 @@ typedef struct {
 
 void s40_proto_register_audio_fx_ops(const s40_audio_fx_ops_t *ops);
 void s40_proto_restore_saved_configs(void);
+void s40_proto_restore_saved_device_name(void);
 bool s40_proto_get_saved_bt_mode(uint8_t *out_mode);
 /* Async debounced NOR KV flush — MUST run from app_core (never BLE ATT ISR/callback). */
 void s40_proto_kv_request_urgent_flush(void);

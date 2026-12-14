@@ -43,6 +43,7 @@ extern void s40_br50_ble_bind_callbacks(s40_hal_gatt_cmd_cb_t cmd_cb,
                                         s40_hal_gatt_ota_cb_t ota_cb,
                                         s40_hal_bat_pct_cb_t bat_cb);
 extern int s40_br50_ble_start_stack(uint8_t address[6]);
+extern void s40_br50_ble_mark_adv_dirty(void);
 extern void s40_boot_diag_stage(uint8_t stage, const char *label);
 extern int s40_br50_p11_schedule_findmy_wake(bool enabled, uint16_t wake_interval_s, uint8_t burst_s);
 extern bool s40_br50_p11_was_findmy_wake(void);
@@ -66,13 +67,19 @@ extern void bt_make_ble_address(u8 *ble_address, u8 *edr_address);
 static u8 g_s40_edr_mac[6] = {0x02u, 'S', '4', '0', 0x00u, 0x01u};
 static u8 g_s40_ble_mac[6] = {0xC2u, 'S', '4', '0', 0x00u, 0x01u};
 static u8 g_s40_lea_mac[6] = {0xC6u, 'S', '4', '0', 0x00u, 0x01u};
+static char g_s40_dev_name[PHON_DEVICE_NAME_MAX_BYTES + 1u] = PHON_BLE_NAME_CLASSIC;
 static const struct lp_ws_t k_s40_lp_winsize = {400u, 400u, 400u, 400u, 1u};
 
 const u8 *bt_get_mac_addr(void)     { return g_s40_edr_mac; }
 void bt_update_mac_addr(u8 *addr)   { if (addr != NULL) { memcpy(g_s40_edr_mac, addr, 6u); } }
 const u8 *s40_br50_bt_get_lea_mac(void) { return g_s40_lea_mac; }
-const char *bt_get_local_name(void) { return PHON_BLE_NAME_CLASSIC; }
+const char *bt_get_local_name(void) { return g_s40_dev_name; }
 const char *bt_get_pin_code(void)   { return "0000"; }
+
+const char *s40_hal_bt_get_device_name(void)
+{
+    return g_s40_dev_name;
+}
 
 static s40_hal_bt_event_cb_t g_bt_evt_cb = NULL;
 static s40_hal_bat_pct_cb_t  g_bt_bat_cb = NULL;
@@ -504,7 +511,7 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
         switch (event) {
         case BT_STATUS_INIT_OK:
             g_bt_classic_ready = true;
-            lmp_hci_write_local_name(PHON_BLE_NAME_CLASSIC);
+            lmp_hci_write_local_name(g_s40_dev_name);
             if (s40_br50_ble_start_stack(g_s40_ble_mac) == S40_OK) {
                 s40_br50_a2dp_post(S40_A2DP_LINK, NULL, S40_BT_EVT_READY);
             } else {
@@ -576,6 +583,10 @@ void bt_event_update_to_user(u8 *addr, u32 type, u8 event, u32 value)
             spin_unlock(&g_mp_lock);
             if (do_unmute) {
                 (void)a2dp_media_unmute(unmute_mac);
+            }
+            if (s40_mp_mac_valid(addr)) {
+                /* Do not re-page a host that just disconnected (user-initiated or remote drop). */
+                s40_reconn_remove_mac(addr);
             }
             const u8 n_classic = s40_bt_count_classic_devs();
             if (!g_classic_suppressed_for_lea && n_classic < S40_BT_MAX_HOSTS) {
@@ -1231,4 +1242,23 @@ bool s40_hal_bt_was_findmy_wake(void)
         g_findmy_fast_burst = true;
     }
     return woke;
+}
+
+int s40_hal_bt_set_device_name(const char *utf8_name)
+{
+    if (utf8_name == NULL) { return S40_ERR_ARG; }
+    const size_t n = strlen(utf8_name);
+    if (n == 0u || n > PHON_DEVICE_NAME_MAX_BYTES) { return S40_ERR_ARG; }
+    for (size_t i = 0u; i < n; ++i) {
+        const uint8_t c = (uint8_t)utf8_name[i];
+        if (c < 0x20u || c == 0x7Fu) { return S40_ERR_ARG; }
+    }
+    memcpy(g_s40_dev_name, utf8_name, n);
+    g_s40_dev_name[n] = '\0';
+    if (g_bt_classic_ready) {
+        lmp_hci_write_local_name(g_s40_dev_name);
+    }
+    s40_br50_ble_mark_adv_dirty();
+    s40_br50_lea_refresh_device_name();
+    return S40_OK;
 }
