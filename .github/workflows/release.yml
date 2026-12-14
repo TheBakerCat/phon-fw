@@ -165,7 +165,7 @@ jobs:
           python3 - <<'PY'
           import pathlib, re
           text = pathlib.Path("build-br50/phon-fw-jl708n.map").read_text(errors="replace")
-          m = re.search(r"_MALLOC_SIZE\s*=\s*0x([0-9a-fA-F]+)", text)
+          m = re.search(r"0x([0-9a-fA-F]+)\s+_MALLOC_SIZE\b", text) or re.search(r"_MALLOC_SIZE\s*=\s*0x([0-9a-fA-F]+)", text)
           assert m, "_MALLOC_SIZE symbol not found in linker map"
           malloc_size = int(m.group(1), 16)
           print(f"_MALLOC_SIZE = 0x{malloc_size:x} ({malloc_size} B)")
