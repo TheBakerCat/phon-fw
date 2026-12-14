@@ -14,6 +14,8 @@ int s40_hal_audio_init_diff_dac(void);
 int s40_hal_audio_begin_cue(bool blocking);
 void s40_hal_audio_end_cue(void);
 int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames, uint32_t sr_hz, bool blocking);
+/* Optional non-blocking offload to a dedicated RTOS cue worker thread (returns false on host/sim). */
+bool s40_hal_audio_dispatch_async_cue(uint8_t cue_id);
 /* Zero means the platform has no active or configured output rate. */
 uint32_t s40_hal_eq_output_rate(void);
 int s40_hal_eq_push_slots(const float (*slots_l)[5], const float (*slots_r)[5],

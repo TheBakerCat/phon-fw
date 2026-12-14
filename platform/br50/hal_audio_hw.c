@@ -16,9 +16,15 @@
 #include "s40/hal/pm.h"
 #include "s40/hal/audio_hw.h"
 #include "s40/hal/usb.h"
+#include "s40/services/smart_sleep.h"
 
 #include "app_config.h"
+#include "a2dp_player.h"
+#include "hfp_audio.h"
+#include "clock_manager.h"
 #include "system/includes.h"
+#include "asm/power_interface.h"
+#include "power/power_manage.h"
 #include "syscfg_id.h"
 #include "media/includes.h"
 #include "media/audio_general.h"
@@ -30,10 +36,15 @@
 
 #define S40_JL_EQ_MAX_BANDS       64u
 #define S40_A2DP_RENDER_RATE_HZ    48000u
-#define S40_CUE_CHUNK_FRAMES      64u
-#define S40_CUE_DRAIN_TIMEOUT_MS   150u
+#define S40_CUE_CHUNK_FRAMES      256u
+#define S40_CUE_DRAIN_TIMEOUT_MS   320u
+#define S40_CUE_DRAIN_NB_MS        220u
+
+extern int s40_cues_play_sync_now(uint8_t id, bool blocking);
 
 extern void s40_br50_media_cfg_anchor(void);
+extern bool s40_fit_calib_is_running(void);
+extern u8 anc_core_en_get(void);
 extern struct audio_dac_hdl dac_hdl;
 extern struct audio_adc_hdl adc_hdl;
 extern struct audio_adc_private_param adc_private_param;
@@ -41,7 +52,7 @@ extern struct audio_adc_private_param adc_private_param;
 static struct dac_platform_data g_s40_dac_pdata = {
     .vcm_cap_en      = 0u, /* Capless differential S40 speaker topology */
     .power_on_mode   = 0u,
-    .performance_mode = DAC_MODE_HIGH_PERFORMANCE,
+    .performance_mode = DAC_MODE_LOW_POWER,
     .hpvdd_sel       = DAC_HPVDD_18V,
     .l_ana_gain      = 3u,
     .r_ana_gain      = 3u,
@@ -51,7 +62,7 @@ static struct dac_platform_data g_s40_dac_pdata = {
     .fade_points     = 4u,
     .fade_volume     = 1u,
     .pa_isel0        = 4u,
-    .pa_isel1        = 6u,
+    .pa_isel1        = 1u,
     .mute_delay_time = 20u,
     .mute_delay_isel = 1u,
     .fast_close      = 0u,
@@ -68,21 +79,69 @@ struct s40_dac_trace {
 };
 
 static OS_MUTEX g_dac_lock;
+static OS_SEM   g_cue_worker_sem;
+static DEFINE_SPINLOCK(g_cue_q_lock);
+static volatile uint8_t g_cue_pending_id;
+static bool     g_cue_worker_ready;
 static struct s40_dac_trace g_dac_trace;
 static bool g_dac_trace_pending;
 static bool g_dac_shutting_down;
+static bool g_boot_cue_muted;
+static volatile bool g_cue_active;
+static bool g_cue_clk_held;
+
+bool s40_br50_cue_is_active(void)
+{
+    return g_cue_active;
+}
+
+void s40_br50_audio_set_boot_cue_muted(bool muted)
+{
+    g_boot_cue_muted = muted;
+}
 #define S40_CUE_PREFILL_FRAMES 1024u
 static struct {
     struct audio_dac_channel ch;
     struct s40_dac_trace trace;
     uint32_t phase;
+    uint32_t skip_in;
     uint32_t pending_sr_hz;
     size_t prefill_frames;
-    int16_t prefill[S40_CUE_PREFILL_FRAMES * 2u];
+    int16_t *prefill;
+    int16_t prev_lr[2];
     int dac_rate;
+    bool has_prev;
     bool blocking;
     bool open;
 } g_cue;
+
+static void s40_cue_worker_task(void *priv)
+{
+    (void)priv;
+    for (;;) {
+        if (os_sem_pend(&g_cue_worker_sem, 0) != 0) { continue; }
+        for (;;) {
+            uint8_t id = 0u;
+            spin_lock(&g_cue_q_lock);
+            id = g_cue_pending_id;
+            g_cue_pending_id = 0u;
+            spin_unlock(&g_cue_q_lock);
+            if (id == 0u || g_dac_shutting_down) { break; }
+            (void)s40_cues_play_sync_now(id, true);
+        }
+    }
+}
+
+bool s40_hal_audio_dispatch_async_cue(uint8_t cue_id)
+{
+    if (g_boot_cue_muted || g_dac_shutting_down) { return true; }
+    if (!g_cue_worker_ready || cue_id == 0u) { return false; }
+    spin_lock(&g_cue_q_lock);
+    g_cue_pending_id = cue_id;
+    spin_unlock(&g_cue_q_lock);
+    os_sem_post(&g_cue_worker_sem);
+    return true;
+}
 
 void s40_br50_audio_poll_diag(void (*log_line)(const char *, ...))
 {
@@ -120,8 +179,14 @@ int s40_hal_audio_init_diff_dac(void)
 
     audio_common_param_t common_param;
     memset(&common_param, 0, sizeof(common_param));
-    /* ANC enables the CIC path only for an active hardware session. */
-    common_param.cic.en           = 0u;
+    /* Keep DAC CIC permanently enabled from boot with exact ANC_SR_375K dividers
+     * matching audio_anc_run(): master fb_clk_div=7 (375 kHz), relative ff/sz_clk_div=0,
+     * cic.shift=15 -> exact 0 dB unity gain before audio_anc_run() ever executes. */
+    common_param.ff_clk_div       = 0u;
+    common_param.fb_clk_div       = 7u;
+    common_param.sz_clk_div       = 0u;
+    common_param.cic.en           = 1u;
+    common_param.cic.scale        = 0u;
     common_param.cic.shift        = 15u;
     common_param.drc.bypass       = 1u;
     common_param.drc.threshold    = 1023u;
@@ -150,7 +215,14 @@ int s40_hal_audio_init_diff_dac(void)
     if (audio_dac_init(&dac_hdl, &g_s40_dac_pdata) != 0) {
         return S40_ERR_IO;
     }
+    audio_common_anc_clock_open();
+    audio_common_dac_cic_update();
     if (os_mutex_create(&g_dac_lock) != 0) { return S40_ERR_IO; }
+    if (!g_cue_worker_ready && os_sem_create(&g_cue_worker_sem, 0) == 0) {
+        if (task_create(s40_cue_worker_task, NULL, "s40_cue") == 0) {
+            g_cue_worker_ready = true;
+        }
+    }
     struct audio_dac_trim dac_trim = {0, 0, 0};
     if (syscfg_read(CFG_DAC_TRIM_INFO, &dac_trim, sizeof(dac_trim)) != (int)sizeof(dac_trim)) {
         const s16 fallback = (JL_SYSTEM->CHIP_VER >= 0xA3u && JL_SYSTEM->CHIP_VER < 0xACu) ? -850 : 0;
@@ -169,13 +241,28 @@ int s40_hal_audio_init_diff_dac(void)
 
 int s40_hal_audio_begin_cue(bool blocking)
 {
+    if (g_boot_cue_muted) { return S40_ERR_STATE; }
     if (!g_dac_ready || os_mutex_pend(&g_dac_lock, blocking ? 0 : 1) != 0) { return S40_ERR_STATE; }
     if (g_dac_shutting_down) {
         os_mutex_post(&g_dac_lock);
         return S40_ERR_STATE;
     }
+    if (g_cue.prefill != NULL) {
+        free(g_cue.prefill);
+    }
     memset(&g_cue, 0, sizeof(g_cue));
+    g_cue.prefill = (int16_t *)zalloc(S40_CUE_PREFILL_FRAMES * 2u * sizeof(int16_t));
     g_cue.blocking = blocking;
+    g_cue_active = true;
+    if (!g_cue_clk_held) {
+        clock_alloc("s40_cue", 96000000u);
+        /* clock_refurbish() posts to app_core taskq when called from s40_cue, which
+         * polling app_core does not pump; boost sys clock directly if clamped low. */
+        if (clk_get("sys") < 96000000u) {
+            (void)clk_set_api("sys", 120000000u);
+        }
+        g_cue_clk_held = true;
+    }
     return S40_OK;
 }
 
@@ -192,10 +279,11 @@ static int cue_open_channel(uint32_t sr_hz)
     if (g_cue.dac_rate < 8000 || g_cue.dac_rate > 96000) { return S40_ERR_STATE; }
     /* Follow SDK audio_cvp_demo.c: new_channel -> set_attr -> channel_start (no premature dac_start) */
     if (audio_dac_new_channel(&dac_hdl, &g_cue.ch) != 0) { return S40_ERR_IO; }
-    struct audio_dac_channel_attr attr = { .write_mode = WRITE_MODE_BLOCK, .delay_time = 75u, .protect_time = 8u };
+    struct audio_dac_channel_attr attr = { .write_mode = WRITE_MODE_BLOCK, .delay_time = 80u, .protect_time = 8u };
     audio_dac_channel_set_attr(&g_cue.ch, &attr);
     audio_dac_channel_start(&g_cue.ch);
-    (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 256);
+    (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 1440);
+    (void)audio_dac_set_protect_time(&dac_hdl, 8);
     g_cue.trace.src_rate = sr_hz;
     g_cue.trace.dac_rate = (unsigned)g_cue.dac_rate;
     g_cue.trace.hrp_before = JL_AUDDAC->DAC_HRP;
@@ -212,54 +300,116 @@ static int cue_write_hw_pcm(const int16_t *stereo_lr, size_t frames, uint32_t sr
     const bool is_24b = (g_s40_dac_pdata.bit_width == DATA_BIT_WIDE_24BIT);
     const unsigned frame_bytes = 2u * (is_24b ? sizeof(int32_t) : sizeof(int16_t));
     const int live_rate = audio_dac_get_sample_rate(&dac_hdl);
-    if (live_rate >= 8000 && live_rate <= 96000 && live_rate != g_cue.dac_rate) { g_cue.dac_rate = live_rate; g_cue.phase = 0u; }
+    if (live_rate >= 8000 && live_rate <= 96000 && live_rate != g_cue.dac_rate) {
+        g_cue.dac_rate = live_rate;
+        g_cue.phase    = 0u;
+        g_cue.skip_in  = 0u;
+        g_cue.has_prev = false;
+    }
     const uint32_t dac_rate = (uint32_t)g_cue.dac_rate;
+    const bool direct_rate = (sr_hz == dac_rate);
+    const uint32_t step_q15 = direct_rate ? 32768u
+                                          : (uint32_t)((((uint64_t)sr_hz << 15u) + (dac_rate >> 1u)) / dac_rate);
     size_t input_frame = 0u;
     g_cue.trace.frames += (unsigned)frames;
+    if (!direct_rate && frames > 0u) {
+        if (!g_cue.has_prev) {
+            g_cue.prev_lr[0] = stereo_lr[0];
+            g_cue.prev_lr[1] = stereo_lr[1];
+            g_cue.has_prev   = true;
+            g_cue.phase      = 0u;
+            g_cue.skip_in    = 0u;
+            input_frame      = 1u;
+        } else if (g_cue.skip_in > 0u) {
+            const size_t avail = frames - input_frame;
+            const size_t s = (g_cue.skip_in < avail) ? (size_t)g_cue.skip_in : avail;
+            g_cue.prev_lr[0] = stereo_lr[(input_frame + s - 1u) * 2u];
+            g_cue.prev_lr[1] = stereo_lr[(input_frame + s - 1u) * 2u + 1u];
+            input_frame     += s;
+            g_cue.skip_in   -= (uint32_t)s;
+        }
+    }
     while (input_frame < frames) {
         s40_hal_wdt_kick();
         size_t n = 0u;
-        while (n < S40_CUE_CHUNK_FRAMES && input_frame < frames) {
-            const size_t next = (input_frame + 1u < frames) ? input_frame + 1u : input_frame;
-            const uint32_t fraction = g_cue.phase == 0u ? 0u : (g_cue.phase * 32768u) / dac_rate;
-            for (size_t ch = 0u; ch < 2u; ch++) {
-                const int32_t a = stereo_lr[input_frame * 2u + ch];
-                const int32_t b = stereo_lr[next * 2u + ch];
-                const int32_t sample = a + ((b - a) * (int32_t)fraction) / 32768;
+        if (direct_rate) {
+            const size_t rem_in = frames - input_frame;
+            n = (rem_in < S40_CUE_CHUNK_FRAMES) ? rem_in : S40_CUE_CHUNK_FRAMES;
+            for (size_t i = 0u; i < n * 2u; i++) {
+                const int32_t sample = stereo_lr[input_frame * 2u + i];
                 const unsigned magnitude = (unsigned)(sample < 0 ? -sample : sample);
                 if (magnitude > g_cue.trace.peak) { g_cue.trace.peak = magnitude; }
-                if (is_24b) { buf.q23[n * 2u + ch] = sample * 256; }
-                else { buf.pcm16[n * 2u + ch] = (int16_t)sample; }
+                if (is_24b) { buf.q23[i] = sample * 256; }
+                else { buf.pcm16[i] = (int16_t)sample; }
             }
-            n++;
-            g_cue.phase += sr_hz;
-            while (g_cue.phase >= dac_rate) {
-                g_cue.phase -= dac_rate;
-                input_frame++;
+            input_frame += n;
+        } else {
+            while (n < S40_CUE_CHUNK_FRAMES && input_frame < frames) {
+                const int32_t frac = (int32_t)(g_cue.phase & 0x7FFFu);
+                for (size_t ch = 0u; ch < 2u; ch++) {
+                    const int32_t a = g_cue.prev_lr[ch];
+                    const int32_t b = stereo_lr[input_frame * 2u + ch];
+                    const int32_t sample = a + (((b - a) * frac) >> 15);
+                    const unsigned magnitude = (unsigned)(sample < 0 ? -sample : sample);
+                    if (magnitude > g_cue.trace.peak) { g_cue.trace.peak = magnitude; }
+                    if (is_24b) { buf.q23[n * 2u + ch] = sample * 256; }
+                    else { buf.pcm16[n * 2u + ch] = (int16_t)sample; }
+                }
+                n++;
+                g_cue.phase += step_q15;
+                const uint32_t adv = g_cue.phase >> 15u;
+                g_cue.phase &= 0x7FFFu;
+                if (adv > 0u) {
+                    const size_t avail = frames - input_frame;
+                    if (adv <= avail) {
+                        g_cue.prev_lr[0] = stereo_lr[(input_frame + adv - 1u) * 2u];
+                        g_cue.prev_lr[1] = stereo_lr[(input_frame + adv - 1u) * 2u + 1u];
+                        input_frame     += (size_t)adv;
+                    } else {
+                        g_cue.prev_lr[0] = stereo_lr[(frames - 1u) * 2u];
+                        g_cue.prev_lr[1] = stereo_lr[(frames - 1u) * 2u + 1u];
+                        g_cue.skip_in    = adv - (uint32_t)avail;
+                        input_frame      = frames;
+                    }
+                }
             }
         }
+        if (n == 0u) { break; }
         const uint8_t *src = is_24b ? (const uint8_t *)buf.q23 : (const uint8_t *)buf.pcm16;
         int rem = (int)(n * frame_bytes);
-        for (uint8_t tries = 0u; rem > 0 && tries < 40u; tries++) {
+        const uint8_t max_tries = g_cue.blocking ? 25u : 3u;
+        for (uint8_t tries = 0u; rem > 0 && tries < max_tries; tries++) {
             const int w = audio_dac_channel_write(&g_cue.ch, (void *)(uintptr_t)src, rem);
             if (w > 0) { src += w; rem -= w; g_cue.trace.bytes += (unsigned)w; }
-            if (rem > 0) { s40_hal_delay_ms(5u); }
+            if (rem > 0) {
+                if (!cpu_in_irq() && !cpu_irq_disabled()) { (void)os_time_dly(1); }
+                else { s40_hal_delay_ms(2u); }
+            }
         }
         if (rem > 0) {
             g_cue.trace.rc = S40_ERR_IO;
             break;
         }
     }
+    if (direct_rate && frames > 0u) {
+        g_cue.prev_lr[0] = stereo_lr[(frames - 1u) * 2u];
+        g_cue.prev_lr[1] = stereo_lr[(frames - 1u) * 2u + 1u];
+        g_cue.has_prev   = true;
+    }
     return g_cue.trace.rc;
 }
 
 void s40_hal_audio_end_cue(void)
 {
-    if (!g_cue.open && g_cue.prefill_frames > 0u && g_cue.trace.rc == S40_OK) {
+    if (!g_cue.open && g_cue.prefill != NULL && g_cue.prefill_frames > 0u && g_cue.trace.rc == S40_OK) {
         if (cue_open_channel(g_cue.pending_sr_hz) == S40_OK) {
             (void)cue_write_hw_pcm(g_cue.prefill, g_cue.prefill_frames, g_cue.pending_sr_hz);
         }
         g_cue.prefill_frames = 0u;
+    }
+    if (g_cue.prefill != NULL) {
+        free(g_cue.prefill);
+        g_cue.prefill = NULL;
     }
     if (g_cue.open) {
         const bool is_24b = (g_s40_dac_pdata.bit_width == DATA_BIT_WIDE_24BIT);
@@ -274,13 +424,34 @@ void s40_hal_audio_end_cue(void)
         g_cue.trace.daa1 = JL_ADDA->DAA_CON1;
         g_cue.trace.daa2 = JL_ADDA->DAA_CON2;
         if (g_cue.trace.rc == S40_OK) {
-            (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 256);
-            const uint32_t limit = g_cue.blocking ? S40_CUE_DRAIN_TIMEOUT_MS : 110u;
+            (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 384);
+            const uint32_t limit = g_cue.blocking ? S40_CUE_DRAIN_TIMEOUT_MS : S40_CUE_DRAIN_NB_MS;
             const uint32_t start = s40_hal_uptime_ms();
             while (audio_dac_channel_data_len(&g_cue.ch) > 0 &&
                    (s40_hal_uptime_ms() - start) < limit) {
-                s40_hal_delay_ms(5u);
+                if (!cpu_in_irq() && !cpu_irq_disabled()) { (void)os_time_dly(1); }
+                else { s40_hal_delay_ms(5u); }
             }
+        } else if (g_cue.has_prev && (g_cue.prev_lr[0] != 0 || g_cue.prev_lr[1] != 0)) {
+            /* Best-effort 32-frame linear ramp-down to zero on mid-cue I/O abort to prevent a pop. */
+            union {
+                int16_t pcm16[32u * 2u];
+                int32_t q23[32u * 2u];
+            } ramp;
+            for (unsigned i = 0u; i < 32u; ++i) {
+                const int32_t scale = (int32_t)(31u - i);
+                const int16_t l = (int16_t)(((int32_t)g_cue.prev_lr[0] * scale) / 32);
+                const int16_t r = (int16_t)(((int32_t)g_cue.prev_lr[1] * scale) / 32);
+                if (is_24b) {
+                    ramp.q23[i * 2u]      = (int32_t)l << 8;
+                    ramp.q23[i * 2u + 1u] = (int32_t)r << 8;
+                } else {
+                    ramp.pcm16[i * 2u]      = l;
+                    ramp.pcm16[i * 2u + 1u] = r;
+                }
+            }
+            (void)audio_dac_channel_write(&g_cue.ch, &ramp, (int)(32u * frame_bytes));
+            (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 128);
         }
         g_cue.trace.queued_after = audio_dac_channel_data_len(&g_cue.ch);
         if (g_cue.blocking && g_cue.trace.queued_after > 0) { g_cue.trace.rc = S40_ERR_IO; }
@@ -288,6 +459,11 @@ void s40_hal_audio_end_cue(void)
         g_dac_trace = g_cue.trace;
         g_dac_trace_pending = true;
         g_cue.open = false;
+    }
+    g_cue_active = false;
+    if (g_cue_clk_held) {
+        clock_free("s40_cue");
+        g_cue_clk_held = false;
     }
     os_mutex_post(&g_dac_lock);
 }
@@ -298,6 +474,7 @@ int s40_hal_audio_cue_queued_frames(void)
     const int len = audio_dac_channel_data_len(&g_cue.ch);
     return (len >= 0 && g_cue.dac_rate > 0) ? (int)(((int64_t)len * 48000) / g_cue.dac_rate) : -1;
 }
+
 int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames,
                                 uint32_t sr_hz, bool blocking)
 {
@@ -309,19 +486,26 @@ int s40_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames,
     if (frames == 0u) { return S40_OK; }
     if (g_cue.trace.rc != S40_OK) { return g_cue.trace.rc; }
     if (!g_cue.open) {
-        g_cue.pending_sr_hz = sr_hz;
-        const size_t space = S40_CUE_PREFILL_FRAMES - g_cue.prefill_frames;
-        const size_t copy = (frames < space) ? frames : space;
-        memcpy(&g_cue.prefill[g_cue.prefill_frames * 2u], stereo_lr, copy * 2u * sizeof(int16_t));
-        g_cue.prefill_frames += copy;
-        if (g_cue.prefill_frames < S40_CUE_PREFILL_FRAMES) { return S40_OK; }
-        const int rc = cue_open_channel(sr_hz);
-        if (rc != S40_OK) { g_cue.trace.rc = rc; return rc; }
-        (void)cue_write_hw_pcm(g_cue.prefill, g_cue.prefill_frames, sr_hz);
-        g_cue.prefill_frames = 0u;
-        if (g_cue.trace.rc != S40_OK || copy == frames) { return g_cue.trace.rc; }
-        stereo_lr += copy * 2u;
-        frames -= copy;
+        if (g_cue.prefill != NULL) {
+            g_cue.pending_sr_hz = sr_hz;
+            const size_t space = S40_CUE_PREFILL_FRAMES - g_cue.prefill_frames;
+            const size_t copy = (frames < space) ? frames : space;
+            memcpy(&g_cue.prefill[g_cue.prefill_frames * 2u], stereo_lr, copy * 2u * sizeof(int16_t));
+            g_cue.prefill_frames += copy;
+            if (g_cue.prefill_frames < S40_CUE_PREFILL_FRAMES) { return S40_OK; }
+            const int rc = cue_open_channel(sr_hz);
+            if (rc != S40_OK) { g_cue.trace.rc = rc; return rc; }
+            (void)cue_write_hw_pcm(g_cue.prefill, g_cue.prefill_frames, sr_hz);
+            g_cue.prefill_frames = 0u;
+            free(g_cue.prefill);
+            g_cue.prefill = NULL;
+            if (g_cue.trace.rc != S40_OK || copy == frames) { return g_cue.trace.rc; }
+            stereo_lr += copy * 2u;
+            frames -= copy;
+        } else {
+            const int rc = cue_open_channel(sr_hz);
+            if (rc != S40_OK) { g_cue.trace.rc = rc; return rc; }
+        }
     }
     return cue_write_hw_pcm(stereo_lr, frames, sr_hz);
 }
@@ -338,8 +522,45 @@ int s40_br50_audio_shutdown(void)
     return closed ? S40_OK : S40_ERR_IO;
 }
 
+extern uint32_t s40_br50_peq_live_rate(void);
+extern bool s40_br50_uac_is_active(void);
+extern bool s40_br50_lea_is_enabled(void);
+extern bool s40_br50_lea_is_cis_streaming(void);
+extern bool s40_br50_lea_is_bis_streaming(void);
+
 uint32_t s40_hal_eq_output_rate(void)
 {
-    s40_eq_diag_t diag;
-    return (s40_hal_eq_diagnostics(&diag) && diag.sample_rate_hz != 0u) ? diag.sample_rate_hz : S40_A2DP_RENDER_RATE_HZ;
+    return s40_br50_peq_live_rate();
 }
+
+static u8 s40_audio_lp_idle_query(void)
+{
+    if (!g_dac_ready ||
+        g_cue_active ||
+        audio_dac_is_working(&dac_hdl) != 0u ||
+        s40_br50_a2dp_is_active() ||
+        s40_br50_hfp_is_active() ||
+        s40_br50_uac_is_active() ||
+        s40_br50_lea_is_enabled() ||
+        s40_br50_lea_is_cis_streaming() ||
+        s40_br50_lea_is_bis_streaming() ||
+        s40_fit_calib_is_running() ||
+        s40_smart_sleep_get_tier() < S40_PWR_LAYFLAT_STANDBY ||
+        s40_smart_sleep_get_wear_state() != S40_WEAR_ON_DESK) {
+        return 0u;
+    }
+    return 1u;
+}
+
+static enum LOW_POWER_LEVEL s40_audio_lp_level_query(void)
+{
+    /* Always stay in LIGHT_SLEEP (24 MHz XOSC kept warm, wake <1.5 ms vs 19.0 ms
+     * P11_LPTMR0 window) — deep SLEEP XOSC recalibration overruns pdown.c:354. */
+    return LOW_POWER_MODE_LIGHT_SLEEP;
+}
+
+REGISTER_LP_TARGET(s40_audio_lp_target) = {
+    .name    = "s40_audio",
+    .level   = s40_audio_lp_level_query,
+    .is_idle = s40_audio_lp_idle_query,
+};

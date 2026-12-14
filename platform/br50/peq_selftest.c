@@ -2,8 +2,10 @@
 #include "peq_internal.h"
 #include "s40/hal/pm.h"
 #include "generic/jiffies.h"
+#include "system/malloc.h"
 #include "audio_profile.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #define S40_EQ_TEST_FRAMES 64u
@@ -11,12 +13,39 @@
 #define S40_EQ_TEST_TOLERANCE 64u
 #define S40_EQ_TEST_IMPULSE 1048576
 
-static float g_test_coeff[2][S40_PEQ_TOTAL_SECTIONS][5] __attribute__((aligned(32)));
+typedef struct {
+    float   coeff[2][S40_PEQ_TOTAL_SECTIONS][5];
+    int32_t pcm[3][S40_EQ_NATIVE_TEST_FRAMES * 2u];
+} s40_eq_test_bufs_t;
+
+static void *g_test_raw;
+static s40_eq_test_bufs_t *g_test_bufs;
 static float g_test_unity[5] __attribute__((aligned(32))) = { 1.0f };
-static int32_t g_test_pcm[3][S40_EQ_NATIVE_TEST_FRAMES * 2u] __attribute__((aligned(32)));
 static struct audio_eq *g_test_eq[2];
 static bool g_test_native;
 static unsigned g_test_native_sections;
+
+static bool s40_eq_test_alloc(void)
+{
+    if (g_test_bufs != NULL) { return true; }
+    /* Allocate 32-byte aligned physical RAM0 for JL_EQ AXI DMA (0 B static .bss). */
+    const size_t raw_bytes = sizeof(s40_eq_test_bufs_t) + 32u;
+    g_test_raw = phy_malloc(raw_bytes);
+    if (g_test_raw == NULL) { return false; }
+    memset(g_test_raw, 0, raw_bytes);
+    const uintptr_t aligned = ((uintptr_t)g_test_raw + 31u) & ~(uintptr_t)31u;
+    g_test_bufs = (s40_eq_test_bufs_t *)aligned;
+    return true;
+}
+
+static void s40_eq_test_free(void)
+{
+    if (g_test_raw != NULL) {
+        phy_free(g_test_raw);
+        g_test_raw = NULL;
+        g_test_bufs = NULL;
+    }
+}
 
 struct s40_eq_expected {
     unsigned first;
@@ -27,7 +56,7 @@ struct s40_eq_expected {
 
 static int s40_eq_test_coeff(unsigned pass, struct audio_eq_filter_info *info)
 {
-    if (info == NULL) { return -1; }
+    if (info == NULL || g_test_bufs == NULL) { return -1; }
     memset(info, 0, sizeof(*info));
     if (g_test_native && pass == 1u) {
         info->nsection = 1u;
@@ -36,8 +65,8 @@ static int s40_eq_test_coeff(unsigned pass, struct audio_eq_filter_info *info)
     } else {
         const unsigned offset = pass * S40_PEQ_SECTIONS;
         info->nsection = g_test_native ? g_test_native_sections : S40_PEQ_SECTIONS;
-        info->L_coeff = &g_test_coeff[0][offset][0];
-        info->R_coeff = &g_test_coeff[1][offset][0];
+        info->L_coeff = &g_test_bufs->coeff[0][offset][0];
+        info->R_coeff = &g_test_bufs->coeff[1][offset][0];
     }
     return 0;
 }
@@ -74,18 +103,18 @@ static bool s40_eq_test_release(void)
 
 static void s40_eq_test_impulse(unsigned frame)
 {
-    memset(g_test_pcm[0], 0, sizeof(g_test_pcm[0]));
-    g_test_pcm[0][2u * frame] = S40_EQ_TEST_IMPULSE;
-    g_test_pcm[0][2u * frame + 1u] = S40_EQ_TEST_IMPULSE;
+    memset(g_test_bufs->pcm[0], 0, sizeof(g_test_bufs->pcm[0]));
+    g_test_bufs->pcm[0][2u * frame] = S40_EQ_TEST_IMPULSE;
+    g_test_bufs->pcm[0][2u * frame + 1u] = S40_EQ_TEST_IMPULSE;
 }
 
 static void s40_eq_test_prepare(bool native)
 {
     g_test_native = native;
     g_test_native_sections = S40_PEQ_TOTAL_SECTIONS;
-    memset(g_test_coeff, 0, sizeof(g_test_coeff));
+    memset(g_test_bufs->coeff, 0, sizeof(g_test_bufs->coeff));
     for (unsigned channel = 0u; channel < 2u; ++channel) {
-        float (*coeff)[5] = g_test_coeff[channel];
+        float (*coeff)[5] = g_test_bufs->coeff[channel];
         const float gain = channel == 0u ? 0.5f : 0.25f;
         for (unsigned section = 0u; section < S40_PEQ_TOTAL_SECTIONS; ++section) {
             coeff[section][0] = 1.0f;
@@ -101,7 +130,7 @@ static void s40_eq_test_prepare(bool native)
     s40_eq_test_impulse(native ? S40_EQ_NATIVE_TEST_FRAMES - 1u : 0u);
     for (unsigned buffer = 1u; buffer < 3u; ++buffer) {
         for (unsigned sample = 0u; sample < S40_EQ_NATIVE_TEST_FRAMES * 2u; ++sample) {
-            g_test_pcm[buffer][sample] = 0x55555555;
+            g_test_bufs->pcm[buffer][sample] = 0x55555555;
         }
     }
 }
@@ -132,7 +161,8 @@ static bool s40_eq_test_run(unsigned pass, unsigned input, unsigned output,
     const uint32_t start = (uint32_t)audio_jiffies_usec();
     const unsigned frames = g_test_native ? S40_EQ_NATIVE_TEST_FRAMES : S40_EQ_TEST_FRAMES;
     const u16 bytes = (u16)(frames * 2u * sizeof(int32_t));
-    *run_rc = audio_dec_eq_run(eq, (int16_t *)g_test_pcm[input], (int16_t *)g_test_pcm[output],
+    *run_rc = audio_dec_eq_run(eq, (int16_t *)g_test_bufs->pcm[input],
+                               (int16_t *)g_test_bufs->pcm[output],
                                bytes);
     const uint32_t span = (uint32_t)audio_jiffies_usec() - start;
     *elapsed = span <= INT32_MAX ? span : 0u;
@@ -147,7 +177,7 @@ static uint32_t s40_eq_test_compare(unsigned output, const struct s40_eq_expecte
                                    int32_t *left, int32_t *right)
 {
     uint32_t max_error = 0u;
-    const int32_t *pcm = g_test_pcm[output];
+    const int32_t *pcm = g_test_bufs->pcm[output];
     const unsigned frames = g_test_native ? S40_EQ_NATIVE_TEST_FRAMES : S40_EQ_TEST_FRAMES;
     for (unsigned frame = 0u; frame < frames; ++frame) {
         const unsigned end = expected->first + expected->count;
@@ -216,7 +246,7 @@ static bool s40_eq_test_native(s40_eq_selftest_t *result)
     uint32_t elapsed;
     if (!s40_eq_test_run(1u, 0u, 2u, &run_rc, &elapsed) ||
         s40_eq_test_compare(2u, &neutral, NULL, NULL) > S40_EQ_TEST_TOLERANCE) { return false; }
-    memset(g_test_pcm[0], 0, sizeof(g_test_pcm[0]));
+    memset(g_test_bufs->pcm[0], 0, sizeof(g_test_bufs->pcm[0]));
     return s40_eq_test_check(0u, 0u, 1u, 1u, &tail, result);
 }
 
@@ -228,11 +258,14 @@ static int s40_eq_selftest(s40_eq_selftest_t *result, bool native)
     result->run_rc[0] = -1;
     result->run_rc[1] = -1;
     if (!s40_eq_test_release()) { return S40_ERR_BUSY; }
+    if (!s40_eq_test_alloc()) { return S40_ERR_IO; }
 
     s40_eq_test_prepare(native);
     const bool pass = s40_eq_test_open(native) &&
                       (native ? s40_eq_test_native(result) : s40_eq_test_cascade(result));
-    if (!s40_eq_test_release()) { return S40_ERR_BUSY; }
+    const bool released = s40_eq_test_release();
+    if (released) { s40_eq_test_free(); }
+    if (!released) { return S40_ERR_BUSY; }
     return pass ? S40_OK : S40_ERR_IO;
 }
 
@@ -259,13 +292,14 @@ int s40_hal_eq_bench(unsigned bands, s40_eq_profile_t *out)
     if (g_peq.graph_started || g_peq.fault || g_peq.prepared || g_peq.fade != 0u) { goto done; }
     rc = S40_ERR_BUSY;
     if (!s40_eq_test_release()) { goto done; }
+    if (!s40_eq_test_alloc()) { rc = S40_ERR_IO; goto done; }
 
     s40_eq_test_prepare(true);
     g_test_native_sections = bands;
     for (unsigned channel = 0u; channel < 2u; ++channel) {
         for (unsigned section = 0u; section < bands; ++section) {
-            memset(g_test_coeff[channel][section], 0, sizeof(g_test_coeff[channel][section]));
-            g_test_coeff[channel][section][0] = 0.999f;
+            memset(g_test_bufs->coeff[channel][section], 0, sizeof(g_test_bufs->coeff[channel][section]));
+            g_test_bufs->coeff[channel][section][0] = 0.999f;
         }
     }
     struct eq_parm format = {
@@ -278,21 +312,22 @@ int s40_hal_eq_bench(unsigned bands, s40_eq_profile_t *out)
     };
     rc = S40_ERR_IO;
     g_test_eq[0] = audio_dec_eq_open(&param);
-    if (g_test_eq[0] == NULL) { goto done; }
+    if (g_test_eq[0] == NULL) { goto release; }
     struct hw_eq_ch *ch = g_test_eq[0]->eq_ch;
     s40_eq_profile_clear_bench(bands);
     /* Two warmups and 32 samples keep each command bounded. */
     for (unsigned i = 0u; i < 34u; ++i) {
         const bool profiled = i >= 2u && s40_eq_profile_begin(ch, bands, S40_PEQ_BLOCK_FRAMES, true);
-        const int bytes = audio_dec_eq_run(g_test_eq[0], (int16_t *)g_test_pcm[0],
-                                           (int16_t *)g_test_pcm[1], sizeof(g_test_pcm[0]));
-        const bool succeeded = bytes == (int)sizeof(g_test_pcm[0]) && ch != NULL && !ch->active;
+        const int bytes = audio_dec_eq_run(g_test_eq[0], (int16_t *)g_test_bufs->pcm[0],
+                                           (int16_t *)g_test_bufs->pcm[1],
+                                           sizeof(g_test_bufs->pcm[0]));
+        const bool succeeded = bytes == (int)sizeof(g_test_bufs->pcm[0]) && ch != NULL && !ch->active;
         if (profiled) { s40_eq_profile_end(ch, succeeded); }
         if (!succeeded || (i >= 2u && !profiled)) { goto release; }
     }
     if (s40_eq_profile_read_bench(bands, out)) { rc = S40_OK; }
 release:
-    if (!s40_eq_test_release()) { rc = S40_ERR_BUSY; }
+    if (!s40_eq_test_release()) { rc = S40_ERR_BUSY; } else { s40_eq_test_free(); }
 done:
     os_mutex_post(&g_peq.mutex);
     return rc;

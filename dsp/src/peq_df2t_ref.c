@@ -73,10 +73,10 @@ int s40_peq_process_reference_f32(float *pcm_l, float *pcm_r, uint32_t frames)
         const bool xfade = (g_s40_peq.xfade_pos < g_s40_peq.xfade_total);
         float w_new = 1.0f;
         if (xfade) {
-            double c = 1.0;
-            s40_dsp_sin_cos(S40_DSP_PI_D * ((double)(g_s40_peq.xfade_pos + 1u) /
-                            (double)g_s40_peq.xfade_total), NULL, &c);
-            w_new = (float)(0.5 - (0.5 * c));
+            float c = 1.0f;
+            s40_dsp_sin_cosf(S40_DSP_PI_F * ((float)(g_s40_peq.xfade_pos + 1u) /
+                             (float)g_s40_peq.xfade_total), NULL, &c);
+            w_new = 0.5f - (0.5f * c);
         }
 
         if (pcm_l != NULL) {

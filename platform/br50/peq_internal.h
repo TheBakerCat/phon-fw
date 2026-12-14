@@ -37,12 +37,14 @@ struct s40_peq_state {
     bool graph_started;
     bool fault;
     bool prepared;
+    bool has_staged;
     bool opening;
     bool native64;
     unsigned opening_bank;
     unsigned opening_pass;
     uint32_t rate;
     struct s40_peq_config requested;
+    struct s40_peq_config staged;
     struct s40_peq_bank bank[S40_PEQ_BANKS];
     unsigned active;
     unsigned fade;

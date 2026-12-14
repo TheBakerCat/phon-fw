@@ -23,8 +23,8 @@ extern "C" {
 #define S40_CUE_DEFAULT_SR_HZ           48000u
 #define S40_CUE_DEFAULT_VOL_PCT         60u
 #define S40_CUE_ALL_ENABLED_MASK        0x0000FFFFu
-#define S40_CUE_MAX_DURATION_MS         280u
-#define S40_CUE_MAX_FRAMES_48K          13440u
+#define S40_CUE_MAX_DURATION_MS         560u
+#define S40_CUE_MAX_FRAMES_48K          26880u
 #define S40_CUE_MAX_VOICES              4u
 #define S40_CUE_STREAM_CHUNK_FRAMES     256u
 
@@ -61,6 +61,8 @@ typedef struct {
     float  c_step;
     float  decay_cur;
     float  decay_step;
+    float  harm_cur;
+    float  harm_step;
     float  pan_l;
     float  pan_r;
 } s40_cue_osc_state_t;
@@ -75,6 +77,7 @@ typedef struct {
     float               m_inv_atk;
     float               m_inv_rel;
     float               harm2;
+    float               harm3;
     float               dc_kl;
     float               dc_kr;
     float               scale;

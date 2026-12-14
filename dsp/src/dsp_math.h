@@ -18,14 +18,71 @@
 #define S40_DSP_INV_LN2_D       1.44269504088896340736
 #define S40_DSP_LN10_D          2.30258509299404568402
 
-static inline float s40_dsp_fabsf(float x)
+#if defined(__GNUC__) || defined(__clang__)
+#define S40_DSP_ALWAYS_INLINE static inline __attribute__((always_inline))
+#else
+#define S40_DSP_ALWAYS_INLINE static inline
+#endif
+
+S40_DSP_ALWAYS_INLINE float s40_dsp_fabsf(float x)
 {
     return (x < 0.0f) ? -x : x;
 }
 
-static inline float s40_dsp_fmaxf(float a, float b)
+S40_DSP_ALWAYS_INLINE float s40_dsp_fmaxf(float a, float b)
 {
     return (a > b) ? a : b;
+}
+
+S40_DSP_ALWAYS_INLINE float s40_dsp_fminf(float a, float b)
+{
+    return (a < b) ? a : b;
+}
+
+S40_DSP_ALWAYS_INLINE float s40_dsp_flush_subnormal_f32(float x)
+{
+    uint32_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    const uint32_t abs_b = bits & 0x7FFFFFFFu;
+    return (abs_b <= 0x1F800000u || abs_b >= 0x7F800000u) ? 0.0f : x;
+}
+
+/* Division-free IEEE-754 reciprocal for strictly positive x > 0 (2-step NR, ~1e-6 rel err) */
+S40_DSP_ALWAYS_INLINE float s40_dsp_rcpf_pos(float x)
+{
+    uint32_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    bits = 0x7EF311C3u - bits;
+    float r = 0.0f;
+    memcpy(&r, &bits, sizeof(r));
+    r = r * (2.0f - (x * r));
+    r = r * (2.0f - (x * r));
+    return r;
+}
+
+S40_DSP_ALWAYS_INLINE float s40_dsp_sos_eval_df2t(const float c[5], float st[2], float x)
+{
+    const float u = c[0] * x;
+    const float y = u + st[0];
+    st[0] = (c[4] * u) + (c[3] * y) + st[1];
+    st[1] = (c[2] * u) + (c[1] * y);
+    return y;
+}
+
+static inline double s40_dsp_sos_mag2_d(const float sos[5], double cos_w, double cos_2w)
+{
+    const double c0 = (double)sos[0];
+    const double c1 = (double)sos[1];
+    const double c2 = (double)sos[2];
+    const double c3 = (double)sos[3];
+    const double c4 = (double)sos[4];
+    double num = 1.0 + (c4 * c4) + (c2 * c2) +
+                 (2.0 * c4 * (1.0 + c2) * cos_w) + (2.0 * c2 * cos_2w);
+    double den = 1.0 + (c3 * c3) + (c1 * c1) -
+                 (2.0 * c3 * (1.0 - c1) * cos_w) - (2.0 * c1 * cos_2w);
+    if (num < 0.0) { num = 0.0; }
+    if (den < 1.0e-30) { den = 1.0e-30; }
+    return (c0 * c0) * (num / den);
 }
 
 static inline bool s40_dsp_isfinite_f32(float x)
@@ -143,7 +200,7 @@ static inline double s40_dsp_log10(double x)
     return (((double)exp2 * S40_DSP_LN2_D) + ln_m) / S40_DSP_LN10_D;
 }
 
-static inline float s40_dsp_clampf(float x, float lo, float hi)
+S40_DSP_ALWAYS_INLINE float s40_dsp_clampf(float x, float lo, float hi)
 {
     return (x < lo) ? lo : ((x > hi) ? hi : x);
 }

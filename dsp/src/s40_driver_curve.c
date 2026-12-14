@@ -2,7 +2,7 @@
  * Haylou S40 Stage-1 12-Band Factory Acoustic Driver Compensation Curve
  *
  * Extracted verbatim from stock S40 v1.0.3.0 stream.bin (MusicEq, uuid=0x737B,
- * subid=48, cfg=0 'NARMAL', global_gain = -6.00 dB).
+ * subid=48, mode=5 'Custom EQ' base @ +0x12c1, global_gain = 0.00 dB).
  */
 
 #include "s40/dsp/peq_engine.h"
@@ -23,18 +23,47 @@ typedef struct {
 
 static const s40_stage1_seg_t k_s40_driver_curve[S40_DRIVER_COMP_BANDS] = {
     { S40_STAGE1_HP,     30.0f,    0.00f, 0.70f }, /* Subsonic excursion guard */
-    { S40_STAGE1_LS_S,  135.0f,   +3.00f, 2.00f }, /* Sub-bass warmth shelf (S=2.0) */
-    { S40_STAGE1_PEQ,   150.0f,   -5.50f, 0.45f }, /* Upper-bass bloat cut */
-    { S40_STAGE1_PEQ,   265.0f,   -5.00f, 0.70f }, /* Lower-mid mud cut */
-    { S40_STAGE1_PEQ,   700.0f,   -1.50f, 1.00f }, /* Cup boxiness trim */
+    { S40_STAGE1_LS_S,  130.0f,   +2.00f, 1.50f }, /* Sub-bass warmth shelf (S=1.5) */
+    { S40_STAGE1_PEQ,   130.0f,   -5.50f, 0.45f }, /* Upper-bass bloat cut */
+    { S40_STAGE1_PEQ,   265.0f,   -5.50f, 0.70f }, /* Lower-mid mud cut */
+    { S40_STAGE1_PEQ,   700.0f,   -2.00f, 1.00f }, /* Cup boxiness trim */
     { S40_STAGE1_PEQ,  1100.0f,   -2.50f, 1.10f }, /* Cup resonance trim */
     { S40_STAGE1_PEQ,  2500.0f,   -2.00f, 2.20f }, /* Pinna glare trim */
-    { S40_STAGE1_PEQ,  6200.0f,   -7.00f, 3.30f }, /* 40 mm driver breakup notch */
+    { S40_STAGE1_PEQ,  6200.0f,   -8.00f, 3.00f }, /* 40 mm driver breakup notch */
     { S40_STAGE1_PEQ,  8000.0f,   -1.50f, 4.00f }, /* Sibilance trim */
-    { S40_STAGE1_PEQ, 10100.0f,   -1.00f, 4.00f }, /* Upper-treble peak trim */
+    { S40_STAGE1_PEQ, 10000.0f,   -5.00f, 4.00f }, /* Upper-treble peak trim */
     { S40_STAGE1_BYPASS, 40.0f,    0.00f, 0.70f }, /* Reserved HP_ADV order=0 */
     { S40_STAGE1_BYPASS, 18000.0f, 0.00f, 0.70f }  /* Reserved LP_ADV order=0 */
 };
+
+size_t s40_driver_curve_get_bands(s40_driver_band_desc_t *out, size_t max_count)
+{
+    size_t written = 0u;
+    for (uint32_t i = 0u; i < S40_DRIVER_COMP_BANDS; i++) {
+        const s40_stage1_seg_t *seg = &k_s40_driver_curve[i];
+        if (seg->kind == S40_STAGE1_BYPASS) {
+            continue;
+        }
+        if (out != NULL && written < max_count) {
+            s40_driver_band_desc_t *d = &out[written];
+            d->is_slope   = 0u;
+            d->freq_hz    = seg->freq_hz;
+            d->q_or_slope = seg->q_or_slope;
+            d->gain_db    = seg->gain_db;
+            if (seg->kind == S40_STAGE1_HP) {
+                d->type    = (uint8_t)S40_BIQUAD_HPF;
+                d->gain_db = 0.0f;
+            } else if (seg->kind == S40_STAGE1_LS_S) {
+                d->type     = (uint8_t)S40_BIQUAD_LOW_SHELF;
+                d->is_slope = 1u;
+            } else {
+                d->type = (uint8_t)S40_BIQUAD_PEAKING;
+            }
+        }
+        written++;
+    }
+    return written;
+}
 
 void s40_driver_curve_compile(uint32_t sample_rate_hz, bool enabled,
                               float out_sos[S40_DRIVER_COMP_BANDS][5])

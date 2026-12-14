@@ -20,7 +20,7 @@ extern "C" {
 #define S40_PEQ_MAX_BANDS               64u
 #define S40_DRIVER_COMP_BANDS           12u
 #define S40_DRIVER_COMP_ACTIVE_BANDS    10u
-#define S40_DRIVER_COMP_GLOBAL_GAIN_DB  (-6.00f)
+#define S40_DRIVER_COMP_GLOBAL_GAIN_DB  (4.00f)
 #define S40_PEQ_XFADE_FRAMES            64u
 
 #define S40_PEQ_CH_LEFT                 0x01u
@@ -41,6 +41,15 @@ extern "C" {
 #endif
 
 /* Stage-1 S40 acoustic compensation compiler (s40_driver_curve.c) */
+typedef struct {
+    uint8_t type;       /* s40_biquad_type_t */
+    uint8_t is_slope;   /* 1 if q_or_slope is shelf slope S (not Q) */
+    float   freq_hz;
+    float   q_or_slope;
+    float   gain_db;
+} s40_driver_band_desc_t;
+
+size_t s40_driver_curve_get_bands(s40_driver_band_desc_t *out, size_t max_count);
 void s40_driver_curve_compile(uint32_t sample_rate_hz, bool enabled,
                               float out_sos[S40_DRIVER_COMP_BANDS][5]);
 void s40_driver_curve_set_fit_slots(uint32_t sample_rate_hz, float boost_db,
@@ -61,7 +70,21 @@ int      s40_peq_set_driver_comp_enabled(bool enabled);
 bool     s40_peq_get_driver_comp_enabled(void);
 void     s40_peq_set_fit_comp(float boost_l_db, float boost_r_db, bool enabled);
 
+typedef int (*s40_peq_studio_sync_fn_t)(uint32_t sample_rate_hz);
+
+void     s40_peq_set_studio_sync_cb(s40_peq_studio_sync_fn_t cb);
+void     s40_peq_set_studio_mode_active(bool active);
+bool     s40_peq_is_studio_mode_active(void);
+
 int      s40_peq_commit(uint32_t sample_rate_hz);
+int      s40_peq_apply_compiled(uint32_t sample_rate_hz,
+                                bool driver_comp_enabled,
+                                float preamp_l_db,
+                                float preamp_r_db,
+                                const float slots_l[S40_PEQ_MAX_BANDS][5],
+                                const float slots_r[S40_PEQ_MAX_BANDS][5]);
+int      s40_peq_set_compiled_slot(bool right_ch, uint8_t slot_idx,
+                                   const float sos[5]);
 uint32_t s40_peq_get_sample_rate(void);
 
 /* 64-section L/R SOS arrays ready for s40_hal_eq_push_slots() */

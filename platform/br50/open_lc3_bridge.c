@@ -1,0 +1,252 @@
+/*
+ * platform/br50/open_lc3_bridge.c
+ *
+ * R3b Independent Open C11 LC3 Decoder Bridge (replaces closed lib_lc3_codec.a).
+ *
+ * Implements the exact JieLi LC3_CODEC_OPS ABI expected by media.a(lc3_dec.c.o)
+ * via get_lc3_dec_ops():
+ *   - open / run / need_dcbuf_size / need_stbuf_size / codec_config
+ *   - Supports 8 / 16 / 24 / 32 / 44.1 / 48 kHz, 7.5 ms & 10 ms, 1 & 2 ch
+ *   - Supports 16-bit PCM (if_s24 == 0) & 24-bit Q23 (if_s24 != 0)
+ *   - Supports L / R / LR_MEAN channel mixing, partial output mode, and BFI PLC
+ */
+
+#include "s40/dsp/lc3_dec.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "codec/lc3_codec_api.h"
+
+#define S40_LC3_BRIDGE_MAX_IN   (S40_LC3_MAX_FRAME_BYTES * S40_LC3_MAX_CHANNELS)
+#define S40_LC3_BRIDGE_MAX_OUT  (S40_LC3_MAX_SAMPLES * S40_LC3_MAX_CHANNELS * 4u)
+
+typedef struct {
+    s40_lc3_dec_t        dec;
+    LC3_CODEC_IO         io;
+    LC3_CODEC_INFO       info;
+    LC3_DEC_CH_OPUT_PARA ch_para;
+    uint32_t             decode_mode;
+    uint32_t             total_frame_bytes;
+    uint16_t             out_pos;
+    uint16_t             out_len;
+    uint8_t              rx_buf[S40_LC3_BRIDGE_MAX_IN];
+    uint8_t              out_buf[S40_LC3_BRIDGE_MAX_OUT];
+} s40_sdk_lc3_ctx_t;
+
+static u32 open_lc3_need_dcbuf_size(void *para)
+{
+    (void)para;
+    return (u32)sizeof(s40_sdk_lc3_ctx_t);
+}
+
+static u32 open_lc3_need_stbuf_size(void *para)
+{
+    (void)para;
+    /* lc3_decoder_run() asserts zalloc(need_stbuf_size) != NULL, so return exact scratch size. */
+    return (u32)s40_lc3_dec_scratch_size();
+}
+
+static u32 open_lc3_open(void *work_buf, const LC3_CODEC_IO *audioIO, void *para)
+{
+    if (work_buf == NULL || audioIO == NULL || para == NULL) {
+        return 1u;
+    }
+    s40_sdk_lc3_ctx_t *ctx = (s40_sdk_lc3_ctx_t *)work_buf;
+    const LC3_CODEC_INFO *info = (const LC3_CODEC_INFO *)para;
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->io = *audioIO;
+    ctx->info = *info;
+    ctx->ch_para.mode = LC3_NORMAL_CH;
+    ctx->ch_para.pL = 8192;
+    ctx->ch_para.pR = 8192;
+
+    const uint16_t nch = (info->nch >= 2u) ? 2u : 1u;
+    const uint16_t dms = (info->fr_dms == 75u) ? 75u : 100u;
+    uint32_t total_br = info->br;
+    if (total_br == 0u) {
+        total_br = 96000u * nch;
+    }
+    uint32_t fbytes = (total_br * dms) / 80000u;
+    if (fbytes < (uint32_t)(20u * nch)) {
+        fbytes = (uint32_t)(20u * nch);
+    }
+    if (fbytes > S40_LC3_BRIDGE_MAX_IN) {
+        fbytes = S40_LC3_BRIDGE_MAX_IN;
+    }
+    ctx->total_frame_bytes = fbytes;
+
+    s40_lc3_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.sample_rate_hz = info->sr;
+    cfg.frame_dms      = dms;
+    cfg.frame_bytes    = (uint16_t)(fbytes / nch);
+    cfg.bitrate_bps    = total_br;
+    cfg.channels       = (uint8_t)nch;
+    cfg.fade_in_ms     = 10u;
+
+    if (s40_lc3_dec_init(&ctx->dec, &cfg) != S40_LC3_OK) {
+        return 1u;
+    }
+    return 0u;
+}
+
+static u32 open_lc3_flush_output(s40_sdk_lc3_ctx_t *ctx)
+{
+    if (ctx->io.output_data == NULL || ctx->out_pos >= ctx->out_len) {
+        ctx->out_pos = 0u;
+        ctx->out_len = 0u;
+        return 0u;
+    }
+    while (ctx->out_pos < ctx->out_len) {
+        const u16 rem = (u16)(ctx->out_len - ctx->out_pos);
+        const u16 wrote = ctx->io.output_data(ctx->io.priv, ctx->out_buf + ctx->out_pos, rem);
+        if (wrote == 0u) {
+            return (ctx->decode_mode != 0u) ? 0u : 1u;
+        }
+        ctx->out_pos = (u16)(ctx->out_pos + ((wrote <= rem) ? wrote : rem));
+    }
+    ctx->out_pos = 0u;
+    ctx->out_len = 0u;
+    return 0u;
+}
+
+static u32 open_lc3_run(void *work_buf, void *scratch)
+{
+    if (work_buf == NULL || scratch == NULL) {
+        return 1u;
+    }
+    s40_sdk_lc3_ctx_t *ctx = (s40_sdk_lc3_ctx_t *)work_buf;
+    if (ctx->out_pos < ctx->out_len) {
+        (void)open_lc3_flush_output(ctx);
+        if (ctx->out_pos < ctx->out_len) {
+            return 0u;
+        }
+    }
+    if (ctx->io.input_data == NULL) {
+        return LC3_ERROR_NO_DATA;
+    }
+
+    const u16 need = (u16)ctx->total_frame_bytes;
+    const u16 got = ctx->io.input_data(ctx->io.priv, ctx->rx_buf, need);
+    if (got == 0u) {
+        return LC3_ERROR_NO_DATA;
+    }
+
+    const uint8_t *frame_ptr = (got == need) ? ctx->rx_buf : NULL;
+    const size_t   frame_len = (got == need) ? (size_t)got : 0u;
+    const uint16_t n = ctx->dec.n_samples;
+    const uint8_t  nch = ctx->dec.channels;
+    const uint32_t out_mode = ctx->ch_para.mode;
+
+    if (ctx->info.if_s24 == 0u) {
+        int16_t *pcm16 = (int16_t *)(void *)ctx->out_buf;
+        if (s40_lc3_dec_frame_i16(&ctx->dec, (s40_lc3_scratch_t *)scratch,
+                                  frame_ptr, frame_len, pcm16) < 0) {
+            return LC3_ERROR_FRLEN_MISMATCH;
+        }
+        if (nch == 2u && out_mode != LC3_NORMAL_CH) {
+            for (uint16_t i = 0u; i < n; ++i) {
+                const int32_t l = pcm16[(2u * i)];
+                const int32_t r = pcm16[(2u * i) + 1u];
+                int32_t m = l;
+                if (out_mode == LC3_R_OUT) {
+                    m = r;
+                } else if (out_mode == LC3_LR_MEAN) {
+                    m = ((l * (int32_t)ctx->ch_para.pL) + (r * (int32_t)ctx->ch_para.pR)) >> 14;
+                }
+                if (m > 32767)  { m = 32767; }
+                if (m < -32768) { m = -32768; }
+                pcm16[i] = (int16_t)m;
+            }
+            ctx->out_len = (uint16_t)(n * sizeof(int16_t));
+        } else {
+            ctx->out_len = (uint16_t)(n * nch * sizeof(int16_t));
+        }
+    } else {
+        int32_t *pcm24 = (int32_t *)(void *)ctx->out_buf;
+        if (s40_lc3_dec_frame_q23(&ctx->dec, (s40_lc3_scratch_t *)scratch,
+                                  frame_ptr, frame_len, pcm24) < 0) {
+            return LC3_ERROR_FRLEN_MISMATCH;
+        }
+        if (nch == 2u && out_mode != LC3_NORMAL_CH) {
+            for (uint16_t i = 0u; i < n; ++i) {
+                const int64_t l = pcm24[(2u * i)];
+                const int64_t r = pcm24[(2u * i) + 1u];
+                int64_t m = l;
+                if (out_mode == LC3_R_OUT) {
+                    m = r;
+                } else if (out_mode == LC3_LR_MEAN) {
+                    m = ((l * (int64_t)ctx->ch_para.pL) + (r * (int64_t)ctx->ch_para.pR)) >> 14;
+                }
+                if (m > 8388607)  { m = 8388607; }
+                if (m < -8388608) { m = -8388608; }
+                pcm24[i] = (int32_t)m;
+            }
+            ctx->out_len = (uint16_t)(n * sizeof(int32_t));
+        } else {
+            ctx->out_len = (uint16_t)(n * nch * sizeof(int32_t));
+        }
+    }
+
+    ctx->out_pos = 0u;
+    (void)open_lc3_flush_output(ctx);
+    const bool is_bfi_pkt = (got == 2u && ctx->rx_buf[0] == 0x02u && ctx->rx_buf[1] == 0x00u);
+    return (got != need && !is_bfi_pkt) ? LC3_ERROR_FRLEN_MISMATCH : 0u;
+}
+
+static u32 open_lc3_codec_config(void *work_buf, u32 cmd, void *parm)
+{
+    if (work_buf == NULL) {
+        return 1u;
+    }
+    s40_sdk_lc3_ctx_t *ctx = (s40_sdk_lc3_ctx_t *)work_buf;
+    switch (cmd) {
+    case GET_EDFRAME_LEN:
+        return ctx->total_frame_bytes;
+    case SET_EDFRAME_LEN:
+        if (parm != NULL) {
+            u32 len = *(const u32 *)parm;
+            const u32 nch = (ctx->dec.channels >= 2u) ? 2u : 1u;
+            if (len >= (20u * nch) && len <= S40_LC3_BRIDGE_MAX_IN) {
+                ctx->total_frame_bytes = len;
+                (void)s40_lc3_dec_set_frame_bytes(&ctx->dec, (uint16_t)(len / nch));
+            }
+        }
+        return 0u;
+    case SET_DECODE_MODE:
+        if (parm != NULL) {
+            ctx->decode_mode = *(const u32 *)parm;
+        }
+        return 0u;
+    case SET_DEC_CH_MODE:
+        if (parm != NULL) {
+            ctx->ch_para = *(const LC3_DEC_CH_OPUT_PARA *)parm;
+        }
+        return 0u;
+    case SET_FADE_IN_TMS:
+        if (parm != NULL) {
+            const AUDIO_DECODE_VADD *v = (const AUDIO_DECODE_VADD *)parm;
+            ctx->dec.fade_in_ms = (v->fi_tms > 0) ? (uint32_t)v->fi_tms : 10u;
+        } else {
+            ctx->dec.fade_in_ms = 10u;
+        }
+        return 0u;
+    default:
+        return 0u;
+    }
+}
+
+static LC3_CODEC_OPS s40_open_lc3_dec_ops = {
+    .open            = open_lc3_open,
+    .run             = open_lc3_run,
+    .need_dcbuf_size = open_lc3_need_dcbuf_size,
+    .need_stbuf_size = open_lc3_need_stbuf_size,
+    .codec_config    = open_lc3_codec_config,
+};
+
+LC3_CODEC_OPS *get_lc3_dec_ops(void)
+{
+    return &s40_open_lc3_dec_ops;
+}

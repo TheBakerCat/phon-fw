@@ -1,5 +1,21 @@
 /*
- * 16-Event Zero-DC Polyphonic Musical Audio Cue Synthesizer
+ * 16-Event Zero-DC Polyphonic Acoustic Cue Synthesizer (Flagship Warm Palette)
+ *
+ * Acoustic design principles:
+ *   - Warm D-major / B-minor musical palette centered in 260..1175 Hz (avoids
+ *     ear-canal 2-4 kHz harshness and piercing >1.4 kHz test-generator beeps).
+ *   - Dynamic harmonic bloom: 2nd and 3rd overtones decay 3-6x faster than the
+ *     fundamental (harm_tau_ms = 12..52 ms), producing organic rosewood marimba,
+ *     felt Rhodes bell, velvet pad, and soft glass-celesta timbres instead of
+ *     static sine+harmonic beeps.
+ *   - Every event family has an unmistakable timbre + pitch contour + rhythm:
+ *       Power On/Off      : 4-note warm D-major felt-bell arpeggio (up / down)
+ *       BT Connect/Disc   : Warm fifth up / soft fourth down; Pairing sonar E5->B4
+ *       ANC Modes         : Velvet seal G4->C4 (ON), Airy window E5->B5 (Trans),
+ *                           Balanced D5->G5 (Adaptive), Single rosewood E4 (OFF)
+ *       Transport Modes   : LDAC 3-note warm sparkle, LE Audio sleek 4th, Auracast beacon
+ *       Tactile / Alerts  : Soft wooden knocks (Volume Limit, <40ms Gesture),
+ *                           polite minor-third velvet Low Battery, warm OTA triad
  */
 
 #include "s40/dsp/cue_synth.h"
@@ -21,65 +37,75 @@ typedef struct {
     uint8_t         atk_ms;
     uint8_t         rel_ms;
     float           harm2;
+    float           harm3;
     float           decay_tau_ms;
+    float           harm_tau_ms;
     s40_cue_voice_t voices[S40_CUE_MAX_VOICES];
 } s40_cue_spec_t;
 
 static const s40_cue_spec_t k_cues[S40_CUE_COUNT] = {
-    /* 1: POWER_ON — ascending C5-E5-G5-D6 warm bell chord */
-    { "POWER_ON", 260u, 10u, 30u, 0.14f, 180.0f,
-      {{0u, 260u, 523.25f, 1.0f, 0.92f}, {35u, 225u, 659.25f, 0.92f, 1.0f},
-       {70u, 190u, 783.99f, 1.0f, 0.95f}, {105u, 155u, 1174.66f, 0.95f, 1.0f}} },
-    /* 2: POWER_OFF — descending D6-G5-E5-C5 */
-    { "POWER_OFF", 260u, 10u, 32u, 0.12f, 170.0f,
-      {{0u, 150u, 1174.66f, 1.0f, 1.0f}, {40u, 150u, 783.99f, 0.95f, 1.0f},
-       {80u, 150u, 659.25f, 1.0f, 0.95f}, {120u, 140u, 523.25f, 1.0f, 1.0f}} },
-    /* 3: BT_PAIRING — soft dual sonar A5-E5 */
-    { "BT_PAIRING", 210u, 10u, 24u, 0.08f, 140.0f,
-      {{0u, 110u, 880.00f, 1.0f, 1.0f}, {95u, 115u, 659.25f, 1.0f, 1.0f}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 4: BT_CONNECTED — crisp F5->C6 fifth */
-    { "BT_CONNECTED", 180u, 9u, 22u, 0.12f, 130.0f,
-      {{0u, 95u, 698.46f, 1.0f, 1.0f}, {75u, 105u, 1046.50f, 1.0f, 1.0f}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 5: BT_DISCONNECTED — soft C6->G5 */
-    { "BT_DISCONNECTED", 190u, 10u, 24u, 0.10f, 135.0f,
-      {{0u, 100u, 1046.50f, 1.0f, 1.0f}, {80u, 110u, 783.99f, 1.0f, 1.0f}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 6: ANC_ON — velvet G4->D4 */
-    { "ANC_ON", 190u, 12u, 26u, 0.15f, 150.0f,
-      {{0u, 105u, 392.00f, 1.0f, 1.0f}, {80u, 110u, 293.66f, 1.0f, 1.0f}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 7: ANC_TRANSPARENCY — airy E5->B5 shimmer */
-    { "ANC_TRANSPARENCY", 195u, 12u, 26u, 0.12f, 160.0f,
-      {{0u, 115u, 659.25f, 1.0f, 0.9f}, {65u, 130u, 987.77f, 0.9f, 1.0f},
-       {70u, 125u, 990.50f, 0.45f, 0.35f}, {0,0,0,0,0}} },
-    /* 8: ANC_ADAPTIVE — D5->A5 */
-    { "ANC_ADAPTIVE", 185u, 10u, 24u, 0.12f, 145.0f,
-      {{0u, 100u, 587.33f, 1.0f, 1.0f}, {75u, 110u, 880.00f, 1.0f, 1.0f}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 9: ANC_OFF — neutral E4 marimba tap */
-    { "ANC_OFF", 95u, 8u, 22u, 0.18f, 55.0f,
-      {{0u, 95u, 329.63f, 1.0f, 1.0f}, {0,0,0,0,0}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 10: MODE_LDAC — Hi-Res C6-E6-G6 sparkle */
-    { "MODE_LDAC", 210u, 9u, 24u, 0.10f, 150.0f,
-      {{0u, 210u, 1046.50f, 1.0f, 0.92f}, {35u, 175u, 1318.51f, 0.92f, 1.0f},
-       {70u, 140u, 1567.98f, 1.0f, 1.0f}, {0,0,0,0,0}} },
-    /* 11: MODE_LE_AUDIO — A5->E6 */
-    { "MODE_LE_AUDIO", 175u, 9u, 22u, 0.10f, 130.0f,
-      {{0u, 95u, 880.00f, 1.0f, 1.0f}, {70u, 105u, 1318.51f, 1.0f, 1.0f}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 12: MODE_AURACAST — G5-C6-D6 beacon */
-    { "MODE_AURACAST", 215u, 10u, 24u, 0.11f, 155.0f,
-      {{0u, 215u, 783.99f, 1.0f, 0.94f}, {40u, 175u, 1046.50f, 0.94f, 1.0f},
-       {80u, 135u, 1174.66f, 1.0f, 1.0f}, {0,0,0,0,0}} },
-    /* 13: VOLUME_LIMIT — soft G6 tick */
-    { "VOLUME_LIMIT", 65u, 8u, 20u, 0.08f, 45.0f,
-      {{0u, 65u, 1567.98f, 1.0f, 1.0f}, {0,0,0,0,0}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 14: GESTURE_TICK — < 40 ms crisp tactile click (30 ms: 8 ms atk + 6 ms + 16 ms rel) */
-    { "GESTURE_TICK", 30u, 8u, 16u, 0.16f, 22.0f,
-      {{0u, 30u, 1150.00f, 1.0f, 1.0f}, {0u, 30u, 1725.00f, 0.35f, 0.35f}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 15: LOW_BATTERY — gentle E4-C4 double chime */
-    { "LOW_BATTERY", 230u, 10u, 26u, 0.14f, 150.0f,
-      {{0u, 115u, 329.63f, 1.0f, 1.0f}, {105u, 125u, 261.63f, 1.0f, 1.0f}, {0,0,0,0,0}, {0,0,0,0,0}} },
-    /* 16: DFU_OR_OTA — D5-F#5-A5 service triad */
-    { "DFU_OR_OTA", 225u, 10u, 26u, 0.12f, 165.0f,
-      {{0u, 225u, 587.33f, 1.0f, 1.0f}, {40u, 185u, 739.99f, 0.95f, 1.0f},
-       {80u, 145u, 880.00f, 1.0f, 0.95f}, {0,0,0,0,0}} }
+    /* 1: POWER_ON — lush AirPods/Sony-inspired ascending Dmaj9 chord bloom (D4-A4-E5-F#5) */
+    { "POWER_ON", 520u, 14u, 95u, 0.24f, 0.06f, 270.0f, 54.0f,
+      {{0u, 520u, 293.66f, 1.00f, 0.90f}, {70u, 450u, 440.00f, 0.92f, 1.00f},
+       {140u, 380u, 659.25f, 1.00f, 0.92f}, {200u, 320u, 739.99f, 0.94f, 1.00f}} },
+    /* 2: POWER_OFF — serene descending Dmaj7 exhale (F#5-D5-A4-D4) */
+    { "POWER_OFF", 480u, 14u, 110u, 0.18f, 0.04f, 245.0f, 44.0f,
+      {{0u, 340u, 739.99f, 1.00f, 0.92f}, {72u, 330u, 587.33f, 0.92f, 1.00f},
+       {144u, 320u, 440.00f, 1.00f, 0.94f}, {210u, 270u, 293.66f, 0.94f, 1.00f}} },
+    /* 3: BT_PAIRING — delicate crystalline harp sonar (E5->B4 with overlapping ring) */
+    { "BT_PAIRING", 360u, 12u, 80u, 0.24f, 0.07f, 210.0f, 46.0f,
+      {{0u, 260u, 659.25f, 0.94f, 1.00f}, {120u, 240u, 493.88f, 1.00f, 0.94f},
+       {0,0,0,0,0}, {0,0,0,0,0}} },
+    /* 4: BT_CONNECTED — signature AirPods-like warm D-major chord bloom (A4 -> D5 + F#5) */
+    { "BT_CONNECTED", 420u, 12u, 95u, 0.26f, 0.06f, 240.0f, 52.0f,
+      {{0u, 260u, 440.00f, 1.00f, 0.94f}, {82u, 338u, 587.33f, 0.94f, 1.00f},
+       {108u, 312u, 739.99f, 1.00f, 0.90f}, {0,0,0,0,0}} },
+    /* 5: BT_DISCONNECTED — gentle descending unresolved sigh (E5 -> B4 -> G4) */
+    { "BT_DISCONNECTED", 380u, 12u, 85u, 0.16f, 0.03f, 200.0f, 38.0f,
+      {{0u, 210u, 659.25f, 1.00f, 0.94f}, {92u, 230u, 493.88f, 0.94f, 1.00f},
+       {175u, 205u, 392.00f, 0.98f, 0.98f}, {0,0,0,0,0}} },
+    /* 6: ANC_ON — deep enveloping AirPods Pro / XM5 seal chord (G4 -> D4 + C4 velvet swell) */
+    { "ANC_ON", 380u, 18u, 90u, 0.14f, 0.00f, 250.0f, 40.0f,
+      {{0u, 230u, 392.00f, 1.00f, 0.96f}, {84u, 296u, 293.66f, 0.96f, 1.00f},
+       {96u, 284u, 261.63f, 0.65f, 0.65f}, {0,0,0,0,0}} },
+    /* 7: ANC_TRANSPARENCY — airy open-window rising fifth chime (D5 -> A5 + gentle stereo shimmer) */
+    { "ANC_TRANSPARENCY", 400u, 12u, 95u, 0.25f, 0.08f, 250.0f, 60.0f,
+      {{0u, 260u, 587.33f, 1.00f, 0.90f}, {78u, 322u, 880.00f, 0.90f, 1.00f},
+       {84u, 316u, 882.20f, 0.45f, 0.35f}, {0,0,0,0,0}} },
+    /* 8: ANC_ADAPTIVE — balanced melodic rising triad (D5 -> G5 + B5) */
+    { "ANC_ADAPTIVE", 390u, 12u, 85u, 0.22f, 0.06f, 235.0f, 48.0f,
+      {{0u, 240u, 587.33f, 1.00f, 0.93f}, {78u, 312u, 783.99f, 0.93f, 1.00f},
+       {115u, 275u, 987.77f, 0.72f, 0.78f}, {0,0,0,0,0}} },
+    /* 9: ANC_OFF — single warm resonant rosewood marimba tone E4 (1-voice reference) */
+    { "ANC_OFF", 180u, 9u, 55u, 0.20f, 0.12f, 110.0f, 24.0f,
+      {{0u, 180u, 329.63f, 1.00f, 1.00f}, {0,0,0,0,0}, {0,0,0,0,0}, {0,0,0,0,0}} },
+    /* 10: MODE_LDAC — radiant Hi-Res harp arpeggio (F#5-A5-D6 <= 1175 Hz) */
+    { "MODE_LDAC", 440u, 11u, 95u, 0.24f, 0.07f, 260.0f, 56.0f,
+      {{0u, 440u, 739.99f, 1.00f, 0.90f}, {62u, 378u, 880.00f, 0.90f, 1.00f},
+       {124u, 316u, 1174.66f, 0.96f, 1.00f}, {0,0,0,0,0}} },
+    /* 11: MODE_LE_AUDIO — sleek modern luminous fifth (E5 -> B5) */
+    { "MODE_LE_AUDIO", 360u, 11u, 80u, 0.24f, 0.05f, 225.0f, 46.0f,
+      {{0u, 240u, 659.25f, 1.00f, 0.93f}, {80u, 280u, 987.77f, 0.93f, 1.00f},
+       {0,0,0,0,0}, {0,0,0,0,0}} },
+    /* 12: MODE_AURACAST — open floating broadcast triad (D5-A5-B5) */
+    { "MODE_AURACAST", 460u, 12u, 100u, 0.22f, 0.06f, 265.0f, 54.0f,
+      {{0u, 460u, 587.33f, 1.00f, 0.92f}, {72u, 388u, 880.00f, 0.92f, 1.00f},
+       {144u, 316u, 987.77f, 0.98f, 1.00f}, {0,0,0,0,0}} },
+    /* 13: VOLUME_LIMIT — soft rounded marimba bubble A5 (1-voice reference) */
+    { "VOLUME_LIMIT", 110u, 8u, 38u, 0.16f, 0.10f, 65.0f, 18.0f,
+      {{0u, 110u, 880.00f, 1.00f, 1.00f}, {0,0,0,0,0}, {0,0,0,0,0}, {0,0,0,0,0}} },
+    /* 14: GESTURE_TICK — < 40 ms organic soft wood-drop click */
+    { "GESTURE_TICK", 34u, 8u, 18u, 0.18f, 0.10f, 24.0f, 12.0f,
+      {{0u, 34u, 540.00f, 1.00f, 1.00f}, {0u, 28u, 1080.00f, 0.26f, 0.26f},
+       {0,0,0,0,0}, {0,0,0,0,0}} },
+    /* 15: LOW_BATTERY — polite warm descending minor phrase (E4 -> C#4 -> B3) */
+    { "LOW_BATTERY", 440u, 14u, 90u, 0.14f, 0.00f, 230.0f, 38.0f,
+      {{0u, 220u, 329.63f, 1.00f, 0.96f}, {125u, 230u, 277.18f, 0.96f, 1.00f},
+       {235u, 205u, 246.94f, 1.00f, 1.00f}, {0,0,0,0,0}} },
+    /* 16: DFU_OR_OTA — warm resonant service triad (A4-C#5-E5) */
+    { "DFU_OR_OTA", 440u, 12u, 95u, 0.20f, 0.05f, 250.0f, 48.0f,
+      {{0u, 440u, 440.00f, 1.00f, 0.94f}, {70u, 370u, 554.37f, 0.94f, 1.00f},
+       {140u, 300u, 659.25f, 1.00f, 0.94f}, {0,0,0,0,0}} }
 };
 
 static float smooth_env_f32(size_t idx, size_t len, size_t atk_f, float inv_atk,
@@ -102,20 +128,20 @@ static float smooth_env_f32(size_t idx, size_t len, size_t atk_f, float inv_atk,
 static void init_oscs(const s40_cue_spec_t *sp, uint32_t sr_hz, size_t total_f,
                       s40_cue_osc_state_t o[S40_CUE_MAX_VOICES])
 {
-    const size_t min_atk = ((size_t)8u * sr_hz + 999u) / 1000u;
-    const size_t min_rel = ((size_t)15u * sr_hz + 999u) / 1000u;
-    const float  inv_atk = (min_atk > 0u) ? (1.0f / (float)min_atk) : 0.0f;
-    const float  inv_rel = (min_rel > 0u) ? (1.0f / (float)min_rel) : 0.0f;
+    /* Honor each cue's tailored attack/release so chords bloom and ring out softly. */
+    const size_t v_atk = ((size_t)((sp->atk_ms > 8u) ? sp->atk_ms : 8u) * sr_hz + 999u) / 1000u;
+    const size_t v_rel = ((size_t)((sp->rel_ms > 16u) ? sp->rel_ms : 16u) * sr_hz + 999u) / 1000u;
     for (size_t v = 0u; v < S40_CUE_MAX_VOICES; v++) {
         memset(&o[v], 0, sizeof(o[v]));
         if (sp->voices[v].dur_ms == 0u || sp->voices[v].freq_hz <= 0.0f) continue;
         o[v].start_f = ((size_t)sp->voices[v].start_ms * sr_hz) / 1000u;
         o[v].end_f   = o[v].start_f + (((size_t)sp->voices[v].dur_ms * sr_hz) / 1000u);
         if (o[v].end_f > total_f) o[v].end_f = total_f;
-        o[v].atk_f   = min_atk;
-        o[v].rel_f   = min_rel;
-        o[v].inv_atk = inv_atk;
-        o[v].inv_rel = inv_rel;
+        const size_t vlen = (o[v].end_f > o[v].start_f) ? (o[v].end_f - o[v].start_f) : 1u;
+        o[v].atk_f   = (v_atk < (vlen / 2u)) ? v_atk : (vlen / 2u);
+        o[v].rel_f   = (v_rel < ((vlen * 3u) / 4u)) ? v_rel : ((vlen * 3u) / 4u);
+        o[v].inv_atk = (o[v].atk_f > 0u) ? (1.0f / ((float)o[v].atk_f + 1.0e-12f)) : 0.0f;
+        o[v].inv_rel = (o[v].rel_f > 0u) ? (1.0f / ((float)o[v].rel_f + 1.0e-12f)) : 0.0f;
         o[v].c_cur   = 1.0f;
         double ss = 0.0, cs = 1.0;
         s40_dsp_sin_cos((2.0 * S40_DSP_PI_D * (double)sp->voices[v].freq_hz) / (double)sr_hz, &ss, &cs);
@@ -123,12 +149,15 @@ static void init_oscs(const s40_cue_spec_t *sp, uint32_t sr_hz, size_t total_f,
         o[v].c_step     = (float)cs;
         o[v].decay_cur  = 1.0f;
         o[v].decay_step = (float)s40_dsp_exp(-1000.0 / ((double)sp->decay_tau_ms * (double)sr_hz));
+        o[v].harm_cur   = 1.0f;
+        o[v].harm_step  = (float)s40_dsp_exp(-1000.0 / ((double)sp->harm_tau_ms * (double)sr_hz));
         o[v].pan_l      = sp->voices[v].pan_l;
         o[v].pan_r      = sp->voices[v].pan_r;
     }
 }
 
-static void step_frame(s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES], float harm2,
+static void step_frame(s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES],
+                       float harm2, float harm3,
                        size_t n, float m_env, float *out_l, float *out_r)
 {
     float sl = 0.0f, sr = 0.0f;
@@ -142,11 +171,16 @@ static void step_frame(s40_cue_osc_state_t osc[S40_CUE_MAX_VOICES], float harm2,
             const float ren = 1.5f - (0.5f * ((s1 * s1) + (c1 * c1)));
             s1 *= ren; c1 *= ren;
         }
-        const float sig = (s1 + (2.0f * s1 * c1 * harm2)) * ve;
+        /* Dynamic acoustic overtone bloom: 2nd & 3rd partials via Chebyshev identities
+         * decay faster than fundamental (harm_cur), melting into velvety pure tone. */
+        const float s2 = 2.0f * s1 * c1;
+        const float s3 = s1 * ((4.0f * c1 * c1) - 1.0f);
+        const float sig = (s1 + (((s2 * harm2) + (s3 * harm3)) * osc[v].harm_cur)) * ve;
         sl += sig * osc[v].pan_l; sr += sig * osc[v].pan_r;
         osc[v].s_cur = (osc[v].c_step * s1) + (osc[v].s_step * c1);
         osc[v].c_cur = (osc[v].c_step * c1) - (osc[v].s_step * s1);
         osc[v].decay_cur *= osc[v].decay_step;
+        osc[v].harm_cur  *= osc[v].harm_step;
     }
     *out_l = sl * m_env;
     *out_r = sr * m_env;
@@ -168,6 +202,32 @@ size_t s40_cue_synth_frame_count(s40_cue_id_t id, uint32_t sr_hz)
     return ((size_t)k_cues[(size_t)id - 1u].total_ms * (size_t)sr_hz) / 1000u;
 }
 
+static uint32_t compute_max_simultaneous_voices(const s40_cue_spec_t *sp)
+{
+    uint32_t max_simul = 1u;
+    for (size_t i = 0u; i < S40_CUE_MAX_VOICES; i++) {
+        if (sp->voices[i].dur_ms == 0u || sp->voices[i].freq_hz <= 0.0f) {
+            continue;
+        }
+        const uint32_t t = sp->voices[i].start_ms;
+        uint32_t simul = 0u;
+        for (size_t j = 0u; j < S40_CUE_MAX_VOICES; j++) {
+            if (sp->voices[j].dur_ms == 0u || sp->voices[j].freq_hz <= 0.0f) {
+                continue;
+            }
+            const uint32_t s = sp->voices[j].start_ms;
+            const uint32_t e = s + sp->voices[j].dur_ms;
+            if (t >= s && t < e) {
+                simul++;
+            }
+        }
+        if (simul > max_simul) {
+            max_simul = simul;
+        }
+    }
+    return max_simul;
+}
+
 int s40_cue_synth_stream_init(s40_cue_stream_t *st, s40_cue_id_t id, uint32_t sr_hz, uint8_t vol_pct)
 {
     if (st == NULL || id < S40_CUE_POWER_ON || id > S40_CUE_DFU_OR_OTA ||
@@ -176,27 +236,37 @@ int s40_cue_synth_stream_init(s40_cue_stream_t *st, s40_cue_id_t id, uint32_t sr
     const size_t total_f = ((size_t)sp->total_ms * (size_t)sr_hz) / 1000u;
     if (total_f < 4u) return S40_CUE_ERR_ARG;
     memset(st, 0, sizeof(*st));
-    st->cue_id = (uint8_t)id; st->total_frames = total_f; st->harm2 = sp->harm2;
+    st->cue_id = (uint8_t)id; st->total_frames = total_f;
+    st->harm2 = sp->harm2; st->harm3 = sp->harm3;
     if (vol_pct == 0u) { st->muted = true; return 0; }
     if (vol_pct > 100u) vol_pct = 100u;
-    /* -12.00 dBFS (8230) at vol_pct=60; <= -6.04 dBFS (16340 < 16383) at vol_pct=100 */
-    const float target_peak = (vol_pct <= 60u)
-        ? (8230.0f * ((float)vol_pct / 60.0f))
-        : (8230.0f + (8110.0f * ((float)(vol_pct - 60u) / 40.0f)));
+    /*
+     * Polyphony-aware headroom scaling:
+     *   1-voice ceiling: -13.0 dBFS (7335) @ vol=60%, -7.0 dBFS (14636) @ vol=100%
+     *   Multi-voice chords scale by 1 / sqrt(1 + 0.35 * (max_simul - 1)) so 3/4-voice
+     *   chords match 1-voice perceived loudness and protect the raw 40 mm driver.
+     */
+    const float base_peak = (vol_pct <= 60u)
+        ? (7335.0f * ((float)vol_pct / 60.0f))
+        : (7335.0f + (7301.0f * ((float)(vol_pct - 60u) / 40.0f)));
+    const uint32_t max_simul = compute_max_simultaneous_voices(sp);
+    const float poly_denom = s40_dsp_sqrtf(1.0f + (0.35f * (float)(max_simul - 1u)));
+    const float target_peak = base_peak / poly_denom;
+
     st->m_atk = ((size_t)sp->atk_ms * sr_hz + 999u) / 1000u;
     st->m_rel = ((size_t)sp->rel_ms * sr_hz + 999u) / 1000u;
-    st->m_inv_atk = (st->m_atk > 0u) ? (1.0f / (float)st->m_atk) : 0.0f;
-    st->m_inv_rel = (st->m_rel > 0u) ? (1.0f / (float)st->m_rel) : 0.0f;
+    st->m_inv_atk = (st->m_atk > 0u) ? (1.0f / ((float)st->m_atk + 1.0e-12f)) : 0.0f;
+    st->m_inv_rel = (st->m_rel > 0u) ? (1.0f / ((float)st->m_rel + 1.0e-12f)) : 0.0f;
     float dc_kl = 0.0f, dc_kr = 0.0f, peak = 1.0e-12f;
     for (int pass = 0; pass < 2; pass++) {
         init_oscs(sp, sr_hz, total_f, st->osc);
-        double sum_l = 0.0, sum_r = 0.0, sum_w = 0.0;
+        float sum_l = 0.0f, sum_r = 0.0f, sum_w = 0.0f;
         for (size_t n = 0u; n < total_f; n++) {
             const float m_env = smooth_env_f32(n, total_f, st->m_atk, st->m_inv_atk,
                                                st->m_rel, st->m_inv_rel);
             float sl = 0.0f, sr = 0.0f;
-            step_frame(st->osc, st->harm2, n, m_env, &sl, &sr);
-            if (pass == 0) { sum_l += (double)sl; sum_r += (double)sr; sum_w += (double)m_env; }
+            step_frame(st->osc, st->harm2, st->harm3, n, m_env, &sl, &sr);
+            if (pass == 0) { sum_l += sl; sum_r += sr; sum_w += m_env; }
             else {
                 sl -= dc_kl * m_env; sr -= dc_kr * m_env;
                 const float al = (sl < 0.0f) ? -sl : sl, ar = (sr < 0.0f) ? -sr : sr;
@@ -204,10 +274,13 @@ int s40_cue_synth_stream_init(s40_cue_stream_t *st, s40_cue_id_t id, uint32_t sr
                 if (ar > peak) peak = ar;
             }
         }
-        if (pass == 0 && sum_w > 1.0e-9) { dc_kl = (float)(sum_l / sum_w); dc_kr = (float)(sum_r / sum_w); }
+        if (pass == 0 && sum_w > 1.0e-6f) {
+            dc_kl = sum_l / (sum_w + 1.0e-12f);
+            dc_kr = sum_r / (sum_w + 1.0e-12f);
+        }
     }
     st->dc_kl = dc_kl; st->dc_kr = dc_kr;
-    st->scale = target_peak / peak;
+    st->scale = target_peak / s40_dsp_fmaxf(peak, 1.0e-12f);
     init_oscs(sp, sr_hz, total_f, st->osc);
     return 0;
 }
@@ -232,7 +305,7 @@ int s40_cue_synth_stream(s40_cue_stream_t *st, int16_t *out_stereo_lr,
             const float m_env = smooth_env_f32(n, st->total_frames, st->m_atk, st->m_inv_atk,
                                                st->m_rel, st->m_inv_rel);
             float sl = 0.0f, sr = 0.0f;
-            step_frame(st->osc, st->harm2, n, m_env, &sl, &sr);
+            step_frame(st->osc, st->harm2, st->harm3, n, m_env, &sl, &sr);
             const float ql = (sl - (st->dc_kl * m_env)) * st->scale;
             const float qr = (sr - (st->dc_kr * m_env)) * st->scale;
             const bool edge = (n == 0u || n == st->total_frames - 1u);

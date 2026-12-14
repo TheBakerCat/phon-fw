@@ -1,5 +1,6 @@
 /* A2DP graph lifecycle and 64-frame raised-cosine PEQ transitions. */
 #include "peq_internal.h"
+#include "audio_fx_chain.h"
 #include "a2dp_balance.h"
 #include "a2dp_player.h"
 #include "graph_trace.h"
@@ -57,6 +58,16 @@ static void peq_blend(int32_t *pcm, unsigned frames, unsigned active, unsigned n
     if (!s40_peq_close_bank(&g_peq.bank[active])) {
         ++g_peq.hardware_failures;
     }
+    if (g_peq.has_staged) {
+        g_peq.has_staged = false;
+        if (g_peq.staged.rate == g_peq.rate) {
+            if (s40_peq_open_bank(active, &g_peq.staged)) {
+                g_peq.prepared = true;
+            } else {
+                ++g_peq.hardware_failures;
+            }
+        }
+    }
 }
 
 #ifdef S40_AUDIO_TRACE
@@ -106,136 +117,145 @@ void s40_peq_process_frame(struct stream_frame *frame, bool balance,
         ((uintptr_t)frame->data % sizeof(int32_t)) != 0u) {
         return;
     }
+    int32_t *pcm = (int32_t *)&frame->data[frame->offset];
+    const unsigned frames = (frame->len - frame->offset) / frame_bytes;
+    uint32_t rate = g_peq.graph_started ? g_peq.rate : 0u;
 #ifdef S40_AUDIO_TRACE
     const bool timed = s40_audio_profile_ready();
     const uint32_t lock_start = timed ? s40_audio_profile_ticks() : 0u;
 #else
     (void)balance;
 #endif
-    if (os_mutex_pend(&g_peq.mutex, worker != NULL ? 0 : 1) != 0) { return; }
+    if (os_mutex_pend(&g_peq.mutex, worker != NULL ? 0 : 1) == 0) {
 #ifdef S40_AUDIO_TRACE
-    const uint32_t lock_end = timed ? s40_audio_profile_ticks() : 0u;
+        const uint32_t lock_end = timed ? s40_audio_profile_ticks() : 0u;
 #endif
-    if (!g_peq.graph_started || g_peq.rate == 0u ||
-        g_peq.bank[g_peq.active].config.rate != g_peq.rate) {
-        os_mutex_post(&g_peq.mutex);
-        return;
-    }
-    int32_t *pcm = (int32_t *)&frame->data[frame->offset];
-    const unsigned frames = (frame->len - frame->offset) / frame_bytes;
-    if (frames > g_peq.max_input_frames) { g_peq.max_input_frames = frames; }
+        if (!g_peq.graph_started || g_peq.rate == 0u) {
+            os_mutex_post(&g_peq.mutex);
+            return;
+        }
+        rate = g_peq.rate;
+        if (g_peq.bank[g_peq.active].config.rate == rate) {
+            if (frames > g_peq.max_input_frames) { g_peq.max_input_frames = frames; }
 #ifdef S40_AUDIO_TRACE
-    const int dac_before = s40_br50_sample_dac_queue(&g_peq.dac_before);
-    s40_br50_dac_trace_pre_peq(dac_before);
-    if (balance) {
-        s40_br50_balance_point(dac_before);
-        s40_graph_trace_dac(dac_before);
-    }
+            const int dac_before = s40_br50_sample_dac_queue(&g_peq.dac_before);
+            s40_br50_dac_trace_pre_peq(dac_before);
+            if (balance) {
+                s40_br50_balance_point(dac_before);
+                s40_graph_trace_dac(dac_before);
+            }
 #else
-    (void)s40_br50_sample_dac_queue(&g_peq.dac_before);
+            (void)s40_br50_sample_dac_queue(&g_peq.dac_before);
 #endif
-    if (g_peq.bank[g_peq.active].eq[0] == NULL && !g_peq.prepared && g_peq.fade == 0u) {
-        g_peq.frames_processed += frames; peq_note_peak(pcm, frames);
-        const int dac_after = s40_br50_sample_dac_queue(&g_peq.dac_after);
+            if (g_peq.bank[g_peq.active].eq[0] == NULL && !g_peq.prepared && g_peq.fade == 0u) {
+                g_peq.frames_processed += frames;
+                const int dac_after = s40_br50_sample_dac_queue(&g_peq.dac_after);
 #ifdef S40_AUDIO_TRACE
-        if (balance) { s40_graph_trace_dac(dac_after); }
+                if (balance) { s40_graph_trace_dac(dac_after); }
 #else
-        (void)dac_after;
+                (void)dac_after;
 #endif
-        os_mutex_post(&g_peq.mutex); return;
-    }
+            } else {
 #ifdef S40_AUDIO_TRACE
-    const unsigned long frame_start = jiffies_usec();
-    s40_eq_frame_timing_t timing;
-    if (timed) { s40_eq_profile_frame_begin(&timing); }
-    const uint32_t prof_start = timed ? s40_audio_profile_ticks() : 0u;
-    int32_t last_input[2];
+                const unsigned long frame_start = jiffies_usec();
+                s40_eq_frame_timing_t timing;
+                if (timed) { s40_eq_profile_frame_begin(&timing); }
+                const uint32_t prof_start = timed ? s40_audio_profile_ticks() : 0u;
+                int32_t last_input[2];
 #endif
-    for (unsigned at = 0; at < frames && !g_peq.fault; ) {
-        const unsigned remaining = frames - at;
-        const unsigned active = g_peq.active;
-        const unsigned next = active ^ 1u;
-        if (g_peq.fade == 0u && g_peq.prepared &&
-            g_peq.requested.generation != g_peq.bank[active].config.generation &&
-            g_peq.requested.rate == g_peq.rate) {
-            g_peq.fade = 1u;
-        }
-        /* The two banks overlap for exactly the 64 fade frames. */
-        const unsigned limit = g_peq.fade == 0u ? S40_PEQ_BLOCK_FRAMES :
-                               S40_PEQ_FRAMES + 1u - g_peq.fade;
-        const unsigned n = remaining < limit ? remaining : limit;
-        const unsigned bytes = n * 2u * sizeof(int32_t);
+                for (unsigned at = 0; at < frames && !g_peq.fault; ) {
+                    const unsigned remaining = frames - at;
+                    const unsigned active = g_peq.active;
+                    const unsigned next = active ^ 1u;
+                    if (g_peq.fade == 0u && g_peq.prepared &&
+                        g_peq.requested.generation != g_peq.bank[active].config.generation &&
+                        g_peq.requested.rate == g_peq.rate) {
+                        g_peq.fade = 1u;
+                    }
+                    /* The two banks overlap for exactly the 64 fade frames. */
+                    const unsigned limit = g_peq.fade == 0u ? S40_PEQ_BLOCK_FRAMES :
+                                           S40_PEQ_FRAMES + 1u - g_peq.fade;
+                    const unsigned n = remaining < limit ? remaining : limit;
+                    const unsigned bytes = n * 2u * sizeof(int32_t);
 #ifdef S40_AUDIO_TRACE
-        const unsigned long started = jiffies_usec();
+                    const unsigned long started = jiffies_usec();
 #endif
-        memcpy(g_peq.input, &pcm[at * 2u], bytes);
-        if (!s40_peq_run_bank(active, bytes) ||
-            (g_peq.fade != 0u && !s40_peq_run_bank(next, bytes))) {
-            g_peq.fault = true;
-            ++g_peq.hardware_failures;
-            break;
-        }
-        if (g_peq.fade == 0u) {
-            memcpy(&pcm[at * 2u], g_peq.output[active], bytes);
-        } else {
-            peq_blend(&pcm[at * 2u], n, active, next);
-        }
+                    memcpy(g_peq.input, &pcm[at * 2u], bytes);
+                    if (!s40_peq_run_bank(active, bytes) ||
+                        (g_peq.fade != 0u && !s40_peq_run_bank(next, bytes))) {
+                        g_peq.fault = true;
+                        ++g_peq.hardware_failures;
+                        break;
+                    }
+                    if (g_peq.fade == 0u) {
+                        memcpy(&pcm[at * 2u], g_peq.output[active], bytes);
+                    } else {
+                        peq_blend(&pcm[at * 2u], n, active, next);
+                    }
 #ifdef S40_AUDIO_TRACE
-        const int work_us = jiffies_usec2offset(started, jiffies_usec());
-        if (work_us >= 0) {
-            if ((uint32_t)work_us > g_peq.peak_us) { g_peq.peak_us = (uint32_t)work_us; }
-            if ((uint32_t)work_us > n * 1000000u / g_peq.rate) { ++g_peq.late_blocks; }
-        } else {
-            ++g_peq.clock_errors;
-        }
-        peq_measure_pcm(&g_peq.pcm_in, g_peq.input, n, at == 0u ? NULL : last_input);
-        peq_measure_pcm(&g_peq.pcm_out, &pcm[at * 2u], n,
-                        at == 0u ? NULL : &pcm[(at - 1u) * 2u]);
-        last_input[0] = g_peq.input[2u * (n - 1u)];
-        last_input[1] = g_peq.input[2u * (n - 1u) + 1u];
-        ++g_peq.measured_blocks;
+                    const int work_us = jiffies_usec2offset(started, jiffies_usec());
+                    if (work_us >= 0) {
+                        if ((uint32_t)work_us > g_peq.peak_us) { g_peq.peak_us = (uint32_t)work_us; }
+                        if ((uint32_t)work_us > n * 1000000u / g_peq.rate) { ++g_peq.late_blocks; }
+                    } else {
+                        ++g_peq.clock_errors;
+                    }
+                    peq_measure_pcm(&g_peq.pcm_in, g_peq.input, n, at == 0u ? NULL : last_input);
+                    peq_measure_pcm(&g_peq.pcm_out, &pcm[at * 2u], n,
+                                    at == 0u ? NULL : &pcm[(at - 1u) * 2u]);
+                    last_input[0] = g_peq.input[2u * (n - 1u)];
+                    last_input[1] = g_peq.input[2u * (n - 1u) + 1u];
+                    ++g_peq.measured_blocks;
 #endif
-        g_peq.frames_processed += n;
-        at += n;
-    }
+                    g_peq.frames_processed += n;
+                    at += n;
+                }
 #ifdef S40_AUDIO_TRACE
-    const int frame_us = jiffies_usec2offset(frame_start, jiffies_usec());
-    if (frame_us > 0 && (uint32_t)frame_us > g_peq.frame_peak_us) {
-        g_peq.frame_peak_us = (uint32_t)frame_us;
-    }
-    const int dac_after = s40_br50_sample_dac_queue(&g_peq.dac_after);
-    if (timed) { s40_eq_profile_frame_end(); }
-    if (worker != NULL && timed) {
-        *worker = (struct s40_peq_job_timing){ timing.jobs, timing.total.dma_us,
-                                               timing.total.completion_us };
-    }
-    if (balance && timed) {
-        s40_graph_trace_eq(timing.jobs, timing.total.dma_us, timing.total.completion_us);
-        s40_graph_trace_dac(dac_after);
-    }
-    if (timed && dac_before != INT_MIN && dac_after != INT_MIN && dac_after <= 0 &&
-        s40_audio_profile_ready()) {
-        const uint32_t end = s40_audio_profile_ticks();
-        const int prof_us = s40_audio_profile_us(prof_start, end);
-        if (prof_us >= 0) {
-            ++g_dac_event.count;
-            g_dac_event.ticks = end;
-            g_dac_event.frame_us = (uint32_t)prof_us;
-            const int lock_us = s40_audio_profile_us(lock_start, lock_end);
-            g_dac_event.lock_us = lock_us < 0 ? UINT32_MAX : (uint32_t)lock_us;
-            g_dac_event.before_frames = dac_before;
-            g_dac_event.after_frames = dac_after;
-            g_dac_event.input_frames = frames;
-            g_dac_event.eq = timing;
-            if (s40_br50_dac_trace_freeze(prof_start, dac_before)) {
-                g_first_dac_event = g_dac_event;
+                const int frame_us = jiffies_usec2offset(frame_start, jiffies_usec());
+                if (frame_us > 0 && (uint32_t)frame_us > g_peq.frame_peak_us) {
+                    g_peq.frame_peak_us = (uint32_t)frame_us;
+                }
+                const int dac_after = s40_br50_sample_dac_queue(&g_peq.dac_after);
+                if (timed) { s40_eq_profile_frame_end(); }
+                if (worker != NULL && timed) {
+                    *worker = (struct s40_peq_job_timing){ timing.jobs, timing.total.dma_us,
+                                                           timing.total.completion_us };
+                }
+                if (balance && timed) {
+                    s40_graph_trace_eq(timing.jobs, timing.total.dma_us, timing.total.completion_us);
+                    s40_graph_trace_dac(dac_after);
+                }
+                if (timed && dac_before != INT_MIN && dac_after != INT_MIN && dac_after <= 0 &&
+                    s40_audio_profile_ready()) {
+                    const uint32_t end = s40_audio_profile_ticks();
+                    const int prof_us = s40_audio_profile_us(prof_start, end);
+                    if (prof_us >= 0) {
+                        ++g_dac_event.count;
+                        g_dac_event.ticks = end;
+                        g_dac_event.frame_us = (uint32_t)prof_us;
+                        const int lock_us = s40_audio_profile_us(lock_start, lock_end);
+                        g_dac_event.lock_us = lock_us < 0 ? UINT32_MAX : (uint32_t)lock_us;
+                        g_dac_event.before_frames = dac_before;
+                        g_dac_event.after_frames = dac_after;
+                        g_dac_event.input_frames = frames;
+                        g_dac_event.eq = timing;
+                        if (s40_br50_dac_trace_freeze(prof_start, dac_before)) {
+                            g_first_dac_event = g_dac_event;
+                        }
+                    }
+                }
+#else
+                (void)s40_br50_sample_dac_queue(&g_peq.dac_after);
+#endif
             }
         }
+        os_mutex_post(&g_peq.mutex);
     }
-#else
-    (void)s40_br50_sample_dac_queue(&g_peq.dac_after);
-#endif
-    peq_note_peak(pcm, frames); os_mutex_post(&g_peq.mutex); }
+    if (rate != 0u) {
+        s40_br50_fx_process_24bit(pcm, frames, rate);
+        peq_note_peak(pcm, frames);
+    }
+}
 
 static void peq_handle_frame(struct stream_iport *iport, struct stream_note *note)
 {
@@ -271,17 +291,20 @@ static int peq_ioctl(struct stream_iport *iport, int cmd, int arg)
         g_peq.active = 0u;
         g_peq.fade = 0u;
         g_peq.prepared = false;
+        g_peq.has_staged = false;
+        g_peq.fault = false;
         g_peq.graph_started = true;
-        if (!g_peq.fault) {
-            g_peq.fault = !s40_peq_open_for_rate(g_peq.rate);
-            if (g_peq.fault) { ++g_peq.hardware_failures; }
-        }
+        g_peq.fault = !s40_peq_open_for_rate(g_peq.rate);
+        if (g_peq.fault) { ++g_peq.hardware_failures; }
+        const uint32_t start_rate = g_peq.rate;
         os_mutex_post(&g_peq.mutex);
+        s40_br50_fx_stream_start(start_rate);
     } else if (cmd == NODE_IOC_STOP || cmd == NODE_IOC_SUSPEND) {
         s40_peq_worker_stop(iport);
         if (os_mutex_pend(&g_peq.mutex, 0) != 0) { return -1; }
         g_peq.graph_started = false;
         g_peq.prepared = false;
+        g_peq.has_staged = false;
         g_peq.fade = 0u;
         const bool first_closed = s40_peq_close_bank(&g_peq.bank[0]);
         const bool second_closed = s40_peq_close_bank(&g_peq.bank[1]);

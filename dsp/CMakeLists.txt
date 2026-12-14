@@ -1,4 +1,4 @@
-if(S40_TARGET_BR50)
+if(S40_TARGET_BR50 OR S40_TARGET_BR28)
     set(_S40_SW_REF_DEFAULT OFF)
 else()
     set(_S40_SW_REF_DEFAULT ON)
@@ -9,9 +9,20 @@ set(_S40_DSP_SRCS
     src/biquad_sos.c
     src/s40_driver_curve.c
     src/peq_engine.c
+    src/peq_studio.c
+    src/loudness.c
+    src/spatial_bs2b.c
+    src/psycho_fx.c
+    src/convolver.c
+    src/ir_loader.c
+    src/limiter_plc.c
     src/pcm.c
     src/cue_synth.c
     src/ldac_dec.c
+    src/lc3_tables.c
+    src/lc3_dec.c
+    src/src_polyphase.c
+    src/ofw_audio_graph.c
     src/head_gestures.c
     src/smart_anc_cfg.c
     src/smart_anc_env.c

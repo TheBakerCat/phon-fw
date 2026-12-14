@@ -2,9 +2,61 @@
 #include "peq_internal.h"
 #include "s40/dsp/peq_engine.h"
 #include "asm/lpower_mem.h"
+#include "clock_manager.h"
 #include <string.h>
 
 struct s40_peq_state g_peq __attribute__((aligned(32)));
+static bool g_peq2_clk_held;
+static uint32_t g_peq2_clk_hz;
+static volatile uint32_t g_peq_pending_resync_rate;
+
+uint32_t s40_br50_peq_live_rate(void)
+{
+    return g_peq.graph_started ? g_peq.rate : 0u;
+}
+
+uint32_t s40_br50_peq_take_pending_resync_rate(void)
+{
+    const uint32_t r = g_peq_pending_resync_rate;
+    if (r != 0u) {
+        g_peq_pending_resync_rate = 0u;
+    }
+    return r;
+}
+
+void s40_br50_peq_rearm_resync_rate(uint32_t rate)
+{
+    if (rate != 0u && g_peq_pending_resync_rate == 0u) {
+        g_peq_pending_resync_rate = rate;
+    }
+}
+
+static void peq2_sync_clock(void)
+{
+    const bool need_pass2 = g_peq.graph_started &&
+                            ((g_peq.bank[0].eq[1] != NULL) ||
+                             (g_peq.bank[1].eq[1] != NULL));
+    const uint32_t target_hz = (g_peq.rate > 48000u) ? 192000000u : 128000000u;
+    if (need_pass2) {
+        if (!g_peq2_clk_held || g_peq2_clk_hz != target_hz) {
+            if (g_peq2_clk_held) {
+                clock_free("s40_peq2");
+            }
+            clock_alloc("s40_peq2", target_hz);
+            g_peq2_clk_held = true;
+            g_peq2_clk_hz = target_hz;
+        }
+    } else if (g_peq2_clk_held) {
+        clock_free("s40_peq2");
+        g_peq2_clk_held = false;
+        g_peq2_clk_hz = 0u;
+    }
+}
+
+void s40_br50_peq_sync_clock(void)
+{
+    peq2_sync_clock();
+}
 
 static int peq_coeff(void *eq, int sample_rate, struct audio_eq_filter_info *info)
 {
@@ -49,13 +101,19 @@ static bool peq_bank_idle(const struct s40_peq_bank *bank)
 
 bool s40_peq_close_bank(struct s40_peq_bank *bank)
 {
-    if (!peq_bank_idle(bank)) { return false; }
+    if (!peq_bank_idle(bank)) {
+        if (!g_peq.graph_started) {
+            peq2_sync_clock();
+        }
+        return false;
+    }
     for (unsigned pass = 0; pass < 2u; ++pass) {
         if (bank->eq[pass] != NULL) {
             audio_dec_eq_close(bank->eq[pass]);
             bank->eq[pass] = NULL;
         }
     }
+    peq2_sync_clock();
     return true;
 }
 
@@ -90,6 +148,7 @@ bool s40_peq_open_bank(unsigned index, const struct s40_peq_config *cfg)
             return false;
         }
     }
+    peq2_sync_clock();
     return true;
 }
 
@@ -123,7 +182,13 @@ bool s40_peq_run_bank(unsigned index, unsigned bytes)
 
 bool s40_peq_open_for_rate(uint32_t rate)
 {
-    if (g_peq.requested.rate == rate) { return s40_peq_open_bank(0u, &g_peq.requested); }
+    if (g_peq.requested.rate == rate) {
+        g_peq_pending_resync_rate = 0u;
+        return s40_peq_open_bank(0u, &g_peq.requested);
+    }
+
+    /* Arm app_core resync so Studio PEQ + Fit Comp + Preamp recompile for `rate`. */
+    g_peq_pending_resync_rate = rate;
 
     /* Rebuild the stock curve and gain on the render rate until the full user
      * profile is committed for that rate. */
@@ -161,7 +226,7 @@ bool s40_hal_eq_diagnostics(s40_eq_diag_t *out)
     *out = (s40_eq_diag_t){
         .active = g_peq.graph_started &&
                   g_peq.bank[g_peq.active].config.rate == g_peq.rate && !g_peq.fault,
-        .pending = g_peq.prepared || g_peq.fade != 0u,
+        .pending = g_peq.prepared || g_peq.has_staged || g_peq.fade != 0u,
         .fault = g_peq.fault,
         .native64 = g_peq.native64,
         .sample_rate_hz = g_peq.graph_started ? g_peq.rate : 0u,
@@ -204,25 +269,18 @@ int s40_hal_eq_push_slots_lr(const float (*slots_l)[5], const float (*slots_r)[5
         dev_mem_exit_low_power(DEV_EQ, DEV_MODE_NAP);
         g_peq.initialized = true;
     }
-    if (os_mutex_pend(&g_peq.mutex, 1) != 0) { return S40_ERR_BUSY; }
-    if (g_peq.fault || (g_peq.graph_started && sample_rate_hz != g_peq.rate)) {
+    if (os_mutex_pend(&g_peq.mutex, 5) != 0) { return S40_ERR_BUSY; }
+    if (g_peq.graph_started && sample_rate_hz != g_peq.rate) {
         os_mutex_post(&g_peq.mutex);
         return S40_ERR_STATE;
-    }
-    if (g_peq.prepared || g_peq.fade != 0u) {
-        os_mutex_post(&g_peq.mutex);
-        return S40_ERR_BUSY;
     }
     const size_t left = s40_peq_pack_slots(NULL, driver_slots_l, driver_count, slots_l, count);
     const size_t right = s40_peq_pack_slots(NULL, driver_slots_r, driver_count, slots_r, count);
     size_t sections = left > right ? left : right;
     if (sections > S40_PEQ_TOTAL_SECTIONS) {
-        os_mutex_post(&g_peq.mutex);
-        return S40_ERR_ARG;
+        sections = S40_PEQ_TOTAL_SECTIONS;
     }
-    const unsigned next = g_peq.active ^ 1u;
-    struct s40_peq_config *cfg = g_peq.graph_started ?
-        &g_peq.bank[next].config : &g_peq.requested;
+    struct s40_peq_config *cfg = g_peq.graph_started ? &g_peq.staged : &g_peq.requested;
     (void)s40_peq_pack_slots(cfg->coeff[0], driver_slots_l, driver_count, slots_l, count);
     (void)s40_peq_pack_slots(cfg->coeff[1], driver_slots_r, driver_count, slots_r, count);
     if (sections == 0u && (preamp_l_db != 0.0f || preamp_r_db != 0.0f)) { sections = 1u; }
@@ -235,15 +293,48 @@ int s40_hal_eq_push_slots_lr(const float (*slots_l)[5], const float (*slots_r)[5
     cfg->gain[1] = preamp_r_db;
     cfg->generation = g_peq.requested.generation + 1u;
     if (cfg->generation == 0u) { ++cfg->generation; }
-    if (g_peq.graph_started) {
-        if (g_peq.bank[g_peq.active].config.rate != g_peq.rate || !s40_peq_open_bank(next, cfg)) {
+
+    if (!g_peq.graph_started) {
+        g_peq.fault = false;
+        g_peq.has_staged = false;
+        peq2_sync_clock();
+        os_mutex_post(&g_peq.mutex);
+        return S40_OK;
+    }
+
+    if (g_peq.fade != 0u) {
+        /* 64-frame blend actively running: stage latest config for immediate handoff */
+        g_peq.requested = *cfg;
+        g_peq.has_staged = true;
+        os_mutex_post(&g_peq.mutex);
+        return S40_OK;
+    }
+
+    if (g_peq.fault || g_peq.bank[g_peq.active].config.rate != g_peq.rate) {
+        if (!s40_peq_open_bank(g_peq.active, cfg)) {
             ++g_peq.hardware_failures;
             os_mutex_post(&g_peq.mutex);
             return S40_ERR_IO;
         }
+        g_peq.fault = false;
+        g_peq.prepared = false;
+        g_peq.has_staged = false;
         g_peq.requested = *cfg;
-        g_peq.prepared = true;
+        os_mutex_post(&g_peq.mutex);
+        return S40_OK;
     }
+
+    /* Replace bank[next] in place even if g_peq.prepared is already true (e.g. paused A2DP
+     * or rapid slider drag / multi-chunk >30 bands) so EQ never fails with S40_ERR_BUSY. */
+    const unsigned next = g_peq.active ^ 1u;
+    if (!s40_peq_open_bank(next, cfg)) {
+        ++g_peq.hardware_failures;
+        os_mutex_post(&g_peq.mutex);
+        return S40_ERR_IO;
+    }
+    g_peq.requested = *cfg;
+    g_peq.prepared = true;
+    g_peq.has_staged = false;
     os_mutex_post(&g_peq.mutex);
     return S40_OK;
 }
