@@ -162,15 +162,17 @@ jobs:
           set -euo pipefail
           KEY_FILE="${{ runner.temp }}/ota-release.key"
           python3 tools/verify_phon_ufw.py --signing-key-file "$KEY_FILE" build-br50/phon_s40.ufw
-          python3 - <<'PY'
-          import pathlib, re
-          text = pathlib.Path("build-br50/phon-fw-jl708n.map").read_text(errors="replace")
-          m = re.search(r"0x([0-9a-fA-F]+)\s+_MALLOC_SIZE\b", text) or re.search(r"_MALLOC_SIZE\s*=\s*0x([0-9a-fA-F]+)", text)
-          assert m, "_MALLOC_SIZE symbol not found in linker map"
+          NM_BIN="${{ runner.temp }}/toolchain/jieli/pi32v2/bin/nm"
+          "$NM_BIN" build-br50/phon-fw-jl708n.elf | python3 - <<'PY'
+          import pathlib, re, sys
+          nm_out = sys.stdin.read()
+          m = re.search(r"(?m)^\s*([0-9a-fA-F]+)\s+\S+\s+_?MALLOC_SIZE\s*$", nm_out)
+          assert m, "_MALLOC_SIZE symbol not found in ELF symbol table"
           malloc_size = int(m.group(1), 16)
           print(f"_MALLOC_SIZE = 0x{malloc_size:x} ({malloc_size} B)")
           assert malloc_size >= 225280, f"_MALLOC_SIZE too small: {malloc_size} < 225280"
-          assert "gptimer.c.o" not in text, "Unexpected gptimer.c.o linked in BR50 firmware"
+          map_text = pathlib.Path("build-br50/phon-fw-jl708n.map").read_text(errors="replace")
+          assert "gptimer.c.o" not in map_text, "Unexpected gptimer.c.o linked in BR50 firmware"
           PY
 
       - name: Stage release artifacts and SHA-256 checksums
