@@ -430,20 +430,16 @@ static void s40_app_core_task(void *priv)
 
 static u8 s40_app_lp_idle_query(void)
 {
-    if (g_s40_pdown_suppressed ||
-        s40_gatt_ota_is_busy() ||
-        s40_hw1_probe_is_running() ||
-        (s40_proto_kv_has_urgent != NULL && s40_proto_kv_has_urgent()) ||
-        s40_adkey_read_mask() != 0u ||
-        s40_ecosystem_findmy_is_burst_active() ||
-        s40_br50_fx_has_pending_job() ||
-        s40_br50_anc_is_transitioning() ||
-        s40_br50_cue_is_active() ||
-        s40_led_mgr_is_animating() ||
-        s40_hal_uptime_ms() < 5000u) {
-        return 0u;
-    }
-    return 1u;
+    /* Permanently suppress BR50 dual-core hardware pdown (low_power_system_down):
+     * idle_hook() on CPU0 acquires lockset (local_irq_disable) and then enters
+     * low_power_system_down() spinning at 0x1085c0 waiting for JL_PMU->PMU_STA & 0x20
+     * (which requires CPU1 in WFI idle). If CPU1 wakes and enters idle_hook() ->
+     * local_irq_disable() -> lockset (0x10666a), both cores AB-BA deadlock until the
+     * 8 s HEMU watchdog fires (hemu0=0x10). Stage-1 power savings (24 MHz HSB clock
+     * governor, dual-core WFI idle, BT Sniff, IMU standby, and deep soft_poweroff)
+     * remain fully active and crash-free. */
+    (void)g_s40_pdown_suppressed;
+    return 0u;
 }
 
 REGISTER_LP_TARGET(s40_app_lp_target) = {

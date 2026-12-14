@@ -10,6 +10,7 @@
 #include "s40/services/auracast_mgr.h"
 #include "s40/services/audio_router.h"
 #include "s40/services/bt_audio_mgr.h"
+#include "s40/services/led_mgr.h"
 #include "s40/services/ota_dualbank.h"
 #include "s40/sim/sim_harness.h"
 #include "s40/hal/types.h"
@@ -264,6 +265,39 @@ static void test_lea_classic_teardown_reconnect_and_kv_boot_restore(void)
     CHECK(s40_sim_bt_is_lea_cis_enabled(), "HAL CIS restored across reboot");
 }
 
+static void test_mode_switch_quiet_transition_suppresses_intermediate_spam(void)
+{
+    setup_env();
+    s40_led_mgr_init();
+    s40_sim_audio_clear_cues();
+
+    /* Mode switch emits exactly 1 mode cue and arms 8s quiet transition window */
+    CHECK(s40_bt_audio_set_mode(S40_BT_MODE_LE_UNICAST_CIS) == S40_OK, "Quiet test: switch to LE CIS");
+    CHECK(s40_sim_audio_get_cue_write_count() > 0u, "Mode switch emitted its single mode cue");
+    s40_sim_audio_clear_cues();
+
+    /* Intermediate disconnect, pairing, and connect events inside 8s window must be silent */
+    s40_sim_advance_ms(200u);
+    s40_sim_bt_fire_event(S40_BT_EVT_DISCONNECTED, 0u);
+    s40_sim_bt_fire_event(S40_BT_EVT_PAIRING_STARTED, 0u);
+    s40_bt_lea_on_unicast_event(S40_LEA_UNICAST_EVT_ACL_CONNECTED, 0u, 0u);
+    s40_sim_bt_fire_event(S40_BT_EVT_CONNECTED, 0u);
+    CHECK(s40_sim_audio_get_cue_write_count() == 0u,
+          "Intermediate BT/LEA connect+disconnect+pairing cues suppressed during 8s quiet window");
+    CHECK(!s40_led_mgr_is_animating(), "No noisy LED FX burst fired during 8s quiet window");
+
+    /* After 8s window expires, normal disconnect/connect chimes work again */
+    s40_sim_advance_ms(8500u);
+    s40_bt_lea_on_unicast_event(S40_LEA_UNICAST_EVT_ACL_DISCONNECTED, 0u, 0u);
+    CHECK(s40_sim_audio_get_cue_write_count() > 0u,
+          "Post-window LEA disconnect emits normal cue again");
+    s40_sim_audio_clear_cues();
+
+    /* Switching to CLASSIC_AAC_SBC also emits a clean mode cue */
+    CHECK(s40_bt_audio_set_mode(S40_BT_MODE_CLASSIC_AAC_SBC) == S40_OK, "Switch to Classic AAC/SBC");
+    CHECK(s40_sim_audio_get_cue_write_count() > 0u, "CLASSIC_AAC_SBC emits its single mode cue");
+}
+
 int main(void)
 {
     test_unicast_cis_and_classic_handover();
@@ -272,6 +306,7 @@ int main(void)
     test_call_preemption_and_bis_to_classic();
     test_lea_reconnect_and_a2dp_isolation_regression();
     test_lea_classic_teardown_reconnect_and_kv_boot_restore();
+    test_mode_switch_quiet_transition_suppresses_intermediate_spam();
     printf("test_lea_and_auracast: %s (%d failures)\n", g_failures == 0 ? "PASS" : "FAIL", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

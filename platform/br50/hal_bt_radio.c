@@ -93,10 +93,10 @@ static volatile bool              g_classic_suppressed_for_lea;
 
 extern bool s40_br50_lea_is_disconnecting(void) __attribute__((weak));
 
-#define S40_RECONN_ATTEMPT_MS      1800u
-#define S40_RECONN_GAP_MS           800u
-#define S40_RECONN_SECOND_DELAY_MS  450u
-#define S40_RECONN_BUDGET_MS      10000u
+#define S40_RECONN_ATTEMPT_MS      1200u
+#define S40_RECONN_GAP_MS           250u
+#define S40_RECONN_SECOND_DELAY_MS  200u
+#define S40_RECONN_BUDGET_MS       8000u
 
 static uint8_t                    g_last_classic_macs[S40_BT_MAX_HOSTS][6];
 static uint8_t                    g_last_classic_count;
@@ -414,7 +414,7 @@ static void s40_reconn_build_queue_and_arm(uint32_t now_ms)
         }
     }
     if (g_reconn_count > 0u) {
-        g_reconn_due_ms = now_ms + 180u;
+        g_reconn_due_ms = now_ms + 20u;
         g_reconn_deadline_ms = now_ms + S40_RECONN_BUDGET_MS;
         s40_log("[S40:BT auto-reconnect armed targets=%u rec=%d]\n",
                 (unsigned)g_reconn_count, num_rec);
@@ -812,6 +812,20 @@ void s40_hal_bt_disconnect_classic_all(void)
 
     if (disc_cnt > 0u) {
         spin_lock(&g_mp_lock);
+        /* Prioritize the active multipoint host at index 0 so BLE -> Classic reconnect
+         * always pages the primary phone first instead of stalling on a secondary host. */
+        if (disc_cnt > 1u && g_mp_active_slot < S40_BT_MAX_HOSTS && g_mp_slot_valid[g_mp_active_slot]) {
+            const uint8_t *act = g_mp_hosts[g_mp_active_slot].mac;
+            for (uint8_t i = 1u; i < disc_cnt; ++i) {
+                if (memcmp(disc_macs[i], act, 6u) == 0) {
+                    uint8_t tmp[6];
+                    memcpy(tmp, disc_macs[0], 6u);
+                    memcpy(disc_macs[0], disc_macs[i], 6u);
+                    memcpy(disc_macs[i], tmp, 6u);
+                    break;
+                }
+            }
+        }
         g_last_classic_count = disc_cnt;
         for (uint8_t i = 0u; i < disc_cnt; ++i) {
             memcpy(g_last_classic_macs[i], disc_macs[i], 6u);

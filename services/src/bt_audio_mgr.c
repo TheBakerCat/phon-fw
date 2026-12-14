@@ -21,10 +21,11 @@
 
 #include <string.h>
 
-#define PHON_CODEC_ID_LC3_CIS  4u
-#define PHON_CODEC_ID_LC3_BIS  5u
-#define PHON_CODEC_ID_UAC_PCM  7u
-#define PHON_EVT_ID_AUDIO_MODE 0x04u
+#define PHON_CODEC_ID_LC3_CIS     4u
+#define PHON_CODEC_ID_LC3_BIS     5u
+#define PHON_CODEC_ID_UAC_PCM     7u
+#define PHON_EVT_ID_AUDIO_MODE    0x04u
+#define S40_MODE_SWITCH_QUIET_MS  8000u
 
 extern void s40_auracast_mgr_reset(bool initialized);
 
@@ -38,6 +39,8 @@ typedef struct {
     volatile uint8_t  codec;
     volatile uint32_t sample_rate_hz;
     volatile uint32_t uac_rate_hz;
+    bool              mode_switch_quiet;
+    uint32_t          mode_switch_quiet_until_ms;
 } s40_bt_core_t;
 
 static s40_bt_core_t g_bt = {
@@ -45,6 +48,16 @@ static s40_bt_core_t g_bt = {
     .codec          = S40_BT_A2DP_CODEC_LDAC,
     .sample_rate_hz = 96000u
 };
+
+static bool s40_bt_in_mode_switch_quiet_window(void)
+{
+    if (!g_bt.mode_switch_quiet) { return false; }
+    if ((int32_t)(s40_hal_uptime_ms() - g_bt.mode_switch_quiet_until_ms) >= 0) {
+        g_bt.mode_switch_quiet = false;
+        return false;
+    }
+    return true;
+}
 
 static uint8_t s40_bt_bat_pct_cb(void)
 {
@@ -66,22 +79,29 @@ static void emit_audio_mode_notify(void)
 
 static void s40_bt_on_hal_event(s40_bt_event_id_t evt, uint32_t arg)
 {
+    const bool quiet = s40_bt_in_mode_switch_quiet_window();
     if (evt == S40_BT_EVT_PAIRING_STARTED) {
         s40_led_mgr_set_pairing(true);
-        (void)s40_cues_play(S40_CUE_BT_PAIRING, false);
+        if (!quiet) {
+            (void)s40_cues_play(S40_CUE_BT_PAIRING, false);
+        }
     } else if (evt == S40_BT_EVT_CONNECTED) {
         s40_led_mgr_set_pairing(false);
         s40_led_mgr_set_connected(true);
-        s40_led_mgr_trigger_fx(S40_LED_FX_CONNECTED);
-        (void)s40_cues_play(S40_CUE_BT_CONNECTED, false);
+        if (!quiet) {
+            s40_led_mgr_trigger_fx(S40_LED_FX_CONNECTED);
+            (void)s40_cues_play(S40_CUE_BT_CONNECTED, false);
+        }
     } else if (evt == S40_BT_EVT_DISCONNECTED) {
         g_bt.streaming = false;
         g_bt.in_call   = false;
         s40_smart_sleep_notify_activity(s40_hal_uptime_ms(), false, false);
         s40_led_mgr_set_pairing(false);
         s40_led_mgr_set_connected(false);
-        s40_led_mgr_trigger_fx(S40_LED_FX_DISCONNECTED);
-        (void)s40_cues_play(S40_CUE_BT_DISCONNECTED, false);
+        if (!quiet) {
+            s40_led_mgr_trigger_fx(S40_LED_FX_DISCONNECTED);
+            (void)s40_cues_play(S40_CUE_BT_DISCONNECTED, false);
+        }
     } else if (evt == S40_BT_EVT_A2DP_STREAMING) {
         bool active = (arg != 0u);
         /* Keep explicit LE_UNICAST_CIS mode locked against stray Classic A2DP probes
@@ -150,18 +170,24 @@ void s40_bt_lea_on_unicast_event(uint8_t unicast_evt, uint32_t sample_rate_hz, u
             s40_smart_sleep_notify_activity(s40_hal_uptime_ms(), false, g_bt.in_call);
         }
     } else if (unicast_evt == S40_LEA_UNICAST_EVT_ACL_CONNECTED) {
+        const bool quiet = s40_bt_in_mode_switch_quiet_window();
         s40_led_mgr_set_pairing(false);
         s40_led_mgr_set_connected(true);
-        s40_led_mgr_trigger_fx(S40_LED_FX_CONNECTED);
-        (void)s40_cues_play(S40_CUE_BT_CONNECTED, false);
+        if (!quiet) {
+            s40_led_mgr_trigger_fx(S40_LED_FX_CONNECTED);
+            (void)s40_cues_play(S40_CUE_BT_CONNECTED, false);
+        }
     } else if (unicast_evt == S40_LEA_UNICAST_EVT_ACL_DISCONNECTED) {
         if (g_bt.mode == S40_BT_MODE_LE_UNICAST_CIS) {
+            const bool quiet = s40_bt_in_mode_switch_quiet_window();
             g_bt.streaming = false;
             s40_smart_sleep_notify_activity(s40_hal_uptime_ms(), false, g_bt.in_call);
             s40_led_mgr_set_pairing(false);
             s40_led_mgr_set_connected(false);
-            s40_led_mgr_trigger_fx(S40_LED_FX_DISCONNECTED);
-            (void)s40_cues_play(S40_CUE_BT_DISCONNECTED, false);
+            if (!quiet) {
+                s40_led_mgr_trigger_fx(S40_LED_FX_DISCONNECTED);
+                (void)s40_cues_play(S40_CUE_BT_DISCONNECTED, false);
+            }
         }
     }
 }
@@ -176,7 +202,9 @@ int s40_bt_audio_mgr_init(s40_hal_gatt_cmd_cb_t gatt_cmd_cb, s40_hal_gatt_ota_cb
     g_bt.mode           = S40_BT_MODE_CLASSIC_LDAC;
     g_bt.codec          = S40_BT_A2DP_CODEC_LDAC;
     g_bt.sample_rate_hz = 96000u;
-    g_bt.uac_rate_hz    = 0u;
+    g_bt.uac_rate_hz               = 0u;
+    g_bt.mode_switch_quiet         = false;
+    g_bt.mode_switch_quiet_until_ms = 0u;
     s40_auracast_mgr_reset(false);
 
     s40_battery_init();
@@ -232,6 +260,11 @@ int s40_bt_audio_set_mode(uint8_t mode)
         emit_audio_mode_notify();
         return S40_OK;
     }
+    /* Suppress noisy intermediate DISCONNECTED / PAIRING / per-host CONNECTED chimes & LED
+     * flashes during transport handover so switching modes produces one clean audio cue. */
+    g_bt.mode_switch_quiet = true;
+    g_bt.mode_switch_quiet_until_ms = s40_hal_uptime_ms() + S40_MODE_SWITCH_QUIET_MS;
+
     const bool leaving_lea = (prev == S40_BT_MODE_LE_UNICAST_CIS && mode != S40_BT_MODE_LE_UNICAST_CIS);
     if (prev == S40_BT_MODE_AURACAST_BIS && mode != S40_BT_MODE_AURACAST_BIS) {
         (void)s40_bt_auracast_stop(false);
@@ -256,6 +289,7 @@ int s40_bt_audio_set_mode(uint8_t mode)
         g_bt.codec          = S40_BT_A2DP_CODEC_AAC;
         g_bt.sample_rate_hz = 48000u;
         (void)s40_audio_router_open_stream(S40_STREAM_A2DP, 48000u, 24u);
+        (void)s40_cues_play(S40_CUE_MODE_LDAC, false);
     } else if (mode == S40_BT_MODE_LE_UNICAST_CIS) {
         s40_hal_bt_disconnect_classic_all();
         (void)s40_hal_bt_set_lea_cis_enabled(true);

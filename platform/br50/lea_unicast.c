@@ -377,6 +377,27 @@ u8 le_audio_get_tws_role(void) { return 1u; }
 /* Emit Targeted Announcement (0x01) for 20 s on LE mode entry / reconnect so bonded
  * Android LeAudioService auto-reconnects on its first scan cycle, then fall back to
  * General Announcement (0x00) + General Discoverable (0x1A) for unbonded pairing. */
+static uint16_t            g_mic_cis_hdl;
+static uint16_t            g_mic_max_pdu;
+static uint8_t             g_mic_bn;
+static bool                g_lea_pacs_notify_req;
+static uint32_t            g_lea_pacs_notify_due_ms;
+
+/* Force-refresh PACS Source Audio Locations = 0x00000001 (Front Left) and actively push
+ * a GATT 0x2BCC notification to connected peers. pacs_server_set_source_audio_locations()
+ * early-exits when value == current (0x01) and drops notifies if pacs_server_con_handle
+ * is 0xFFFF, so a 0 -> 1 dirty edge after pacs_server_conn_init(con_hdl) queues one
+ * async 0x01 notification via pacs_server_can_send_now, refreshing Android's bonded cache. */
+static void s40_lea_force_notify_source_loc(u16 con_hdl)
+{
+    if (!g_lea_gatt_ready) { return; }
+    if (con_hdl != 0u && con_hdl != 0xFFFFu) {
+        pacs_server_conn_init(con_hdl);
+        pacs_server_set_source_audio_locations(0x00000000u);
+    }
+    pacs_server_set_source_audio_locations(0x00000001u);
+}
+
 #define S40_LEA_TARGETED_ADV_WINDOW_MS 20000u
 u8 le_audio_need_requesting_phone_connection(void) { return (g_cis_en && g_lea_targeted_adv) ? 1u : 0u; }
 u8 le_audio_enable_adv_when_disconnect(void) { return g_cis_en ? 1u : 0u; }
@@ -392,8 +413,9 @@ static void s40_lea_start_adv(bool targeted, bool discoverable)
     if (le_audio_set_requesting_a_connection_flag != NULL) {
         le_audio_set_requesting_a_connection_flag(targeted ? 1u : 0u);
     }
-    /* discover_mode=1 -> AD Flags 0x18 (bonded reconnect), 0 -> 0x1A (general discoverable). */
-    le_audio_set_discover_mode(discoverable ? 0u : 1u);
+    /* generate_adv_data() (L51239-51247): discover_mode != 0 -> AD Flags 0x1A (General
+     * Discoverable), 0 -> 0x18 (Non-Discoverable). Keep 0x1A enabled when discoverable. */
+    le_audio_set_discover_mode(discoverable ? 1u : 0u);
     bt_le_audio_adv_enable(1u);
     pacs_server_set_source_audio_locations(0x00000001u);
 }
@@ -568,6 +590,11 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
             if (g_cis_reasm_ptr != NULL) {
                 s40_br50_lea_dual_reasm_reset(g_cis_reasm_ptr);
             }
+            if (g_mic_cis_hdl == con_handle) {
+                g_mic_cis_hdl = 0u;
+                g_mic_max_pdu = 0u;
+                g_mic_bn = 0u;
+            }
             if (g_cis_hdl[0] == 0u) {
                 g_lea_transport_lat_us = 0u;
                 g_lea_play_latency_us = S40_LEA_LATENCY_US;
@@ -584,6 +611,10 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
             const bool was_connected = (con_handle == g_lea_con_handle);
             if (was_connected) { g_lea_con_handle = 0u; }
             if (con_handle == g_lea_disconn_pending_hdl) { g_lea_disconn_pending_hdl = 0u; }
+            g_mic_cis_hdl = 0u;
+            g_mic_max_pdu = 0u;
+            g_mic_bn = 0u;
+            g_lea_pacs_notify_req = false;
             s40_br50_lea_mic_request_stop(0u);
             spin_lock(&g_lea_req_lock);
             g_lea_ase_enabled = false;
@@ -593,11 +624,15 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
             if (was_connected && g_cis_en) { g_lea_acl_evt_req = 2u; }
             spin_unlock(&g_lea_req_lock);
             s40_lea_reset_cis_reassembly();
+            if (g_lea_gatt_ready) {
+                /* SDK packet_handler.13521 re-enables ADV on 0x05 and clobbers 0x2BCC=0x40. */
+                pacs_server_set_source_audio_locations(0x00000001u);
+            }
             if (g_cis_en) {
                 const uint32_t now_ms = s40_hal_uptime_ms();
                 g_lea_targeted_adv = true;
                 g_lea_targeted_until_ms = now_ms + S40_LEA_TARGETED_ADV_WINDOW_MS;
-                g_lea_adv_restart_due_ms = now_ms + 150u;
+                g_lea_adv_restart_due_ms = now_ms + 50u;
                 g_lea_adv_restart_req = true;
             }
             s40_log("[S40:LEA HCI DISCONN con=0x%04x reason=0x%02x]\n",
@@ -690,6 +725,9 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
                 tx_dp[10] = 0x04u; /* Controller_Delay matching SDK */
                 ll_hci_setup_iso_data_path(tx_dp, 13u);
                 g_lea_diag.setup_dp_n++;
+                g_mic_cis_hdl = cis_hdl;
+                g_mic_max_pdu = pdu_p_to_c;
+                g_mic_bn      = bn_p_to_c;
                 s40_br50_lea_mic_request_start(cis_hdl, g_lea_con_handle, pdu_p_to_c, bn_p_to_c);
                 s40_log("[S40:LEA CIS_EST cis=0x%04x tx_dp pdu=%u bn=%u]\n",
                         (unsigned)cis_hdl, (unsigned)pdu_p_to_c, (unsigned)bn_p_to_c);
@@ -760,8 +798,11 @@ static void s40_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 si
         }
         s40_lea_refresh_sm_id_addr(con_handle);
         if (g_lea_gatt_ready) {
-            /* Guarantee PACS Source Audio Locations is 0x01 (Front Left) before central reads 0x2BCC. */
-            pacs_server_set_source_audio_locations(0x00000001u);
+            /* Guarantee PACS Source Audio Locations is 0x01 (Front Left) before central reads 0x2BCC,
+             * and schedule a post-SMP GATT 0x2BCC notification to refresh already-bonded peers. */
+            s40_lea_force_notify_source_loc(con_handle);
+            g_lea_pacs_notify_due_ms = s40_hal_uptime_ms() + 1500u;
+            g_lea_pacs_notify_req = true;
             battery_service_server_set_battery_value(con_handle, g_lea_bat_pct);
         }
         if (newly_connected) {
@@ -1170,8 +1211,8 @@ void lea_profile_stop_unicast_lc3_decoder(void)
 }
 void lea_profile_ase_codec_configure_status(u16 con_hdl, u8 flag, u8 *param)
 {
-    (void)param; pacs_server_conn_init(con_hdl);
-    pacs_server_set_source_audio_locations(0x00000001u);
+    (void)param;
+    s40_lea_force_notify_source_loc(con_hdl);
     s40_lea_clear_stale_ase_cis_ids(con_hdl);
     g_lea_diag.ase_codec_n++;
     s40_log("[S40:LEA ASE_CODEC con=0x%04x st=%u]\n", (unsigned)con_hdl, (unsigned)flag);
@@ -1180,6 +1221,9 @@ void lea_profile_ase_enable_status(u16 con_hdl, u8 flag, u8 *param)
 {
     (void)param; (void)ascs_server_check_profile_connect_ok(con_hdl);
     (void)check_sink_ase_id_cis_is_streaming(1u);
+    if (g_cis_en && g_mic_cis_hdl != 0u && !s40_br50_lea_mic_is_active()) {
+        s40_br50_lea_mic_request_start(g_mic_cis_hdl, con_hdl, g_mic_max_pdu, g_mic_bn);
+    }
     if (g_cis_en && g_lea_req_rate != 0u) {
         spin_lock(&g_lea_req_lock);
         g_lea_ase_enabled = true;
@@ -1306,10 +1350,16 @@ void s40_br50_lea_poll(void)
         }
     }
     const uint32_t now_ms = s40_hal_uptime_ms();
+    if (g_lea_pacs_notify_req && (int32_t)(now_ms - g_lea_pacs_notify_due_ms) >= 0) {
+        g_lea_pacs_notify_req = false;
+        if (g_cis_en && g_lea_con_handle != 0u) {
+            s40_lea_force_notify_source_loc(g_lea_con_handle);
+        }
+    }
     if (g_lea_adv_restart_req && (int32_t)(now_ms - g_lea_adv_restart_due_ms) >= 0) {
         g_lea_adv_restart_req = false;
         if (g_cis_en && g_unicast_ready && g_lea_con_handle == 0u) {
-            s40_lea_start_adv(g_lea_targeted_adv, !g_lea_targeted_adv);
+            s40_lea_start_adv(g_lea_targeted_adv, true);
         }
     } else if (g_cis_en && g_unicast_ready && g_lea_con_handle == 0u &&
                g_lea_targeted_adv && (int32_t)(now_ms - g_lea_targeted_until_ms) >= 0) {
@@ -1356,19 +1406,23 @@ int s40_hal_bt_set_lea_cis_enabled(bool en)
             const uint32_t now_ms = s40_hal_uptime_ms();
             g_lea_targeted_adv = true;
             g_lea_targeted_until_ms = now_ms + S40_LEA_TARGETED_ADV_WINDOW_MS;
-            s40_lea_start_adv(true, false);
+            s40_lea_start_adv(true, true);
         } else if (s40_br50_lea_is_disconnecting()) {
             /* Previous LE ACL disconnect is still in flight; defer targeted adv until 0x05 arrives. */
             const uint32_t now_ms = s40_hal_uptime_ms();
             g_lea_targeted_adv = true;
             g_lea_targeted_until_ms = now_ms + S40_LEA_TARGETED_ADV_WINDOW_MS;
-            g_lea_adv_restart_due_ms = now_ms + 300u;
+            g_lea_adv_restart_due_ms = now_ms + 60u;
             g_lea_adv_restart_req = true;
         }
         return S40_OK;
     }
 
     s40_br50_lea_mic_request_stop(0u);
+    g_mic_cis_hdl = 0u;
+    g_mic_max_pdu = 0u;
+    g_mic_bn = 0u;
+    g_lea_pacs_notify_req = false;
     spin_lock(&g_lea_req_lock);
     g_lea_adv_restart_req = false;
     g_lea_targeted_adv = false;
@@ -1384,7 +1438,7 @@ int s40_hal_bt_set_lea_cis_enabled(bool en)
         le_audio_set_discover_mode(0u);
         if (g_lea_con_handle != 0u) {
             g_lea_disconn_pending_hdl = g_lea_con_handle;
-            g_lea_disconn_deadline_ms = s40_hal_uptime_ms() + 350u;
+            g_lea_disconn_deadline_ms = s40_hal_uptime_ms() + 150u;
             (void)ll_hci_disconnect(g_lea_con_handle, 0x13u);
         }
     }
