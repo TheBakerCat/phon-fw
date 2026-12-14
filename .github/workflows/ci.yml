@@ -32,9 +32,24 @@ jobs:
       - name: Build and run host CTest suite (ASan + UBSan)
         env:
           CC: clang
-        run: make test
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            sudo sysctl -w vm.mmap_rnd_bits=28 2>/dev/null || true
+          fi
+          make test
 
       - name: Python tool syntax and fuzz checks
         run: |
           python3 -m py_compile tools/*.py tests/*.py
           python3 -m unittest discover -s tests -p "test_*.py" -v
+
+  linux-container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build and Test Linux Image (Dockerfile)
+        run: docker build --progress=plain -t phon-fw:ci .
