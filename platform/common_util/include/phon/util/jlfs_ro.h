@@ -52,12 +52,43 @@ void phon_jlfs_crypt_16(uint8_t *buf, size_t len, uint16_t seed);
 uint16_t phon_jlfs_crc16(const uint8_t *buf, size_t len);
 
 /*
- * Decodes and validates a single 32-byte encrypted SDFILE_FILE_HEAD block.
- * Returns true if CRC16-XMODEM over decrypted bytes [2..31] matches head_crc
- * and the name is non-empty.
+ * Decodes and validates a single 32-byte plaintext SDFILE_FILE_HEAD block
+ * (e.g. from SFC XIP memory, which hardware already decrypts).
+ * Returns true if CRC16-XMODEM over bytes [2..31] matches head_crc and the
+ * name is non-empty.
+ */
+bool phon_jlfs_decode_plain_head(const uint8_t plain_head[PHON_JLFS_HEAD_SIZE],
+                                phon_jlfs_entry_t *out);
+
+/*
+ * Decodes and validates a single 32-byte jl_crypt(0xFFFF)-encrypted
+ * SDFILE_FILE_HEAD block from raw NOR flash.
  */
 bool phon_jlfs_decode_head(const uint8_t enc_head[PHON_JLFS_HEAD_SIZE],
                           phon_jlfs_entry_t *out);
+
+/*
+ * Uppercases ASCII 'a'..'z' -> 'A'..'Z' in-place over `str[0..len-1]`.
+ */
+void phon_jlfs_str_to_upper(char *str, size_t len);
+
+/*
+ * Case-insensitive filename comparison matching JieLi `sdfile_strcase_cmp`:
+ * caps both inputs at 16 characters, uppercases, and supports wildcards in
+ * `str2`: '?' matches any single character, '*' matches 0+ characters in
+ * `str1` up to '.' (or end of string if no '.').
+ * Returns 0 on match, -1 on mismatch.
+ */
+int phon_jlfs_strcase_cmp(const char *str1, const char *str2);
+
+/*
+ * Extracts the next '/'-delimited path segment (matching `__sdfile_path_get_name`):
+ * skips a single leading '/' if present, copies up to `out_size - 1` chars
+ * until '/' or '\0', NUL-terminates, uppercases `out_upper`, and returns a
+ * pointer past the next '/' (or to '\0' if at the end of `path`).
+ */
+const char *phon_jlfs_path_next_segment(const char *path, char *out_upper,
+                                        size_t out_size);
 
 /*
  * Scans a contiguous SDFILE directory table starting at `dir_addr` and finds

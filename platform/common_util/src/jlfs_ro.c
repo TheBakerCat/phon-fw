@@ -79,6 +79,129 @@ static bool jlfs_name_eq_ci(const char *a, const char *b)
     return (*a == '\0' && *b == '\0');
 }
 
+void phon_jlfs_str_to_upper(char *str, size_t len)
+{
+    if (str == NULL) {
+        return;
+    }
+    for (size_t i = 0u; i < len; ++i) {
+        str[i] = jlfs_upper(str[i]);
+    }
+}
+
+int phon_jlfs_strcase_cmp(const char *str1, const char *str2)
+{
+    if (str1 == NULL || str2 == NULL) {
+        return -1;
+    }
+
+    char buf1[PHON_JLFS_NAME_MAX + 1u];
+    char buf2[PHON_JLFS_NAME_MAX + 1u];
+    size_t n1 = 0u;
+    size_t n2 = 0u;
+
+    while (n1 < PHON_JLFS_NAME_MAX && str1[n1] != '\0') {
+        buf1[n1] = jlfs_upper(str1[n1]);
+        ++n1;
+    }
+    buf1[n1] = '\0';
+
+    while (n2 < PHON_JLFS_NAME_MAX && str2[n2] != '\0') {
+        buf2[n2] = jlfs_upper(str2[n2]);
+        ++n2;
+    }
+    buf2[n2] = '\0';
+
+    const char *s1 = buf1;
+    const char *s2 = buf2;
+    const char *star_s2 = NULL;
+    const char *star_s1 = NULL;
+
+    while (*s1 != '\0') {
+        if (*s2 == '*') {
+            star_s2 = s2++;
+            star_s1 = s1;
+        } else if (*s2 == '?' || *s1 == *s2) {
+            ++s1;
+            ++s2;
+        } else if (star_s2 != NULL && *star_s1 != '.') {
+            s2 = star_s2 + 1;
+            s1 = ++star_s1;
+        } else {
+            return -1;
+        }
+    }
+    while (*s2 == '*') {
+        ++s2;
+    }
+    return (*s2 == '\0') ? 0 : -1;
+}
+
+const char *phon_jlfs_path_next_segment(const char *path, char *out_upper,
+                                        size_t out_size)
+{
+    if (path == NULL) {
+        if (out_upper != NULL && out_size > 0u) {
+            out_upper[0] = '\0';
+        }
+        return NULL;
+    }
+    if (*path == '/') {
+        ++path;
+    }
+
+    size_t n = 0u;
+    const size_t max_copy = (out_size > 0u) ? (out_size - 1u) : 0u;
+    while (*path != '\0' && *path != '/') {
+        if (out_upper != NULL && n < max_copy) {
+            out_upper[n++] = jlfs_upper(*path);
+        }
+        ++path;
+    }
+    if (out_upper != NULL && out_size > 0u) {
+        out_upper[n] = '\0';
+    }
+    if (*path == '/') {
+        ++path;
+    }
+    return path;
+}
+
+bool phon_jlfs_decode_plain_head(const uint8_t plain_head[PHON_JLFS_HEAD_SIZE],
+                                phon_jlfs_entry_t *out)
+{
+    if (plain_head == NULL || out == NULL) {
+        return false;
+    }
+
+    const uint16_t stored_crc = jlfs_rd16(plain_head + 0u);
+    const uint16_t calc_crc   = phon_jlfs_crc16(plain_head + 2u, PHON_JLFS_HEAD_SIZE - 2u);
+    if (stored_crc != calc_crc) {
+        return false;
+    }
+    /* Reject erased 0xFF or empty names */
+    if (plain_head[16] == 0x00u || plain_head[16] == 0xFFu) {
+        return false;
+    }
+
+    memset(out, 0, sizeof(*out));
+    out->head_crc = stored_crc;
+    out->data_crc = jlfs_rd16(plain_head + 2u);
+    out->addr     = jlfs_rd32(plain_head + 4u);
+    out->len      = jlfs_rd32(plain_head + 8u);
+    out->attr     = plain_head[12];
+    out->res      = plain_head[13];
+    out->index    = jlfs_rd16(plain_head + 14u);
+
+    size_t n = 0u;
+    while (n < PHON_JLFS_NAME_MAX && plain_head[16u + n] != 0x00u && plain_head[16u + n] != 0xFFu) {
+        out->name[n] = (char)plain_head[16u + n];
+        ++n;
+    }
+    out->name[n] = '\0';
+    return (n > 0u);
+}
+
 bool phon_jlfs_decode_head(const uint8_t enc_head[PHON_JLFS_HEAD_SIZE],
                           phon_jlfs_entry_t *out)
 {
@@ -88,33 +211,7 @@ bool phon_jlfs_decode_head(const uint8_t enc_head[PHON_JLFS_HEAD_SIZE],
     uint8_t dec[PHON_JLFS_HEAD_SIZE];
     memcpy(dec, enc_head, sizeof(dec));
     phon_jlfs_crypt_16(dec, sizeof(dec), 0xFFFFu);
-
-    const uint16_t stored_crc = jlfs_rd16(dec + 0u);
-    const uint16_t calc_crc   = phon_jlfs_crc16(dec + 2u, PHON_JLFS_HEAD_SIZE - 2u);
-    if (stored_crc != calc_crc) {
-        return false;
-    }
-    /* Reject erased 0xFF or empty names */
-    if (dec[16] == 0x00u || dec[16] == 0xFFu) {
-        return false;
-    }
-
-    memset(out, 0, sizeof(*out));
-    out->head_crc = stored_crc;
-    out->data_crc = jlfs_rd16(dec + 2u);
-    out->addr     = jlfs_rd32(dec + 4u);
-    out->len      = jlfs_rd32(dec + 8u);
-    out->attr     = dec[12];
-    out->res      = dec[13];
-    out->index    = jlfs_rd16(dec + 14u);
-
-    size_t n = 0u;
-    while (n < PHON_JLFS_NAME_MAX && dec[16u + n] != 0x00u && dec[16u + n] != 0xFFu) {
-        out->name[n] = (char)dec[16u + n];
-        ++n;
-    }
-    out->name[n] = '\0';
-    return (n > 0u);
+    return phon_jlfs_decode_plain_head(dec, out);
 }
 
 int phon_jlfs_find_file(phon_jlfs_read_fn read_fn, void *ctx,

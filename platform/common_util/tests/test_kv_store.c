@@ -490,9 +490,11 @@ static int mem_jlfs_read(void *ctx, uint32_t addr, uint8_t *out, size_t len)
     return 0;
 }
 
-static void build_enc_jlfs_entry(uint8_t out[PHON_JLFS_HEAD_SIZE],
-                                 uint32_t addr, uint32_t len, uint8_t attr,
-                                 uint16_t data_crc, uint16_t idx, const char *name)
+static void build_plain_jlfs_entry(uint8_t out[PHON_JLFS_HEAD_SIZE],
+                                   uint32_t addr, uint32_t len, uint8_t attr,
+                                   uint8_t res, uint16_t data_crc,
+                                   uint16_t idx, const char *name,
+                                   uint8_t pad_byte)
 {
     memset(out, 0, PHON_JLFS_HEAD_SIZE);
     out[2]  = (uint8_t)(data_crc & 0xFFu);
@@ -506,14 +508,23 @@ static void build_enc_jlfs_entry(uint8_t out[PHON_JLFS_HEAD_SIZE],
     out[10] = (uint8_t)((len >> 16u) & 0xFFu);
     out[11] = (uint8_t)((len >> 24u) & 0xFFu);
     out[12] = attr;
+    out[13] = res;
     out[14] = (uint8_t)(idx & 0xFFu);
     out[15] = (uint8_t)(idx >> 8u);
+    memset(out + 16u, pad_byte, PHON_JLFS_NAME_MAX);
     size_t n = strlen(name);
     if (n > PHON_JLFS_NAME_MAX) { n = PHON_JLFS_NAME_MAX; }
     memcpy(out + 16u, name, n);
     const uint16_t hcrc = phon_jlfs_crc16(out + 2u, PHON_JLFS_HEAD_SIZE - 2u);
     out[0] = (uint8_t)(hcrc & 0xFFu);
     out[1] = (uint8_t)(hcrc >> 8u);
+}
+
+static void build_enc_jlfs_entry(uint8_t out[PHON_JLFS_HEAD_SIZE],
+                                 uint32_t addr, uint32_t len, uint8_t attr,
+                                 uint16_t data_crc, uint16_t idx, const char *name)
+{
+    build_plain_jlfs_entry(out, addr, len, attr, 0x00u, data_crc, idx, name, 0x00u);
     phon_jlfs_crypt_16(out, PHON_JLFS_HEAD_SIZE, 0xFFFFu);
 }
 
@@ -537,6 +548,8 @@ static void test_r1_jlfs_ro_parser_and_48key_kv(void)
           "RO-JLFS resolves ANCIF");
     CHECK(phon_jlfs_find_file(mem_jlfs_read, (void *)&m, 0u, "missing.bin", &e) == -2,
           "RO-JLFS cleanly reports missing file");
+    /* Encrypted entry must NOT pass plaintext decoder, while valid plaintext XIP entry passes */
+    CHECK(!phon_jlfs_decode_plain_head(dir, &e), "RO-JLFS plain decoder rejects encrypted header");
     /* Corrupt CRC byte must reject */
     dir[0] ^= 0x01u;
     CHECK(!phon_jlfs_decode_head(dir, &e), "RO-JLFS rejects corrupted head_crc");
@@ -545,6 +558,95 @@ static void test_r1_jlfs_ro_parser_and_48key_kv(void)
     CHECK(xip == 0x040dd000u &&
           phon_jlfs_xip_to_flash(xip, 0x00001000u, 0x04000000u) == 0x000de000u,
           "RO-JLFS flash<->XIP conversion round-trips");
+
+    /* Plaintext XIP header decoder tests (16-char non-NUL, 0xFF-padded, empty, bad CRC) */
+    uint8_t plain[PHON_JLFS_HEAD_SIZE];
+    build_plain_jlfs_entry(plain, 0x04000100u, 0x00005000u, 0x83u, 0x02u, 0xABCDu, 0u,
+                           "0123456789ABCDEF", 0x00u);
+    CHECK(phon_jlfs_decode_plain_head(plain, &e) &&
+          e.addr == 0x04000100u && e.len == 0x00005000u &&
+          e.attr == 0x83u && e.res == 0x02u && e.index == 0u &&
+          strcmp(e.name, "0123456789ABCDEF") == 0,
+          "plain decoder handles 16-char non-NUL-terminated XIP name");
+
+    build_plain_jlfs_entry(plain, 0x20u, 0x1020u, 0x82u, 0xFFu, 0x2222u, 1u, "ANCIF1", 0xFFu);
+    CHECK(phon_jlfs_decode_plain_head(plain, &e) &&
+          e.res == 0xFFu && e.index == 1u && strcmp(e.name, "ANCIF1") == 0,
+          "plain decoder trims 0xFF-padded name");
+
+    plain[2] ^= 0x80u;
+    CHECK(!phon_jlfs_decode_plain_head(plain, &e), "plain decoder rejects bad CRC");
+    build_plain_jlfs_entry(plain, 0u, 0u, 0u, 0u, 0u, 0u, "", 0xFFu);
+    CHECK(!phon_jlfs_decode_plain_head(plain, &e), "plain decoder rejects 0xFF empty name");
+    build_plain_jlfs_entry(plain, 0u, 0u, 0u, 0u, 0u, 0u, "", 0x00u);
+    CHECK(!phon_jlfs_decode_plain_head(plain, &e), "plain decoder rejects 0x00 empty name");
+    CHECK(!phon_jlfs_decode_plain_head(NULL, &e) && !phon_jlfs_decode_plain_head(plain, NULL),
+          "plain decoder rejects NULL pointers");
+
+    /* phon_jlfs_str_to_upper tests */
+    char up_buf[] = "aBc_123.Bin";
+    phon_jlfs_str_to_upper(up_buf, sizeof(up_buf) - 1u);
+    CHECK(strcmp(up_buf, "ABC_123.BIN") == 0, "str_to_upper folds ASCII lowercase only");
+    char partial_buf[8] = "abcdefg";
+    phon_jlfs_str_to_upper(partial_buf, 3u);
+    CHECK(strcmp(partial_buf, "ABCdefg") == 0, "str_to_upper respects explicit len");
+    phon_jlfs_str_to_upper(NULL, 5u);
+
+    /* phon_jlfs_strcase_cmp tests (case, 16-char non-NUL cap, '?' and '*' up to '.') */
+    CHECK(phon_jlfs_strcase_cmp("app_area_head", "APP_AREA_HEAD") == 0,
+          "strcase_cmp exact case-insensitive match");
+    CHECK(phon_jlfs_strcase_cmp("ancif", "ancif1") == -1 &&
+          phon_jlfs_strcase_cmp("ancif1", "ancif") == -1,
+          "strcase_cmp length mismatch fails");
+    const char raw16[16] = {
+        'a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p'
+    };
+    CHECK(phon_jlfs_strcase_cmp(raw16, "ABCDEFGHIJKLMNOP_EXTRA") == 0,
+          "strcase_cmp caps at 16 chars without requiring NUL");
+    CHECK(phon_jlfs_strcase_cmp("ANCIF1", "ancif?") == 0 &&
+          phon_jlfs_strcase_cmp("ANCIF", "ancif?") == -1 &&
+          phon_jlfs_strcase_cmp("a.b", "a?b") == 0,
+          "strcase_cmp '?' matches exactly 1 char");
+    CHECK(phon_jlfs_strcase_cmp("stream.bin", "*.BIN") == 0 &&
+          phon_jlfs_strcase_cmp("cfg_tool.bin", "CFG_*.bin") == 0 &&
+          phon_jlfs_strcase_cmp("tone_en", "tone*") == 0 &&
+          phon_jlfs_strcase_cmp("tone_en", "*") == 0 &&
+          phon_jlfs_strcase_cmp("stream.bin", "*") == -1 &&
+          phon_jlfs_strcase_cmp("stream.bin", "*.*") == 0 &&
+          phon_jlfs_strcase_cmp("a.b.c", "a*c") == -1 &&
+          phon_jlfs_strcase_cmp("foo.bin", "f*o.bin") == 0,
+          "strcase_cmp '*' matches up to '.' only");
+    CHECK(phon_jlfs_strcase_cmp(NULL, "a") == -1 &&
+          phon_jlfs_strcase_cmp("a", NULL) == -1,
+          "strcase_cmp rejects NULL");
+
+    /* phon_jlfs_path_next_segment tests */
+    char seg16[16];
+    const char *p = "/flash/app/btif";
+    p = phon_jlfs_path_next_segment(p, seg16, sizeof(seg16));
+    CHECK(strcmp(seg16, "FLASH") == 0 && strcmp(p, "app/btif") == 0,
+          "path_next_segment strips single leading '/' and extracts first segment");
+    p = phon_jlfs_path_next_segment(p, seg16, sizeof(seg16));
+    CHECK(strcmp(seg16, "APP") == 0 && strcmp(p, "btif") == 0,
+          "path_next_segment extracts middle segment");
+    p = phon_jlfs_path_next_segment(p, seg16, sizeof(seg16));
+    CHECK(strcmp(seg16, "BTIF") == 0 && *p == '\0',
+          "path_next_segment extracts final segment and points at NUL");
+    p = phon_jlfs_path_next_segment(p, seg16, sizeof(seg16));
+    CHECK(seg16[0] == '\0' && *p == '\0',
+          "path_next_segment handles empty tail");
+
+    /* Clamped 15-char output with 16-byte buffer while advancing past full segment */
+    p = phon_jlfs_path_next_segment("verylongsegmentname/ANCIF2", seg16, sizeof(seg16));
+    CHECK(strcmp(seg16, "VERYLONGSEGMENT") == 0 && strcmp(p, "ANCIF2") == 0,
+          "path_next_segment clamps to out_size-1 and advances past '/'");
+
+    char seg17[17];
+    p = phon_jlfs_path_next_segment("0123456789abcdef/", seg17, sizeof(seg17));
+    CHECK(strcmp(seg17, "0123456789ABCDEF") == 0 && *p == '\0',
+          "path_next_segment handles 16-char segment and trailing '/'");
+    CHECK(phon_jlfs_path_next_segment(NULL, seg16, sizeof(seg16)) == NULL && seg16[0] == '\0',
+          "path_next_segment handles NULL path safely");
 }
 
 int main(void)

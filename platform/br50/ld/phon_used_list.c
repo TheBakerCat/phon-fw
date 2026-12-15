@@ -86,4 +86,3 @@ pcm_dec_plug
 a2dp_1sbc_codec_private
 a2dp_2aac_sink_codec
 a2dp_4ldac_sink_codec
-sdfile_vfs_ops
