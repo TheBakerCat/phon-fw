@@ -9,6 +9,8 @@ add_library(phon_common_util STATIC
     src/fmt.c
     src/icsd_compat.c
     src/r0b_compat.c
+    src/le_audio_gatt_db.c
+    src/le_audio_services.c
 )
 
 target_include_directories(phon_common_util PUBLIC

@@ -53,6 +53,7 @@ phon_add_host_c_test(test_battery_and_sleep      "${CMAKE_CURRENT_SOURCE_DIR}/un
 phon_add_host_c_test(test_gatt_proto             "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_gatt_proto.c")
 phon_add_host_c_test(test_fuzz_parsers           "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_fuzz_parsers.c")
 phon_add_host_c_test(test_lea_and_auracast       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_lea_and_auracast.c")
+phon_add_host_c_test(test_open_le_audio_profile  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_open_le_audio_profile.c")
 phon_add_host_c_test(test_sbc_codec              "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_sbc_codec.c")
 phon_add_host_c_test(test_jlvm_cfg               "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_jlvm_cfg.c")
 

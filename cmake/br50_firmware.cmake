@@ -271,6 +271,11 @@ set(PHON_AAC_EXT_SDK_LIB "")
 if(NOT PHON_OPEN_AAC_EXT)
     set(PHON_AAC_EXT_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_bt_aac_dec_rom_ext.a")
 endif()
+option(PHON_OPEN_LE_AUDIO_PROFILE "Use independent open C11 LE Audio Profile (PACS/ASCS/VCS/MICS/CSIS/BASS/HCI_ISO) instead of closed le_audio_profile.a" ON)
+set(PHON_LE_AUDIO_PROFILE_SDK_LIB "")
+if(NOT PHON_OPEN_LE_AUDIO_PROFILE)
+    set(PHON_LE_AUDIO_PROFILE_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/le_audio_profile.a")
+endif()
 option(PHON_OPEN_MEDIA_DSP "Replace media.a pure-DSP helpers and convert/limiter nodes with open C11" ON)
 option(PHON_OPEN_MEDIA_CODECS "Replace media.a codec plugs and sbc_hwaccel with open C11 plugs" ON)
 option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongside jlstream" OFF)
@@ -298,12 +303,14 @@ option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongsi
 #     - vm.a (1 member: vm.c.o) + cfg_tool.a (4 members: cfg_btif, syscfg_api, cfg_otp, cfg_bin)
 #   Replaced in Wave 7A by open_aac_bridge.c:
 #     - lib_bt_aac_dec_rom_ext.a (1 member: aac_newapi.o_pi32v2)
+#   Replaced in Wave 8 by common_util/src/le_audio_{services,gatt_db}.c + open_le_audio_profile_bridge.c:
+#     - le_audio_profile.a (41 members: PACS/ASCS/VCS/MICS/CSIS/BASS/Auracast/HCI_ISO)
 set(PHON_PRUNED_SDK_LIBS
     "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/system.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/btstack.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/le_audio_profile.a"
+    ${PHON_LE_AUDIO_PROFILE_SDK_LIB}
     ${PHON_LC3_SDK_LIB}
     ${PHON_LDAC_SDK_LIB}
     ${PHON_AAC_EXT_SDK_LIB}
@@ -361,6 +368,12 @@ foreach(_member IN LISTS PHON_GRAPH_MEMBERS)
         VERBATIM
     )
 endforeach()
+
+if(PHON_OPEN_LE_AUDIO_PROFILE)
+    target_sources(phon_platform_br50 PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_le_audio_profile_bridge.c"
+    )
+endif()
 
 option(PHON_LDAC_BENCH "Disable the SDK LDAC demo timeout for development" ON)
 set(PHON_LDAC_OBJECT "")
