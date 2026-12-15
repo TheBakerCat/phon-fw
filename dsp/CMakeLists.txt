@@ -21,7 +21,9 @@ set(_PHON_DSP_SRCS
     src/ldac_dec.c
     src/sbc_codec.c
     src/lc3_tables.c
+    src/lc3_common.c
     src/lc3_dec.c
+    src/lc3_enc.c
     src/src_polyphase.c
     src/phon_audio_graph.c
     src/head_gestures.c

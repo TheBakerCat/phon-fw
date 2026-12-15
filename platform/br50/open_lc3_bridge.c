@@ -1,17 +1,23 @@
 /*
  * platform/br50/open_lc3_bridge.c
  *
- * R3b Independent Open C11 LC3 Decoder Bridge (replaces closed lib_lc3_codec.a).
+ * R3b Independent Open C11 LC3 Decoder & Encoder Bridge
+ * (replaces closed lib_lc3_codec.a + lib_jl_codec_common.a).
  *
- * Implements the exact JieLi LC3_CODEC_OPS ABI expected by media.a(lc3_dec.c.o)
- * via get_lc3_dec_ops():
- *   - open / run / need_dcbuf_size / need_stbuf_size / codec_config
- *   - Supports 8 / 16 / 24 / 32 / 44.1 / 48 kHz, 7.5 ms & 10 ms, 1 & 2 ch
- *   - Supports 16-bit PCM (if_s24 == 0) & 24-bit Q23 (if_s24 != 0)
- *   - Supports L / R / LR_MEAN channel mixing, partial output mode, and BFI PLC
+ * Implements the exact JieLi LC3_CODEC_OPS ABI expected by:
+ *   - media.a(lc3_dec.c.o) via get_lc3_dec_ops()
+ *   - platform/br50/lea_mic.c via get_lc3_enc_ops()
+ *
+ * Supports 8 / 16 / 24 / 32 / 44.1 / 48 kHz, 7.5 ms & 10 ms, 1 & 2 ch,
+ * 16-bit PCM (if_s24 == 0) & 24-bit Q23 (if_s24 != 0), dynamic bitrate/frame
+ * length reconfiguration, L / R / LR_MEAN channel mixing, partial output mode,
+ * and BFI PLC.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "phon/dsp/lc3_dec.h"
+#include "phon/dsp/lc3_enc.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -203,6 +209,19 @@ static u32 open_lc3_codec_config(void *work_buf, u32 cmd, void *parm)
     }
     phon_sdk_lc3_ctx_t *ctx = (phon_sdk_lc3_ctx_t *)work_buf;
     switch (cmd) {
+    case SET_NEW_BITRATE:
+        if (parm != NULL) {
+            const AUDIO_SET_BITRATE *sb = (const AUDIO_SET_BITRATE *)parm;
+            const u32 nch = (ctx->dec.channels >= 2u) ? 2u : 1u;
+            const u32 dms = (ctx->dec.frame_dms == 75u) ? 75u : 100u;
+            u32 len = (sb->br * dms) / 80000u;
+            if (len < (20u * nch)) { len = 20u * nch; }
+            if (len > PHON_LC3_BRIDGE_MAX_IN) { len = PHON_LC3_BRIDGE_MAX_IN; }
+            ctx->info.br = sb->br;
+            ctx->total_frame_bytes = len;
+            (void)phon_lc3_dec_set_frame_bytes(&ctx->dec, (uint16_t)(len / nch));
+        }
+        return 0u;
     case GET_EDFRAME_LEN:
         return ctx->total_frame_bytes;
     case SET_EDFRAME_LEN:
@@ -249,4 +268,154 @@ static LC3_CODEC_OPS phon_open_lc3_dec_ops = {
 LC3_CODEC_OPS *get_lc3_dec_ops(void)
 {
     return &phon_open_lc3_dec_ops;
+}
+
+/* ---------------- Open LC3 Encoder Bridge (get_lc3_enc_ops) ---------------- */
+
+typedef struct {
+    phon_lc3_enc_t enc;
+    LC3_CODEC_IO   io;
+    LC3_CODEC_INFO info;
+    uint32_t       total_frame_bytes;
+    uint8_t        pcm_buf[PHON_LC3_BRIDGE_MAX_OUT];
+    uint8_t        tx_buf[PHON_LC3_BRIDGE_MAX_IN];
+} phon_sdk_lc3_enc_ctx_t;
+
+static u32 open_lc3_enc_need_dcbuf_size(void *para)
+{
+    (void)para;
+    return (u32)sizeof(phon_sdk_lc3_enc_ctx_t);
+}
+
+static u32 open_lc3_enc_need_stbuf_size(void *para)
+{
+    (void)para;
+    return (u32)phon_lc3_enc_scratch_size();
+}
+
+static u32 open_lc3_enc_open(void *work_buf, const LC3_CODEC_IO *audioIO, void *para)
+{
+    if (work_buf == NULL || audioIO == NULL || para == NULL) {
+        return 1u;
+    }
+    phon_sdk_lc3_enc_ctx_t *ctx = (phon_sdk_lc3_enc_ctx_t *)work_buf;
+    const LC3_CODEC_INFO *info = (const LC3_CODEC_INFO *)para;
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->io   = *audioIO;
+    ctx->info = *info;
+
+    const uint16_t nch = (info->nch >= 2u) ? 2u : 1u;
+    const uint16_t dms = (info->fr_dms == 75u) ? 75u : 100u;
+    uint32_t total_br = info->br;
+    if (total_br == 0u) {
+        total_br = 32000u * nch;
+    }
+    uint32_t fbytes = (total_br * dms) / 80000u;
+    if (fbytes < (uint32_t)(20u * nch)) {
+        fbytes = (uint32_t)(20u * nch);
+    }
+    if (fbytes > PHON_LC3_BRIDGE_MAX_IN) {
+        fbytes = PHON_LC3_BRIDGE_MAX_IN;
+    }
+    ctx->total_frame_bytes = fbytes;
+
+    phon_lc3_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.sample_rate_hz = info->sr;
+    cfg.frame_dms      = dms;
+    cfg.frame_bytes    = (uint16_t)(fbytes / nch);
+    cfg.bitrate_bps    = total_br;
+    cfg.channels       = (uint8_t)nch;
+
+    if (phon_lc3_enc_init(&ctx->enc, &cfg) != PHON_LC3_OK) {
+        return 1u;
+    }
+    return 0u;
+}
+
+static u32 open_lc3_enc_run(void *work_buf, void *scratch)
+{
+    if (work_buf == NULL || scratch == NULL) {
+        return 1u;
+    }
+    phon_sdk_lc3_enc_ctx_t *ctx = (phon_sdk_lc3_enc_ctx_t *)work_buf;
+    if (ctx->io.input_data == NULL || ctx->io.output_data == NULL) {
+        return LC3_ERROR_NO_DATA;
+    }
+
+    const uint16_t n   = ctx->enc.n_samples;
+    const uint8_t  nch = ctx->enc.channels;
+    const u16 sample_bytes = (ctx->info.if_s24 == 0u) ? (u16)sizeof(int16_t) : (u16)sizeof(int32_t);
+    const u16 need_pcm = (u16)((uint32_t)n * (uint32_t)nch * (uint32_t)sample_bytes);
+    const u16 got_pcm  = ctx->io.input_data(ctx->io.priv, ctx->pcm_buf, need_pcm);
+    if (got_pcm < need_pcm) {
+        return LC3_ERROR_NO_DATA;
+    }
+
+    int encoded = 0;
+    if (ctx->info.if_s24 == 0u) {
+        encoded = phon_lc3_enc_frame_i16(&ctx->enc, (phon_lc3_enc_scratch_t *)scratch,
+                                         (const int16_t *)(const void *)ctx->pcm_buf,
+                                         ctx->tx_buf, sizeof(ctx->tx_buf));
+    } else {
+        encoded = phon_lc3_enc_frame_q23(&ctx->enc, (phon_lc3_enc_scratch_t *)scratch,
+                                         (const int32_t *)(const void *)ctx->pcm_buf,
+                                         ctx->tx_buf, sizeof(ctx->tx_buf));
+    }
+    if (encoded <= 0) {
+        return LC3_ERROR_FRLEN_MISMATCH;
+    }
+
+    (void)ctx->io.output_data(ctx->io.priv, ctx->tx_buf, (u16)encoded);
+    return 0u;
+}
+
+static u32 open_lc3_enc_codec_config(void *work_buf, u32 cmd, void *parm)
+{
+    if (work_buf == NULL) {
+        return 1u;
+    }
+    phon_sdk_lc3_enc_ctx_t *ctx = (phon_sdk_lc3_enc_ctx_t *)work_buf;
+    switch (cmd) {
+    case SET_NEW_BITRATE:
+        if (parm != NULL) {
+            const AUDIO_SET_BITRATE *sb = (const AUDIO_SET_BITRATE *)parm;
+            const u32 nch = (ctx->enc.channels >= 2u) ? 2u : 1u;
+            const u32 dms = (ctx->enc.frame_dms == 75u) ? 75u : 100u;
+            u32 len = (sb->br * dms) / 80000u;
+            if (len < (20u * nch)) { len = 20u * nch; }
+            if (len > PHON_LC3_BRIDGE_MAX_IN) { len = PHON_LC3_BRIDGE_MAX_IN; }
+            ctx->info.br = sb->br;
+            ctx->total_frame_bytes = len;
+            (void)phon_lc3_enc_set_frame_bytes(&ctx->enc, (uint16_t)(len / nch));
+        }
+        return 0u;
+    case GET_EDFRAME_LEN:
+        return ctx->total_frame_bytes;
+    case SET_EDFRAME_LEN:
+        if (parm != NULL) {
+            u32 len = *(const u32 *)parm;
+            const u32 nch = (ctx->enc.channels >= 2u) ? 2u : 1u;
+            if (len >= (20u * nch) && len <= PHON_LC3_BRIDGE_MAX_IN) {
+                ctx->total_frame_bytes = len;
+                (void)phon_lc3_enc_set_frame_bytes(&ctx->enc, (uint16_t)(len / nch));
+            }
+        }
+        return 0u;
+    default:
+        return 0u;
+    }
+}
+
+static LC3_CODEC_OPS phon_open_lc3_enc_ops = {
+    .open            = open_lc3_enc_open,
+    .run             = open_lc3_enc_run,
+    .need_dcbuf_size = open_lc3_enc_need_dcbuf_size,
+    .need_stbuf_size = open_lc3_enc_need_stbuf_size,
+    .codec_config    = open_lc3_enc_codec_config,
+};
+
+LC3_CODEC_OPS *get_lc3_enc_ops(void)
+{
+    return &phon_open_lc3_enc_ops;
 }

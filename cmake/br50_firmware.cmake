@@ -241,12 +241,12 @@ set(PHON_LDAC_SDK_LIB "")
 if(NOT PHON_OPEN_LDAC_DEC)
     set(PHON_LDAC_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_ldac_dec.a")
 endif()
-# NOTE: dsp/src/lc3_dec.c currently uses experimental non-BT-SIG entropy tables.
-# Keep PHON_OPEN_LC3_DEC=OFF by default so production LE Audio uses verified lib_lc3_codec.a.
-option(PHON_OPEN_LC3_DEC "Use experimental open C11 LC3 decoder instead of closed lib_lc3_codec.a" OFF)
+option(PHON_OPEN_LC3_DEC "Use independent open C11 LC3 decoder/encoder instead of closed lib_lc3_codec.a + lib_jl_codec_common.a" ON)
 set(PHON_LC3_SDK_LIB "")
+set(PHON_JL_CODEC_COMMON_SDK_LIB "")
 if(NOT PHON_OPEN_LC3_DEC)
     set(PHON_LC3_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_lc3_codec.a")
+    set(PHON_JL_CODEC_COMMON_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_jl_codec_common.a")
 endif()
 option(PHON_OPEN_SBC_MSBC "Use independent open C11 SBC/mSBC codec instead of closed lib_sbc_msbc.a" ON)
 set(PHON_SBC_MSBC_SDK_LIB "")
@@ -277,6 +277,8 @@ option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongsi
 #   and common_util/src/jlfs_ro.c + open_fs_bridge.c:
 #     - lib_sbc_msbc.a (6 members)
 #     - fs.a (3 members: sdfile, sdfile_compact, sdfile_resfile_compact) + cfg_tool.a(protected_flash.c.o)
+#   Replaced in Wave 5 (R3b) by dsp/src/lc3_{tables,common,dec,enc}.c + open_lc3_bridge.c:
+#     - lib_lc3_codec.a (4 members, 12.2 KB) + lib_jl_codec_common.a (63 members, 69.2 KB)
 set(PHON_PRUNED_SDK_LIBS
     "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/system.a"
@@ -287,7 +289,7 @@ set(PHON_PRUNED_SDK_LIBS
     ${PHON_LDAC_SDK_LIB}
     "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_bt_aac_dec_rom_ext.a"
     ${PHON_SBC_MSBC_SDK_LIB}
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_jl_codec_common.a"
+    ${PHON_JL_CODEC_COMMON_SDK_LIB}
     "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/vm.a"
     ${PHON_FS_SDK_LIB}

@@ -309,12 +309,7 @@ static int phon_lea_mic_open_now(uint16_t cis_hdl, uint16_t acl_hdl, uint16_t ma
     const uint16_t frame_smp = (uint16_t)((sr * (uint32_t)dms) / 10000u);
     if (frame_smp == 0u || frame_smp > PHON_LEA_MIC_MAX_FRAME_SMP) { return -22; }
 
-#if defined(PHON_OPEN_LC3_DEC) && PHON_OPEN_LC3_DEC
-    /* Experimental open LC3 decoder omits closed lib_lc3_codec.a (no open encoder yet). */
-    LC3_CODEC_OPS *ops = NULL;
-#else
     LC3_CODEC_OPS *ops = get_lc3_enc_ops();
-#endif
     if (ops == NULL) { return -38; }
 
     phon_lea_mic_ctx_t *ctx = (phon_lea_mic_ctx_t *)zalloc(sizeof(*ctx));
