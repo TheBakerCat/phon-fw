@@ -1365,15 +1365,22 @@ void phon_br50_lea_gatt_register(const uint8_t *user_profile_db)
         battery_service_server_set_battery_value(g_lea_con_handle, g_lea_bat_pct);
     }
 }
+extern void phon_open_lea_register_iso_rx_cb(phon_iso_cb_t cb) __attribute__((weak));
+
 void phon_br50_lea_unicast_init(void)
 {
     if (g_unicast_ready) { return; }
     g_unicast_ready = true;
     (void)le_audio_unicast_sink_init(1u);
-    phon_iso_cb_t *iso_slot = (phon_iso_cb_t *)(uintptr_t)(le_hci_stack + PHON_LE_HCI_STACK_ISO_CB_OFF);
-    if (*iso_slot != phon_lea_cis_iso_packet_handler) {
-        g_sdk_iso_cb = *iso_slot;
-        *iso_slot = phon_lea_cis_iso_packet_handler;
+    if (phon_open_lea_register_iso_rx_cb != NULL) {
+        g_sdk_iso_cb = NULL;
+        phon_open_lea_register_iso_rx_cb(phon_lea_cis_iso_packet_handler);
+    } else {
+        phon_iso_cb_t *iso_slot = (phon_iso_cb_t *)(uintptr_t)(le_hci_stack + PHON_LE_HCI_STACK_ISO_CB_OFF);
+        if (*iso_slot != phon_lea_cis_iso_packet_handler) {
+            g_sdk_iso_cb = *iso_slot;
+            *iso_slot = phon_lea_cis_iso_packet_handler;
+        }
     }
 }
 void phon_br50_lea_poll(void)
