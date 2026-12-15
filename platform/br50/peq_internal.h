@@ -43,6 +43,7 @@ struct phon_peq_state {
     unsigned opening_bank;
     unsigned opening_pass;
     uint32_t rate;
+    uint8_t channels;
     struct phon_peq_config requested;
     struct phon_peq_config staged;
     struct phon_peq_bank bank[PHON_PEQ_BANKS];

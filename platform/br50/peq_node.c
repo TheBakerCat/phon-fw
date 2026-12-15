@@ -111,7 +111,8 @@ void phon_peq_process_frame(struct stream_frame *frame, bool balance,
                            struct phon_peq_job_timing *worker)
 {
     const unsigned frame_bytes = 2u * sizeof(int32_t);
-    if (!g_peq.initialized || frame->bit_wide != DATA_BIT_WIDE_24BIT ||
+    if (!g_peq.initialized || g_peq.channels != 2u ||
+        frame->bit_wide != DATA_BIT_WIDE_24BIT ||
         frame->len > frame->size || frame->offset >= frame->len ||
         frame->offset % frame_bytes != 0u || frame->len % frame_bytes != 0u ||
         ((uintptr_t)frame->data % sizeof(int32_t)) != 0u) {
@@ -288,6 +289,8 @@ static int peq_ioctl(struct stream_iport *iport, int cmd, int arg)
         memset(&g_first_dac_event, 0, sizeof(g_first_dac_event));
 #endif
         g_peq.rate = iport->prev->fmt.sample_rate;
+        g_peq.channels = (uint8_t)(iport->prev->fmt.channel_mode >> 4u);
+        if (g_peq.channels == 0u) { g_peq.channels = 2u; }
         g_peq.active = 0u;
         g_peq.fade = 0u;
         g_peq.prepared = false;
@@ -335,6 +338,6 @@ REGISTER_STREAM_NODE_ADAPTER(phon_peq_node_adapter) = {
     .ioctl = peq_ioctl,
     .release = peq_release,
     .handle_frame = peq_handle_frame,
-    .ability_channel_in = 2,
-    .ability_channel_out = 2,
+    .ability_channel_in = 1 | 2,
+    .ability_channel_out = 1 | 2,
 };

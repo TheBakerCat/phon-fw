@@ -93,7 +93,8 @@ static uint8_t       g_lea_enabled_ase_cnt = 0u;
 static uint32_t g_lea_req_rate = 48000u, g_lea_req_br = 96000u;
 static uint16_t g_lea_req_octets = 120u;
 static uint8_t  g_lea_req_dms = 100u, g_lea_req_ch = 2u;
-static int               g_lea_vol_pct = 75;
+static uint8_t           g_lea_vol_raw = 0xB4u; /* Matches vcs_server initial 180/255 */
+static bool              g_lea_vol_muted = false;
 static volatile uint16_t g_lea_disconn_pending_hdl;
 static uint32_t          g_lea_disconn_deadline_ms;
 static volatile uint8_t  g_lea_acl_evt_req; /* 1=connected, 2=disconnected */
@@ -557,9 +558,9 @@ void le_audio_profile_event_to_user(u16 type, u8 *data, u16 len)
 {
     if (!g_cis_en || data == NULL || len < 3u) { return; }
     if (type == PHON_LEA_VCS_SERVER_VOLUME_STATE) {
-        const int vol_pct = ((int)data[2] * 100 + 127) / 255;
-        g_lea_vol_pct = vol_pct;
-        phon_br50_lea_sync_volume_pct(vol_pct);
+        g_lea_vol_raw   = data[2];
+        g_lea_vol_muted = (len >= 5u && data[4] != 0u);
+        phon_br50_lea_sync_vcs_volume(g_lea_vol_raw, g_lea_vol_muted);
     }
 }
 
@@ -1159,7 +1160,7 @@ int phon_br50_lea_open_sink_stream(bool is_bis, uint32_t sample_rate_hz,
     s->active = true;
     spin_unlock(&s->lock);
     if (!is_bis) {
-        phon_br50_lea_sync_volume_pct(g_lea_vol_pct);
+        phon_br50_lea_sync_vcs_volume(g_lea_vol_raw, g_lea_vol_muted);
     }
     return PHON_OK;
 }

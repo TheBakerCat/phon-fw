@@ -66,10 +66,9 @@ void app_audio_change_volume(u8 state, s16 volume)
     phon_br50_fx_notify_volume_pct(phon_br50_a2dp_get_volume_pct());
 }
 
-static void sync_node_volume(const char *node, u8 state)
+static void set_node_volume_level(const char *node, s16 level, bool apply_duck)
 {
-    s16 level = app_audio_get_volume(state);
-    if (state == APP_AUDIO_STATE_MUSIC) {
+    if (apply_duck && level > 0) {
         uint32_t duck = g_media_duck_pct;
         if (duck > 90u) { duck = 90u; }
         level = (s16)(((int32_t)level * (int32_t)(100u - duck) + 50) / 100);
@@ -81,16 +80,19 @@ static void sync_node_volume(const char *node, u8 state)
     (void)jlstream_set_node_param(NODE_UUID_VOLUME_CTRLER, node, &cfg, sizeof(cfg));
 }
 
+static void sync_node_volume(const char *node, u8 state)
+{
+    set_node_volume_level(node, app_audio_get_volume(state), state == APP_AUDIO_STATE_MUSIC);
+}
+
 void phon_hal_audio_set_media_duck_pct(uint8_t duck_pct)
 {
     if (duck_pct > 90u) { duck_pct = 90u; }
     g_media_duck_pct = duck_pct;
-    static const char *const k_media_nodes[] = {
-        "Vol_BtmMusic", "Vol_LEAudio", "Vol_Auracast", "Vol_PcspkMusic",
-    };
-    for (size_t i = 0u; i < sizeof(k_media_nodes) / sizeof(k_media_nodes[0]); ++i) {
-        sync_node_volume(k_media_nodes[i], APP_AUDIO_STATE_MUSIC);
-    }
+    sync_node_volume("Vol_BtmMusic", APP_AUDIO_STATE_MUSIC);
+    set_node_volume_level("Vol_LEAudio", (s16)g_lea_volume, true);
+    sync_node_volume("Vol_Auracast", APP_AUDIO_STATE_MUSIC);
+    sync_node_volume("Vol_PcspkMusic", APP_AUDIO_STATE_MUSIC);
 }
 
 void phon_br50_a2dp_note_pcm_peak(uint16_t peak_q15)
@@ -139,23 +141,29 @@ void phon_br50_media_sync_node_volume(const char *node, int vol_pct)
     phon_br50_fx_notify_volume_pct(phon_br50_a2dp_get_volume_pct());
 }
 
-/* Isolated LE Audio VCS volume sync: updates Vol_LEAudio without mutating Classic A2DP g_media_volume. */
+/* Isolated LE Audio VCS volume sync: maps raw VCS 0..255 (and mute) identically
+ * to Classic AVRCP 0..127 -> 0..cap without mutating Classic A2DP g_media_volume. */
+void phon_br50_lea_sync_vcs_volume(uint8_t vcs_vol, bool muted)
+{
+    const int cap = g_media_max_volume;
+    s16 lvl = 0;
+    if (!muted && vcs_vol > 0u) {
+        lvl = (s16)(((int)vcs_vol * cap + 127) / 255);
+        if (lvl < 1) { lvl = 1; }
+        if (lvl > cap) { lvl = (s16)cap; }
+    }
+    g_lea_volume = lvl;
+    set_node_volume_level("Vol_LEAudio", lvl, true);
+    const uint8_t vol_pct = muted ? 0u : (uint8_t)(((int)vcs_vol * 100 + 127) / 255);
+    phon_br50_fx_notify_volume_pct(vol_pct);
+}
+
 void phon_br50_lea_sync_volume_pct(int vol_pct)
 {
     if (vol_pct < 0) { vol_pct = 0; }
     if (vol_pct > 100) { vol_pct = 100; }
-    const int cap = g_media_max_volume;
-    s16 lvl = (s16)((vol_pct * cap + 50) / 100);
-    g_lea_volume = lvl;
-    uint32_t duck = g_media_duck_pct;
-    if (duck > 90u) { duck = 90u; }
-    lvl = (s16)(((int32_t)lvl * (int32_t)(100u - duck) + 50) / 100);
-    struct volume_cfg cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.bypass = VOLUME_NODE_CMD_SET_VOL;
-    cfg.cur_vol = lvl;
-    (void)jlstream_set_node_param(NODE_UUID_VOLUME_CTRLER, "Vol_LEAudio", &cfg, sizeof(cfg));
-    phon_br50_fx_notify_volume_pct((uint8_t)vol_pct);
+    const uint8_t vcs_vol = (uint8_t)((vol_pct * 255 + 50) / 100);
+    phon_br50_lea_sync_vcs_volume(vcs_vol, vol_pct == 0);
 }
 
 void phon_br50_hfp_sync_volume(void)
@@ -191,7 +199,13 @@ void phon_br50_a2dp_phone_volume(uint32_t volume, bool stream_open)
 {
     if (volume <= PHON_AVRCP_VOLUME_MAX) {
         const uint32_t cap = (uint32_t)g_media_max_volume;
-        a2dp_set_volume((s16)(((volume + 1u) * cap) / PHON_AVRCP_VOLUME_MAX), stream_open);
+        uint32_t lvl = 0u;
+        if (volume > 0u) {
+            lvl = (volume * cap + (PHON_AVRCP_VOLUME_MAX / 2u)) / PHON_AVRCP_VOLUME_MAX;
+            if (lvl < 1u) { lvl = 1u; }
+            if (lvl > cap) { lvl = cap; }
+        }
+        a2dp_set_volume((s16)lvl, stream_open);
     }
 }
 

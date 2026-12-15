@@ -41,6 +41,7 @@ void phon_br50_a2dp_step_volume(bool increase, bool stream_open);
 void phon_br50_a2dp_sync_volume(void);
 void phon_br50_media_sync_node_volume(const char *node, int vol_pct);
 void phon_br50_lea_sync_volume_pct(int vol_pct);
+void phon_br50_lea_sync_vcs_volume(uint8_t vcs_vol, bool muted);
 uint8_t phon_br50_a2dp_get_volume_pct(void);
 void phon_br50_a2dp_note_pcm_peak(uint16_t peak_q15);
 void phon_br50_hfp_set_level(uint32_t level, bool stream_open);

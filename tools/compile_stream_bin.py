@@ -350,15 +350,14 @@ def define_s40_graph() -> Tuple[
 
     # 3. Pipeline 0x99AA: 24-Bit LE Audio Unicast CIS ("LE_Audio_Media") & Auracast BIS ("LE_Audio_Sink0")
     edges_le_audio: List[Edge] = [
-        # Unicast 2-CIS LC3 Sink
+        # Unicast 2-CIS LC3 Sink (shares 24-bit S40 PEQ + FX parity with A2DP/UAC)
         (NODE_UUID_LE_AUDIO_SINK, 1, 0, NODE_UUID_DECODER, 40, 0),
         (NODE_UUID_DECODER, 40, 0, NODE_UUID_PLC, 20, 0),
         (NODE_UUID_PLC, 20, 0, NODE_UUID_BT_AUDIO_SYNC, 30, 0),
         (NODE_UUID_BT_AUDIO_SYNC, 30, 0, NODE_UUID_VOLUME_CTRLER, 50, 0),
         (NODE_UUID_VOLUME_CTRLER, 50, 0, NODE_UUID_CONVERT, 10, 0),
-        (NODE_UUID_CONVERT, 10, 1, NODE_UUID_EQ, 50, 0),              # LeaTargetEq
-        (NODE_UUID_EQ, 50, 0, NODE_UUID_EQ, 51, 0),                   # LeaUserPEQ
-        (NODE_UUID_EQ, 51, 0, NODE_UUID_LIMITER, 13, 0),              # LeaLimiter (32-bit)
+        (NODE_UUID_CONVERT, 10, 1, NODE_UUID_S40_PEQ, 49, 0),          # LeaMusicEq
+        (NODE_UUID_S40_PEQ, 49, 0, NODE_UUID_LIMITER, 13, 0),          # LeaLimiter (32-bit)
         (NODE_UUID_LIMITER, 13, 0, NODE_UUID_BIT_WIDTH_CONVERT, 30, 0),
         (NODE_UUID_BIT_WIDTH_CONVERT, 30, 1, NODE_UUID_DAC, 32, 0),
 
@@ -368,9 +367,8 @@ def define_s40_graph() -> Tuple[
         (NODE_UUID_PLC, 21, 0, NODE_UUID_BT_AUDIO_SYNC, 31, 0),
         (NODE_UUID_BT_AUDIO_SYNC, 31, 0, NODE_UUID_VOLUME_CTRLER, 51, 0),
         (NODE_UUID_VOLUME_CTRLER, 51, 0, NODE_UUID_CONVERT, 11, 0),
-        (NODE_UUID_CONVERT, 11, 1, NODE_UUID_EQ, 52, 0),              # BisTargetEq
-        (NODE_UUID_EQ, 52, 0, NODE_UUID_EQ, 53, 0),                   # BisUserPEQ
-        (NODE_UUID_EQ, 53, 0, NODE_UUID_LIMITER, 14, 0),              # BisLimiter (32-bit)
+        (NODE_UUID_CONVERT, 11, 1, NODE_UUID_S40_PEQ, 50, 0),          # BisMusicEq
+        (NODE_UUID_S40_PEQ, 50, 0, NODE_UUID_LIMITER, 14, 0),          # BisLimiter (32-bit)
         (NODE_UUID_LIMITER, 14, 0, NODE_UUID_BIT_WIDTH_CONVERT, 31, 0),
         (NODE_UUID_BIT_WIDTH_CONVERT, 31, 1, NODE_UUID_DAC, 33, 0),
     ]
@@ -454,16 +452,14 @@ def define_s40_graph() -> Tuple[
         NamedNode(NODE_UUID_LE_AUDIO_SINK, 1, "LE_Audio_Media", CFG_TYPE_FORM, "arg0", BLOB_LEA_SINK),
         NamedNode(NODE_UUID_BT_AUDIO_SYNC, 30, "Sync_LEAudio", CFG_TYPE_FORM, "arg0", BLOB_BT_SYNC),
         NamedNode(NODE_UUID_VOLUME_CTRLER, 50, "Vol_LEAudio", CFG_TYPE_FORM, "arg0", BLOB_VOL_MEDIA),
-        NamedNode(NODE_UUID_EQ, 50, "LeaTargetEq", CFG_TYPE_EQ, "NARMAL", target_eq_blob),
-        NamedNode(NODE_UUID_EQ, 51, "LeaUserPEQ", CFG_TYPE_EQ, "custom", user_peq_blob),
+        NamedNode(NODE_UUID_S40_PEQ, 49, "LeaMusicEq"),
         NamedNode(NODE_UUID_LIMITER, 13, "LeaLimiter", CFG_TYPE_FORM, "arg0", limiter_blob),
         NamedNode(NODE_UUID_DAC, 32, "DAC4", CFG_TYPE_FORM, "arg0", BLOB_DAC_LR),
 
         NamedNode(NODE_UUID_LE_AUDIO_SINK, 2, "LE_Audio_Sink0", CFG_TYPE_FORM, "arg0", BLOB_LEA_SINK),
         NamedNode(NODE_UUID_BT_AUDIO_SYNC, 31, "Sync_Auracast", CFG_TYPE_FORM, "arg0", BLOB_BT_SYNC),
         NamedNode(NODE_UUID_VOLUME_CTRLER, 51, "Vol_Auracast", CFG_TYPE_FORM, "arg0", BLOB_VOL_MEDIA),
-        NamedNode(NODE_UUID_EQ, 52, "BisTargetEq", CFG_TYPE_EQ, "NARMAL", target_eq_blob),
-        NamedNode(NODE_UUID_EQ, 53, "BisUserPEQ", CFG_TYPE_EQ, "custom", user_peq_blob),
+        NamedNode(NODE_UUID_S40_PEQ, 50, "BisMusicEq"),
         NamedNode(NODE_UUID_LIMITER, 14, "BisLimiter", CFG_TYPE_FORM, "arg0", limiter_blob),
         NamedNode(NODE_UUID_DAC, 33, "DAC5", CFG_TYPE_FORM, "arg0", BLOB_DAC_LR),
 
@@ -505,12 +501,10 @@ def define_s40_graph() -> Tuple[
         (NODE_UUID_S40_PEQ, 48, 1, 1),
         (NODE_UUID_LIMITER, 12, 1, 1),
 
-        # LE Audio CIS & Auracast BIS 32-bit DSP chains
-        (NODE_UUID_EQ, 50, 1, 1),
-        (NODE_UUID_EQ, 51, 1, 1),
+        # LE Audio CIS & Auracast BIS 32-bit DSP chains (unified S40 PEQ + Limiter)
+        (NODE_UUID_S40_PEQ, 49, 1, 1),
         (NODE_UUID_LIMITER, 13, 1, 1),
-        (NODE_UUID_EQ, 52, 1, 1),
-        (NODE_UUID_EQ, 53, 1, 1),
+        (NODE_UUID_S40_PEQ, 50, 1, 1),
         (NODE_UUID_LIMITER, 14, 1, 1),
     ]
 
@@ -783,11 +777,13 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
 
     if (NODE_UUID_EQ, 46) in port_map or (NODE_UUID_EQ, 46) in nodes_by_key:
         raise AssertionError("Separate TargetEq[46] remains in the shared media graph")
-    for eq_sub in (50, 51, 52, 53):
-        if port_map.get((NODE_UUID_EQ, eq_sub)) != (1, 1):
-            raise AssertionError(f"EQ[{eq_sub}] must have 32b->32b port width (1, 1)")
-    if port_map.get((NODE_UUID_S40_PEQ, 48)) != (1, 1):
-        raise AssertionError("S40 PEQ[48] must have 32b->32b port width (1, 1)")
+    for peq_sub in (48, 49, 50):
+        if port_map.get((NODE_UUID_S40_PEQ, peq_sub)) != (1, 1):
+            raise AssertionError(f"S40 PEQ[{peq_sub}] must have 32b->32b port width (1, 1)")
+    lea_edges = pipelines_parsed[PIPELINE_LE_AUDIO]
+    if (NODE_UUID_CONVERT, 10, 1, NODE_UUID_S40_PEQ, 49, 0) not in lea_edges or \
+            (NODE_UUID_CONVERT, 11, 1, NODE_UUID_S40_PEQ, 50, 0) not in lea_edges:
+        raise AssertionError("LE Audio/Auracast must route through S40 PEQ[49/50]")
 
     # 5. Parse Chunk 5 (Directory, _JBHash integrity, Limiter 60B struct, S40 TargetEq curve)
     p5 = chunks[5]
@@ -796,7 +792,6 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
         raise AssertionError(f"Unexpected Chunk 5 node_file_head version 0x{ver:04X}")
 
     off = 16
-    found_target_eq = set()
     found_limiter = False
     cfg_count = 0
     while off < len(p5):
@@ -818,10 +813,6 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
                     f"_JBHash mismatch for {expected_name!r}: got 0x{nhash:04X}, expected 0x{jbhash16(expected_name):04X}"
                 )
         blob = p5[doff : doff + dsize]
-        if uuid == NODE_UUID_EQ and subid in (50, 52):
-            if blob != build_s40_factory_target_eq_blob():
-                raise AssertionError(f"TargetEq[{subid}] curve mismatch")
-            found_target_eq.add(subid)
         if (uuid, subid) == (NODE_UUID_LIMITER, 12):
             if dsize != 60:
                 raise AssertionError(f"LIMITER[12] blob must be 60 bytes, got {dsize}")
@@ -832,8 +823,8 @@ def verify_stream_bin_bytes(data: bytes, expected_deterministic: bytes | None = 
         cfg_count += 1
         off += 32
 
-    if found_target_eq != {50, 52} or not found_limiter:
-        raise AssertionError("Missing LE Audio/LE Broadcast TargetEq or MusicLimiter[12] parameters")
+    if not found_limiter:
+        raise AssertionError("Missing MusicLimiter[12] parameters")
 
     # 6. Verify Chunk 7 (UAC bridge) & Chunk 8 (24-bit Hi-Res flags)
     p7 = chunks[7]
