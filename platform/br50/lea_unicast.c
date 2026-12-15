@@ -702,7 +702,8 @@ static void phon_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 s
              * SDK did not already claim this cis_hdl (Sink-only media CISes). */
             u16 src_acl = 0u;
             u8 src_ase = 0u;
-            if (get_source_ase_id_by_cis_handle(cis_hdl, &src_acl, &src_ase) <= 0) {
+            if (get_source_ase_id_by_cis_handle(cis_hdl, &src_acl, &src_ase) <= 0 ||
+                !phon_lea_source_ase_is_active(acl_hdl)) {
                 uint8_t *slot = g_cis_accept_buf[g_cis_accept_idx++ & 3u];
                 slot[0] = packet[5];
                 slot[1] = packet[6];
