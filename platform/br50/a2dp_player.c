@@ -56,12 +56,12 @@ void phon_br50_a2dp_init(void)
     phon_br50_a2dp_volume_init();
 }
 
-static void a2dp_release_graph(void)
+static void a2dp_release_graph(bool fast_stop)
 {
     ++g_a2dp.generation;
     if (g_a2dp.stream != NULL) {
         if (g_a2dp.started || g_a2dp.waiting_start) {
-            jlstream_stop(g_a2dp.stream, g_a2dp.started ? 100u : 0u);
+            jlstream_stop(g_a2dp.stream, (!fast_stop && g_a2dp.started) ? 100u : 0u);
         }
         phon_peq_worker_unbind(g_a2dp.stream);
 #ifdef PHON_AUDIO_TRACE
@@ -84,12 +84,14 @@ static void a2dp_close(const char *reason)
     const bool switching_away = (reason != NULL &&
                                  (strcmp(reason, "new_peer") == 0 ||
                                   strcmp(reason, "call") == 0 ||
-                                  strcmp(reason, "fit") == 0));
+                                  strcmp(reason, "fit") == 0 ||
+                                  strcmp(reason, "uac") == 0 ||
+                                  strcmp(reason, "lea") == 0));
     g_a2dp.requested = false;
     if (switching_away) {
         a2dp_media_mute(g_a2dp.peer);
     }
-    a2dp_release_graph();
+    a2dp_release_graph(switching_away);
     a2dp_media_close(g_a2dp.peer);
     if (switching_away) {
         a2dp_media_mute(g_a2dp.peer);
@@ -139,7 +141,7 @@ static void a2dp_try_start(void)
                                              (int)(uintptr_t)g_a2dp.peer);
         if (bind != 0) {
             phon_log("[PHON:A2DP bind=%d]\n", bind);
-            a2dp_release_graph();
+            a2dp_release_graph(true);
             a2dp_retry();
             return;
         }
@@ -182,6 +184,7 @@ static void a2dp_start(const uint8_t peer[6])
     g_a2dp.attempts = 0u;
     phon_br50_a2dp_phone_volume((uint32_t)bt_get_music_volume(g_a2dp.peer), false);
     clock_alloc("a2dp", 48000000u);
+    phon_br50_bt_drain_muted_a2dp_peers(g_a2dp.peer);
     a2dp_try_start();
 }
 
@@ -356,7 +359,7 @@ void phon_br50_a2dp_handle_message(const int *message)
         } else if (g_a2dp.started) {
             a2dp_close("graph");
         } else {
-            a2dp_release_graph();
+            a2dp_release_graph(true);
             a2dp_retry();
         }
         break;
@@ -382,7 +385,7 @@ void phon_br50_a2dp_poll(uint32_t now_ms)
     if (drops != 0u) { phon_log("[PHON:A2DP dropped_events=%u]\n", drops); }
     if ((g_a2dp.requested || g_a2dp.held_for_call || g_a2dp.held_for_fit ||
          g_a2dp.held_for_uac || g_a2dp.held_for_lea) &&
-        (now_ms - s_last_bg_drain_ms) >= 40u) {
+        (now_ms - s_last_bg_drain_ms) >= 10u) {
         s_last_bg_drain_ms = now_ms;
         phon_br50_bt_drain_muted_a2dp_peers(g_a2dp.requested ? g_a2dp.peer : NULL);
     }
@@ -393,7 +396,7 @@ void phon_br50_a2dp_poll(uint32_t now_ms)
             return;
         }
         phon_log("[PHON:A2DP start_timeout]\n");
-        a2dp_release_graph();
+        a2dp_release_graph(true);
         a2dp_retry();
     } else if (g_a2dp.attempts < PHON_A2DP_ATTEMPTS) {
         a2dp_try_start();

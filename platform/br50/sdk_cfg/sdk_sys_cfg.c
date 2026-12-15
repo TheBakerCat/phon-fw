@@ -127,7 +127,7 @@ const struct task_info task_info_table[] = {
     {"jlstream",    3, 0,  768, 128},
     {"jlstream_0",  5, 1,  768,   0},
     {"phon_peq",     3, 1, 1024,   0},
-    {"phon_cue",     4, 1, 1024,   0},
+    {"phon_cue",     4, 1,  512,   0},
     {"phon_mic",     4, 1,  768,   0},
     {"jlstream_1",  5, 1,  768,   0},
     {"jlstream_2",  5, 1,  768,   0},

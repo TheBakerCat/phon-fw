@@ -1728,9 +1728,9 @@ static int ldac_decoder_input(void *_ldac, u32 addr, void *buf, int len, u8 type
 
     ldac->frame_num = 0u;
     ldac->frame_len = 0u;
-    if (ldac->lib_type == 0u && ldac->jl_lib_offset != 0u) {
-        if ((u32)frame->offset + (u32)ldac->jl_lib_offset <= (u32)frame->len) {
-            frame->offset = (u16)(frame->offset + (u16)ldac->jl_lib_offset);
+    if (ldac->lib_type == 0u && ldac->jl_lib_offset != 0u && frame->offset == 0u) {
+        if ((u32)ldac->jl_lib_offset <= (u32)frame->len) {
+            frame->offset = (u16)ldac->jl_lib_offset;
         }
     }
     const u16 avail = (frame->len > frame->offset)
