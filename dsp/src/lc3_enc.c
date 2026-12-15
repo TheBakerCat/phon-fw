@@ -449,9 +449,11 @@ static PHON_LC3_NOINLINE void lc3_sns_encode(uint8_t sr_idx, uint16_t nb, uint8_
         3.0f / 12.0f, 2.0f / 12.0f, 1.0f / 12.0f
     };
 
-    /* Reuse common.td_buf (960 floats, free after MDCT) to keep stack <= 160 B */
-    float *e64 = sc->common.td_buf;
-    float *ep  = sc->common.td_buf + 64u;
+    /* Reuse common.u_work.td_buf (960 floats, free after MDCT) to keep stack <= 160 B */
+    float *e64        = sc->common.u_work.td_buf;
+    float *ep         = sc->common.u_work.td_buf + 64u;
+    float *sns_target = sc->common.u_work.td_buf + 128u;
+    float *sns_rot    = sc->common.u_work.td_buf + 144u;
     if (nb < 64u) {
         const uint16_t n2 = (uint16_t)(64u - nb); /* 4 for 7.5 ms 8 kHz */
         for (uint16_t i = 0u; i < n2; ++i) {
@@ -509,26 +511,26 @@ static PHON_LC3_NOINLINE void lc3_sns_encode(uint8_t sr_idx, uint16_t nb, uint8_
     mean16 *= (1.0f / 16.0f);
 
     for (uint8_t n = 0u; n < 16u; ++n) {
-        sc->sns_target[n] = 0.85f * (e16[n] - mean16);
+        sns_target[n] = 0.85f * (e16[n] - mean16);
     }
 
     if (f_att != 0u) {
         float sm[16];
-        sm[0]  = (sc->sns_target[0] + sc->sns_target[1] + sc->sns_target[2]) * (1.0f / 3.0f);
-        sm[1]  = (sc->sns_target[0] + sc->sns_target[1] + sc->sns_target[2] + sc->sns_target[3]) * 0.25f;
+        sm[0]  = (sns_target[0] + sns_target[1] + sns_target[2]) * (1.0f / 3.0f);
+        sm[1]  = (sns_target[0] + sns_target[1] + sns_target[2] + sns_target[3]) * 0.25f;
         for (uint8_t n = 2u; n <= 13u; ++n) {
-            sm[n] = (sc->sns_target[n - 2u] + sc->sns_target[n - 1u] + sc->sns_target[n] +
-                     sc->sns_target[n + 1u] + sc->sns_target[n + 2u]) * 0.2f;
+            sm[n] = (sns_target[n - 2u] + sns_target[n - 1u] + sns_target[n] +
+                     sns_target[n + 1u] + sns_target[n + 2u]) * 0.2f;
         }
-        sm[14] = (sc->sns_target[12] + sc->sns_target[13] + sc->sns_target[14] + sc->sns_target[15]) * 0.25f;
-        sm[15] = (sc->sns_target[13] + sc->sns_target[14] + sc->sns_target[15]) * (1.0f / 3.0f);
+        sm[14] = (sns_target[12] + sns_target[13] + sns_target[14] + sns_target[15]) * 0.25f;
+        sm[15] = (sns_target[13] + sns_target[14] + sns_target[15]) * (1.0f / 3.0f);
         float sm_mean = 0.0f;
         for (uint8_t n = 0u; n < 16u; ++n) {
             sm_mean += sm[n];
         }
         sm_mean *= (1.0f / 16.0f);
         for (uint8_t n = 0u; n < 16u; ++n) {
-            sc->sns_target[n] = 0.5f * (sm[n] - sm_mean);
+            sns_target[n] = 0.5f * (sm[n] - sm_mean);
         }
     }
 
@@ -538,8 +540,8 @@ static PHON_LC3_NOINLINE void lc3_sns_encode(uint8_t sr_idx, uint16_t nb, uint8_
     for (uint8_t c = 0u; c < 32u; ++c) {
         float el = 0.0f, eh = 0.0f;
         for (uint8_t i = 0u; i < 8u; ++i) {
-            const float dl = sc->sns_target[i] - phon_lc3_sns_lfcb[c][i];
-            const float dh = sc->sns_target[8u + i] - phon_lc3_sns_hfcb[c][i];
+            const float dl = sns_target[i] - phon_lc3_sns_lfcb[c][i];
+            const float dh = sns_target[8u + i] - phon_lc3_sns_hfcb[c][i];
             el += dl * dl;
             eh += dh * dh;
         }
@@ -549,34 +551,34 @@ static PHON_LC3_NOINLINE void lc3_sns_encode(uint8_t sr_idx, uint16_t nb, uint8_
 
     float r1[16];
     for (uint8_t i = 0u; i < 8u; ++i) {
-        r1[i]      = sc->sns_target[i]      - phon_lc3_sns_lfcb[best_lf][i];
-        r1[8u + i] = sc->sns_target[8u + i] - phon_lc3_sns_hfcb[best_hf][i];
+        r1[i]      = sns_target[i]      - phon_lc3_sns_lfcb[best_lf][i];
+        r1[8u + i] = sns_target[8u + i] - phon_lc3_sns_hfcb[best_hf][i];
     }
 
     /* Stage 2: 16-pt DCT-II + PVQ search over 4 shapes */
-    phon_lc3_dct16_fwd(r1, sc->sns_rot);
+    phon_lc3_dct16_fwd(r1, sns_rot);
 
     int16_t y_reg_a[10], y_near[16], y_far[16];
     float xy_ra = 0.0f, yy_ra = 0.0f;
     float xy_n  = 0.0f, yy_n  = 0.0f;
     float xy_f  = 0.0f, yy_f  = 0.0f;
 
-    lc3_pvq_search(sc->sns_rot, 10u, 10u, y_reg_a, &xy_ra, &yy_ra);
-    lc3_pvq_search(sc->sns_rot, 16u, 8u,  y_near,  &xy_n,  &yy_n);
-    lc3_pvq_search(sc->sns_rot, 16u, 6u,  y_far,   &xy_f,  &yy_f);
+    lc3_pvq_search(sns_rot, 10u, 10u, y_reg_a, &xy_ra, &yy_ra);
+    lc3_pvq_search(sns_rot, 16u, 8u,  y_near,  &xy_n,  &yy_n);
+    lc3_pvq_search(sns_rot, 16u, 6u,  y_far,   &xy_f,  &yy_f);
 
     /* Shape 0 set B: N=6, K=1 on sns_rot[10..15] */
     uint8_t best_b = 0u;
     float best_b_abs = -1.0f;
     for (uint8_t i = 0u; i < 6u; ++i) {
-        const float av = lc3_fabsf(sc->sns_rot[10u + i]);
+        const float av = lc3_fabsf(sns_rot[10u + i]);
         if (av > best_b_abs) {
             best_b_abs = av;
             best_b = i;
         }
     }
     int16_t y_reg_b[6] = { 0, 0, 0, 0, 0, 0 };
-    y_reg_b[best_b] = (sc->sns_rot[10u + best_b] < 0.0f) ? -1 : 1;
+    y_reg_b[best_b] = (sns_rot[10u + best_b] < 0.0f) ? -1 : 1;
 
     const float corr[4] = {
         (xy_ra + best_b_abs) / phon_dsp_sqrtf(yy_ra + 1.0f),
@@ -647,9 +649,9 @@ static PHON_LC3_NOINLINE uint32_t lc3_tns_encode(float *spec, uint8_t dms_idx, u
         uint16_t sub_start[3], sub_stop[3];
         phon_lc3_tns_subbands(dms_idx, p_bw, f, sub_start, sub_stop);
 
-        float *r  = sc->common.td_buf;
-        float *a  = sc->common.td_buf + 16u;
-        float *an = sc->common.td_buf + 32u;
+        float *r  = sc->common.u_work.td_buf;
+        float *a  = sc->common.u_work.td_buf + 16u;
+        float *an = sc->common.u_work.td_buf + 32u;
         memset(r, 0, 9u * sizeof(float));
         for (uint8_t s = 0u; s < 3u; ++s) {
             float e0 = 0.0f;
@@ -720,7 +722,7 @@ static PHON_LC3_NOINLINE uint32_t lc3_tns_encode(float *spec, uint8_t dms_idx, u
         }
 
         /* Step-down LPC -> reflection coefficients */
-        float *rc_f = sc->common.td_buf + 48u;
+        float *rc_f = sc->common.u_work.td_buf + 48u;
         memset(rc_f, 0, 8u * sizeof(float));
         for (int k = 8; k >= 1; --k) {
             const float rk = a[k];
@@ -1129,10 +1131,14 @@ static PHON_LC3_NOINLINE int32_t lc3_pack_frame(uint8_t *out, uint16_t nbytes,
     uint32_t c_ctx = 0u;
     uint32_t nlsbs = 0u;
 
+    const int32_t *qspec   = sc->common.u_pcm.qspec;
+    uint8_t       *lsb_out = sc->common.u_work.enc_bits.lsb_bits;
+    const uint8_t *res_in  = sc->common.u_work.enc_bits.res_bits;
+
     for (uint16_t k = 0u; k < lastnz_trunc; k = (uint16_t)(k + 2u)) {
         const uint32_t t_base = c_ctx + rate_flag + ((k > half_ne) ? 256u : 0u);
-        const int32_t qa = sc->common.qspec[k];
-        const int32_t qb = sc->common.qspec[k + 1u];
+        const int32_t qa = qspec[k];
+        const int32_t qb = qspec[k + 1u];
         uint32_t a = (uint32_t)((qa < 0) ? -qa : qa);
         uint32_t b = (uint32_t)((qb < 0) ? -qb : qb);
         uint32_t lev = 0u;
@@ -1164,13 +1170,13 @@ static PHON_LC3_NOINLINE int32_t lc3_pack_frame(uint8_t *out, uint16_t nbytes,
         if (lsb_mode != 0u && lev > 0u) {
             a_lsb >>= 1u;
             b_lsb >>= 1u;
-            sc->lsb_bits[nlsbs++] = lsb0;
+            lsb_out[nlsbs++] = lsb0;
             if (a_lsb == 0u && qa != 0) {
-                sc->lsb_bits[nlsbs++] = (qa < 0) ? 1u : 0u;
+                lsb_out[nlsbs++] = (qa < 0) ? 1u : 0u;
             }
-            sc->lsb_bits[nlsbs++] = lsb1;
+            lsb_out[nlsbs++] = lsb1;
             if (b_lsb == 0u && qb != 0) {
-                sc->lsb_bits[nlsbs++] = (qb < 0) ? 1u : 0u;
+                lsb_out[nlsbs++] = (qb < 0) ? 1u : 0u;
             }
         }
         if (a_lsb > 0u) {
@@ -1195,12 +1201,12 @@ static PHON_LC3_NOINLINE int32_t lc3_pack_frame(uint8_t *out, uint16_t nbytes,
     if (lsb_mode == 0u) {
         const uint32_t lim = ((uint32_t)nbits_rem < nbits_res) ? (uint32_t)nbits_rem : nbits_res;
         for (uint32_t k = 0u; k < lim; ++k) {
-            side_wr_bit(&wr, sc->res_bits[k]);
+            side_wr_bit(&wr, res_in[k]);
         }
     } else {
         const uint32_t lim = ((uint32_t)nbits_rem < nlsbs) ? (uint32_t)nbits_rem : nlsbs;
         for (uint32_t k = 0u; k < lim; ++k) {
-            side_wr_bit(&wr, sc->lsb_bits[k]);
+            side_wr_bit(&wr, lsb_out[k]);
         }
     }
 
@@ -1220,12 +1226,16 @@ static PHON_LC3_NOINLINE void lc3_encode_channel(phon_lc3_enc_t *enc, uint8_t ch
     const uint16_t nbytes = enc->frame_bytes;
     const uint32_t nbits  = (uint32_t)nbytes * 8u;
 
-    /* 1. Asymmetric MDCT (use 480-float ltpf_tmp for full N output, copy NE bins) */
-    phon_lc3_mdct_block(in_pcm, enc->dms_idx, enc->sr_idx,
-                        ch->mdct_mem, sc->common.ltpf_tmp, &sc->common);
-    memcpy(sc->orig_spec, sc->common.ltpf_tmp, (size_t)ne * sizeof(float));
+    /* 1. Time-domain attack detector (reads u_pcm.pcm_f before MDCT overwrites it) */
+    const uint8_t f_att = lc3_detect_attack(ch, enc->dms_idx, enc->sr_idx, nbytes, in_pcm);
 
-    /* 2. Band energies */
+    /* 2. Asymmetric MDCT in-place in u_pcm.pcm_f (N bins) -> copy NE bins to spec */
+    phon_lc3_mdct_block(in_pcm, enc->dms_idx, enc->sr_idx,
+                        ch->mdct_mem, sc->common.u_pcm.pcm_f, &sc->common);
+    memcpy(sc->common.spec, sc->common.u_pcm.pcm_f, (size_t)ne * sizeof(float));
+
+    /* 3. Band energies (stored in u_pcm.pcm_f[0..63]) + Bandwidth detection */
+    float *band_en = sc->common.u_pcm.pcm_f;
     const uint16_t *offs = phon_lc3_band_offsets[enc->dms_idx][enc->sr_idx];
     for (uint16_t b = 0u; b < nb; ++b) {
         const uint16_t b0 = offs[b];
@@ -1233,23 +1243,21 @@ static PHON_LC3_NOINLINE void lc3_encode_channel(phon_lc3_enc_t *enc, uint8_t ch
         if (b1 > ne) { b1 = ne; }
         float sum = 0.0f;
         for (uint16_t k = b0; k < b1; ++k) {
-            sum += sc->orig_spec[k] * sc->orig_spec[k];
+            sum += sc->common.spec[k] * sc->common.spec[k];
         }
         const uint16_t bw = (b1 > b0) ? (uint16_t)(b1 - b0) : 1u;
-        sc->band_en[b] = sum / (float)bw;
+        band_en[b] = sum / (float)bw;
     }
 
-    /* 3. Bandwidth & Attack detection */
-    const uint8_t p_bw  = lc3_detect_bandwidth(enc->dms_idx, enc->sr_idx, sc->band_en);
-    const uint8_t f_att = lc3_detect_attack(ch, enc->dms_idx, enc->sr_idx, nbytes, in_pcm);
+    const uint8_t p_bw = lc3_detect_bandwidth(enc->dms_idx, enc->sr_idx, band_en);
 
-    /* 4. SNS analysis, 2-stage VQ, and inverse shaping */
+    /* 4. SNS analysis, 2-stage VQ, and in-place inverse shaping */
     lc3_sns_params_t sns;
-    lc3_sns_encode(enc->sr_idx, nb, f_att, sc->band_en, sc, &sns);
+    lc3_sns_encode(enc->sr_idx, nb, f_att, band_en, sc, &sns);
     phon_lc3_sns_reconstruct_16(sns.ind_lf, sns.ind_hf, sns.shape_j, sns.gain_i,
                                 sns.ls_a, sns.idx_a, sns.ls_b, (int32_t)sns.idx_b,
-                                sc->sns_q);
-    phon_lc3_sns_interpolate_scf(sc->sns_q, nb, true, sc->common.scf);
+                                sc->common.sns_scf);
+    phon_lc3_sns_interpolate_scf(sc->common.sns_scf, nb, true, sc->common.scf);
 
     for (uint16_t b = 0u; b < nb; ++b) {
         const uint16_t b0 = offs[b];
@@ -1257,7 +1265,7 @@ static PHON_LC3_NOINLINE void lc3_encode_channel(phon_lc3_enc_t *enc, uint8_t ch
         if (b1 > ne) { b1 = ne; }
         const float g_inv = sc->common.scf[b];
         for (uint16_t k = b0; k < b1; ++k) {
-            sc->common.spec[k] = sc->orig_spec[k] * g_inv;
+            sc->common.spec[k] *= g_inv;
         }
     }
 
@@ -1272,7 +1280,7 @@ static PHON_LC3_NOINLINE void lc3_encode_channel(phon_lc3_enc_t *enc, uint8_t ch
     const int32_t nbits_budget = (int32_t)nbits -
         (int32_t)(nbits_bw + nbits_tns + 1u + 38u + 8u + 3u + nbits_ari_hdr);
 
-    /* 7. First global gain estimation & quantization */
+    /* 7. First global gain estimation & quantization (qspec lives in u_pcm.qspec) */
     const int32_t gg_off     = phon_lc3_gg_off(nbits, enc->sr_idx);
     const uint32_t rate_flag = phon_lc3_rate_flag(nbits, enc->sr_idx);
     const uint8_t mode_flag  = phon_lc3_mode_flag(nbits, enc->sr_idx);
@@ -1283,15 +1291,16 @@ static PHON_LC3_NOINLINE void lc3_encode_channel(phon_lc3_enc_t *enc, uint8_t ch
     int32_t gg_min = 0;
     bool zero_est = false;
     int32_t gg_ind = lc3_estimate_gg_ind(sc->common.spec, ne, gg_off, nbits_est,
-                                         sc->common.td_buf, &gg_min, &zero_est);
+                                         sc->common.u_work.td_buf, &gg_min, &zero_est);
 
+    int32_t *qspec = sc->common.u_pcm.qspec;
     float gg     = phon_lc3_pow10f((float)(gg_ind + gg_off) * (1.0f / 28.0f));
     float inv_gg = 1.0f / gg;
-    lc3_quantize_spec(sc->common.spec, ne, inv_gg, sc->common.qspec);
+    lc3_quantize_spec(sc->common.spec, ne, inv_gg, qspec);
 
     uint16_t lastnz = 2u, lastnz_trunc = 2u;
     int32_t nbits_spec = 0, nbits_trunc = 0;
-    lc3_count_spec_bits(sc->common.qspec, ne, rate_flag, mode_flag, nbits_budget,
+    lc3_count_spec_bits(qspec, ne, rate_flag, mode_flag, nbits_budget,
                         &lastnz, &lastnz_trunc, &nbits_spec, &nbits_trunc);
 
     /* Update smooth bit-offset tracker using pre-requantization stats (§5.3.11.3 eq. 102) */
@@ -1319,31 +1328,32 @@ static PHON_LC3_NOINLINE void lc3_encode_channel(phon_lc3_enc_t *enc, uint8_t ch
 
         gg     = phon_lc3_pow10f((float)(gg_ind + gg_off) * (1.0f / 28.0f));
         inv_gg = 1.0f / gg;
-        lc3_quantize_spec(sc->common.spec, ne, inv_gg, sc->common.qspec);
-        lc3_count_spec_bits(sc->common.qspec, ne, rate_flag, mode_flag, nbits_budget,
+        lc3_quantize_spec(sc->common.spec, ne, inv_gg, qspec);
+        lc3_count_spec_bits(qspec, ne, rate_flag, mode_flag, nbits_budget,
                             &lastnz, &lastnz_trunc, &nbits_spec, &nbits_trunc);
     }
 
     for (uint16_t k = lastnz_trunc; k < ne; ++k) {
-        sc->common.qspec[k] = 0;
+        qspec[k] = 0;
     }
     const uint8_t lsb_mode = (mode_flag != 0u && nbits_spec > nbits_budget) ? 1u : 0u;
 
     /* 9. Residual coding (§5.3.12) */
+    uint8_t *res_bits = sc->common.u_work.enc_bits.res_bits;
     uint32_t nbits_res = 0u;
     if (lsb_mode == 0u) {
         const int32_t res_max = (nbits_budget - nbits_trunc) + 4;
         const uint32_t lim = (res_max > 0) ? (uint32_t)res_max : 0u;
         for (uint16_t k = 0u; k < ne && nbits_res < lim; ++k) {
-            const int32_t q = sc->common.qspec[k];
+            const int32_t q = qspec[k];
             if (q != 0) {
-                sc->res_bits[nbits_res++] = (sc->common.spec[k] >= ((float)q * gg)) ? 1u : 0u;
+                res_bits[nbits_res++] = (sc->common.spec[k] >= ((float)q * gg)) ? 1u : 0u;
             }
         }
     }
 
     /* 10. Noise level estimation (§5.3.13) */
-    const uint8_t nf_ind = lc3_estimate_noise_level(sc->common.spec, sc->common.qspec,
+    const uint8_t nf_ind = lc3_estimate_noise_level(sc->common.spec, qspec,
                                                     enc->dms_idx, p_bw, nbytes, inv_gg);
 
     /* 11. Bitstream packing (with guaranteed zero-overflow guard) */
@@ -1352,11 +1362,11 @@ static PHON_LC3_NOINLINE void lc3_encode_channel(phon_lc3_enc_t *enc, uint8_t ch
                           &sns, nf_ind, nbits_res, sc) < 0) {
         if (lastnz_trunc > 2u) {
             lastnz_trunc = (uint16_t)(lastnz_trunc - 2u);
-            sc->common.qspec[lastnz_trunc]      = 0;
-            sc->common.qspec[lastnz_trunc + 1u] = 0;
+            qspec[lastnz_trunc]      = 0;
+            qspec[lastnz_trunc + 1u] = 0;
         } else {
-            sc->common.qspec[0] = 0;
-            sc->common.qspec[1] = 0;
+            qspec[0] = 0;
+            qspec[1] = 0;
             (void)lc3_pack_frame(out_frame, nbytes, enc->dms_idx, enc->sr_idx, ne,
                                  p_bw, 2u, 0u, (uint8_t)gg_ind, &sns, nf_ind, 0u, sc);
             break;
@@ -1445,7 +1455,7 @@ int phon_lc3_enc_frame_i16(phon_lc3_enc_t *enc,
 
     const uint16_t n  = enc->n_samples;
     const uint8_t  ch = enc->channels;
-    float *pcm_f = scratch->in_pcm;
+    float *pcm_f = scratch->common.u_pcm.pcm_f;
 
     for (uint8_t c = 0u; c < ch; ++c) {
         for (uint16_t i = 0u; i < n; ++i) {
@@ -1473,7 +1483,7 @@ int phon_lc3_enc_frame_q23(phon_lc3_enc_t *enc,
 
     const uint16_t n  = enc->n_samples;
     const uint8_t  ch = enc->channels;
-    float *pcm_f = scratch->in_pcm;
+    float *pcm_f = scratch->common.u_pcm.pcm_f;
 
     for (uint8_t c = 0u; c < ch; ++c) {
         for (uint16_t i = 0u; i < n; ++i) {

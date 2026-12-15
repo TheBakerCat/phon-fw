@@ -44,14 +44,6 @@ typedef struct {
 
 typedef struct {
     phon_lc3_scratch_t common;
-    float   in_pcm[PHON_LC3_MAX_SAMPLES];
-    float   orig_spec[PHON_LC3_MAX_CODED_BINS];
-    float   band_en[PHON_LC3_MAX_BANDS];
-    float   sns_target[PHON_LC3_SNS_NUM_BANDS];
-    float   sns_rot[PHON_LC3_SNS_NUM_BANDS];
-    float   sns_q[PHON_LC3_SNS_NUM_BANDS];
-    uint8_t res_bits[PHON_LC3_MAX_CODED_BINS];
-    uint8_t lsb_bits[PHON_LC3_MAX_CODED_BINS * 2u];
     uint8_t tns_num_filters;
 } phon_lc3_enc_scratch_t;
 

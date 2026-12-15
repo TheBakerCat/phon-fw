@@ -239,13 +239,13 @@ static inline float lc3_ltpf_x_at(const float *x_hist, const float *x_cur, int32
     return (hidx >= 0 && hidx < (int32_t)PHON_LC3_LTPF_X_HIST) ? x_hist[hidx] : 0.0f;
 }
 
-static inline float lc3_ltpf_y_at(const float *y_hist, const float *y_cur, int32_t idx)
+static inline float lc3_ltpf_y_at(const int16_t *y_hist, const float *y_cur, int32_t idx)
 {
     if (idx >= 0) {
         return y_cur[idx];
     }
     const int32_t hidx = (int32_t)PHON_LC3_LTPF_Y_HIST + idx;
-    return (hidx >= 0 && hidx < (int32_t)PHON_LC3_LTPF_Y_HIST) ? y_hist[hidx] : 0.0f;
+    return (hidx >= 0 && hidx < (int32_t)PHON_LC3_LTPF_Y_HIST) ? (float)y_hist[hidx] : 0.0f;
 }
 
 static PHON_LC3_NOINLINE void lc3_ltpf_apply(phon_lc3_ch_t *ch, uint8_t dms_idx, uint8_t sr_idx, uint16_t n,
@@ -371,8 +371,10 @@ static PHON_LC3_NOINLINE void lc3_ltpf_apply(phon_lc3_ch_t *ch, uint8_t dms_idx,
     }
 
     const uint16_t y_keep = (uint16_t)(PHON_LC3_LTPF_Y_HIST - n);
-    memmove(ch->ltpf_y_hist, ch->ltpf_y_hist + n, (size_t)y_keep * sizeof(float));
-    memcpy(ch->ltpf_y_hist + y_keep, y_out, (size_t)n * sizeof(float));
+    memmove(ch->ltpf_y_hist, ch->ltpf_y_hist + n, (size_t)y_keep * sizeof(int16_t));
+    for (uint16_t i = 0u; i < n; ++i) {
+        ch->ltpf_y_hist[y_keep + i] = f32_to_i16(y_out[i]);
+    }
 
     memcpy(pcm_inout, y_out, (size_t)n * sizeof(float));
     ch->prev_ltpf_active    = active;
@@ -404,10 +406,11 @@ static void lc3_decode_bfi_channel(phon_lc3_dec_t *dec, uint8_t ch_idx,
 
     memset(sc->spec, 0, (size_t)n * sizeof(float));
     uint16_t seed = ch->plc_seed;
+    const float spec_gain = ch->prev_spec_scale * ch->plc_att;
     for (uint16_t k = 0u; k < ne; ++k) {
         seed = (uint16_t)((16831u + (uint32_t)seed * 12821u) & 0xffffu);
         const float sgn = (seed < 0x8000u) ? 1.0f : -1.0f;
-        sc->spec[k] = ch->prev_spec[k] * ch->plc_att * sgn;
+        sc->spec[k] = (float)ch->prev_spec_q15[k] * spec_gain * sgn;
     }
     ch->plc_seed = seed;
 
@@ -415,7 +418,8 @@ static void lc3_decode_bfi_channel(phon_lc3_dec_t *dec, uint8_t ch_idx,
 
     /* Fade out LTPF cleanly during BFI */
     lc3_ltpf_apply(ch, dec->dms_idx, dec->sr_idx, n,
-                   (uint32_t)dec->frame_bytes * 8u, 0u, 0u, 0u, out_pcm, sc->ltpf_tmp, sc->spec);
+                   (uint32_t)dec->frame_bytes * 8u, 0u, 0u, 0u, out_pcm,
+                   sc->u_work.ltpf.y_out, sc->u_work.ltpf.z_tmp);
 
     ch->recovery_gain = ch->plc_att;
     const uint32_t fade_samples = (dec->fade_in_ms * dec->sample_rate_hz) / 1000u;
@@ -546,8 +550,10 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
         }
     }
 
-    memset(sc->qspec, 0, (size_t)ne * sizeof(int32_t));
-    memset(sc->save_lev, 0, (size_t)(ne >> 1u));
+    int32_t *qspec    = sc->u_work.dec_ac.qspec;
+    uint8_t *save_lev = sc->u_work.dec_ac.save_lev;
+    memset(qspec, 0, (size_t)ne * sizeof(int32_t));
+    memset(save_lev, 0, (size_t)(ne >> 1u));
 
     const uint32_t rate_flag = phon_lc3_rate_flag(nbits, dec->sr_idx);
     const uint16_t half_ne   = (uint16_t)(ne >> 1u);
@@ -585,7 +591,7 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
         const int32_t b_top = (int32_t)(sym >> 2u);
         a += (a_top << lev);
         b += (b_top << lev);
-        sc->save_lev[k >> 1u] = lev;
+        save_lev[k >> 1u] = lev;
 
         if (a > 0) {
             if (side_rd_bit(&rd) != 0u) { a = -a; }
@@ -593,8 +599,8 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
         if (b > 0) {
             if (side_rd_bit(&rd) != 0u) { b = -b; }
         }
-        sc->qspec[k]      = a;
-        sc->qspec[k + 1u] = b;
+        qspec[k]      = a;
+        qspec[k + 1u] = b;
 
         const uint32_t lev1 = (lev < 3u) ? (uint32_t)lev : 3u;
         const uint32_t t_next = (lev1 <= 1u)
@@ -620,7 +626,7 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
     if (lsb_mode == 0u) {
         int32_t rem = nbits_residual;
         for (uint16_t k = 0u; k < ne; ++k) {
-            const int32_t q = sc->qspec[k];
+            const int32_t q = qspec[k];
             float v = (float)q;
             if (q != 0 && rem > 0) {
                 const uint32_t bit = side_rd_bit(&rd);
@@ -636,7 +642,7 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
     } else {
         int32_t rem = nbits_residual;
         for (uint16_t k = 0u; k < lastnz && rem > 0; k = (uint16_t)(k + 2u)) {
-            if (sc->save_lev[k >> 1u] == 0u) {
+            if (save_lev[k >> 1u] == 0u) {
                 continue;
             }
             for (uint16_t j = 0u; j < 2u && rem > 0; ++j) {
@@ -644,30 +650,30 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
                 const uint32_t bit = side_rd_bit(&rd);
                 --rem;
                 if (bit != 0u) {
-                    if (sc->qspec[idx] > 0) {
-                        sc->qspec[idx] += 1;
-                    } else if (sc->qspec[idx] < 0) {
-                        sc->qspec[idx] -= 1;
+                    if (qspec[idx] > 0) {
+                        qspec[idx] += 1;
+                    } else if (qspec[idx] < 0) {
+                        qspec[idx] -= 1;
                     } else if (rem > 0) {
                         const uint32_t sbit = side_rd_bit(&rd);
                         --rem;
-                        sc->qspec[idx] = (sbit != 0u) ? -1 : 1;
+                        qspec[idx] = (sbit != 0u) ? -1 : 1;
                     }
                 }
             }
         }
         for (uint16_t k = 0u; k < ne; ++k) {
-            sc->spec[k] = (float)sc->qspec[k];
+            sc->spec[k] = (float)qspec[k];
         }
     }
 
     /* 4. Noise Fill (exact ETSI TS 103 634 §5.4.5 symmetric zero-window rule) */
-    const bool zero_frame = (lastnz == 2u && sc->qspec[0] == 0 && sc->qspec[1] == 0 &&
+    const bool zero_frame = (lastnz == 2u && qspec[0] == 0 && qspec[1] == 0 &&
                              gg_ind == 0u && nf_ind == 7u);
     if (!zero_frame) {
         uint32_t seed_acc = 0u;
         for (uint16_t k = 0u; k < ne; ++k) {
-            const int32_t av = (sc->qspec[k] < 0) ? -sc->qspec[k] : sc->qspec[k];
+            const int32_t av = (qspec[k] < 0) ? -qspec[k] : qspec[k];
             seed_acc += ((uint32_t)av & 0x7fffu) * (uint32_t)k;
         }
         uint16_t nf_seed = (uint16_t)(seed_acc & 0xffffu);
@@ -682,7 +688,7 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
             if (hi >= bw_stop) { hi = (uint16_t)(bw_stop - 1u); }
             bool all_zero = true;
             for (uint16_t i = lo; i <= hi; ++i) {
-                if (sc->qspec[i] != 0) {
+                if (qspec[i] != 0) {
                     all_zero = false;
                     break;
                 }
@@ -721,8 +727,22 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
         }
     }
 
-    /* Save shaped spectrum for future BFI PLC */
-    memcpy(ch->prev_spec, sc->spec, (size_t)ne * sizeof(float));
+    /* Save shaped spectrum in compact block-floating-point Q15 for future BFI PLC */
+    float max_spec = 0.0f;
+    for (uint16_t k = 0u; k < ne; ++k) {
+        const float av = (sc->spec[k] < 0.0f) ? -sc->spec[k] : sc->spec[k];
+        if (av > max_spec) { max_spec = av; }
+    }
+    if (max_spec > 1e-12f) {
+        ch->prev_spec_scale = max_spec * (1.0f / 32767.0f);
+        const float inv_s = 32767.0f / max_spec;
+        for (uint16_t k = 0u; k < ne; ++k) {
+            ch->prev_spec_q15[k] = f32_to_i16(sc->spec[k] * inv_s);
+        }
+    } else {
+        ch->prev_spec_scale = 0.0f;
+        memset(ch->prev_spec_q15, 0, (size_t)ne * sizeof(int16_t));
+    }
 
     /* 8. IMDCT + OLA */
     phon_lc3_imdct_block(sc->spec, dec->dms_idx, dec->sr_idx, ch->ola, out_pcm, sc);
@@ -735,7 +755,8 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
         lc3_ltpf_decode_pitch(pitch_index, fs_codec, &pitch_int, &pitch_fr);
     }
     lc3_ltpf_apply(ch, dec->dms_idx, dec->sr_idx, n, nbits,
-                   ltpf_active, pitch_int, pitch_fr, out_pcm, sc->ltpf_tmp, sc->spec);
+                   ltpf_active, pitch_int, pitch_fr, out_pcm,
+                   sc->u_work.ltpf.y_out, sc->u_work.ltpf.z_tmp);
 
     /* 10. Post-PLC recovery fade-in */
     if (ch->plc_loss_count > 0u) {
@@ -806,11 +827,16 @@ int phon_lc3_dec_set_frame_bytes(phon_lc3_dec_t *dec, uint16_t per_ch_bytes)
     return PHON_LC3_OK;
 }
 
-static int lc3_dec_run_channels(phon_lc3_dec_t *dec, phon_lc3_scratch_t *sc,
-                                const uint8_t *frame_bytes, size_t total_len)
+int phon_lc3_dec_frame_i16(phon_lc3_dec_t *dec, phon_lc3_scratch_t *sc,
+                           const uint8_t *frame_bytes, size_t total_len,
+                           int16_t *out_interleaved_pcm)
 {
-    const uint8_t nch = dec->channels;
+    if (dec == NULL || dec->initialized == 0u || sc == NULL || out_interleaved_pcm == NULL) {
+        return PHON_LC3_ERR_ARG;
+    }
+    const uint8_t  nch    = dec->channels;
     const uint16_t per_ch = dec->frame_bytes;
+    const uint16_t n      = dec->n_samples;
     const bool bfi = (frame_bytes == NULL || total_len == 0u);
     if (!bfi && total_len < (size_t)per_ch * (size_t)nch) {
         return PHON_LC3_ERR_BITSTREAM;
@@ -819,38 +845,15 @@ static int lc3_dec_run_channels(phon_lc3_dec_t *dec, phon_lc3_scratch_t *sc,
     int any_bfi = 0;
     for (uint8_t c = 0u; c < nch; ++c) {
         const uint8_t *ch_in = bfi ? NULL : (frame_bytes + ((size_t)c * (size_t)per_ch));
-        const int st = lc3_decode_channel(dec, c, ch_in, per_ch, sc, sc->pcm_f[c]);
+        const int st = lc3_decode_channel(dec, c, ch_in, per_ch, sc, sc->u_pcm.pcm_f);
         if (st == PHON_LC3_BFI_CONCEALED) {
             any_bfi = 1;
         }
+        for (uint16_t i = 0u; i < n; ++i) {
+            out_interleaved_pcm[((size_t)i * (size_t)nch) + (size_t)c] = f32_to_i16(sc->u_pcm.pcm_f[i]);
+        }
     }
     return any_bfi ? PHON_LC3_BFI_CONCEALED : PHON_LC3_OK;
-}
-
-int phon_lc3_dec_frame_i16(phon_lc3_dec_t *dec, phon_lc3_scratch_t *sc,
-                           const uint8_t *frame_bytes, size_t total_len,
-                           int16_t *out_interleaved_pcm)
-{
-    if (dec == NULL || dec->initialized == 0u || sc == NULL || out_interleaved_pcm == NULL) {
-        return PHON_LC3_ERR_ARG;
-    }
-    const int st = lc3_dec_run_channels(dec, sc, frame_bytes, total_len);
-    if (st < 0) {
-        return st;
-    }
-    const uint16_t n  = dec->n_samples;
-    const uint8_t nch = dec->channels;
-    if (nch == 1u) {
-        for (uint16_t i = 0u; i < n; ++i) {
-            out_interleaved_pcm[i] = f32_to_i16(sc->pcm_f[0][i]);
-        }
-    } else {
-        for (uint16_t i = 0u; i < n; ++i) {
-            out_interleaved_pcm[2u * i]      = f32_to_i16(sc->pcm_f[0][i]);
-            out_interleaved_pcm[2u * i + 1u] = f32_to_i16(sc->pcm_f[1][i]);
-        }
-    }
-    return st;
 }
 
 int phon_lc3_dec_frame_q23(phon_lc3_dec_t *dec, phon_lc3_scratch_t *sc,
@@ -860,21 +863,24 @@ int phon_lc3_dec_frame_q23(phon_lc3_dec_t *dec, phon_lc3_scratch_t *sc,
     if (dec == NULL || dec->initialized == 0u || sc == NULL || out_interleaved_q23 == NULL) {
         return PHON_LC3_ERR_ARG;
     }
-    const int st = lc3_dec_run_channels(dec, sc, frame_bytes, total_len);
-    if (st < 0) {
-        return st;
+    const uint8_t  nch    = dec->channels;
+    const uint16_t per_ch = dec->frame_bytes;
+    const uint16_t n      = dec->n_samples;
+    const bool bfi = (frame_bytes == NULL || total_len == 0u);
+    if (!bfi && total_len < (size_t)per_ch * (size_t)nch) {
+        return PHON_LC3_ERR_BITSTREAM;
     }
-    const uint16_t n  = dec->n_samples;
-    const uint8_t nch = dec->channels;
-    if (nch == 1u) {
-        for (uint16_t i = 0u; i < n; ++i) {
-            out_interleaved_q23[i] = f32_to_q23_from_pcm16(sc->pcm_f[0][i]);
+
+    int any_bfi = 0;
+    for (uint8_t c = 0u; c < nch; ++c) {
+        const uint8_t *ch_in = bfi ? NULL : (frame_bytes + ((size_t)c * (size_t)per_ch));
+        const int st = lc3_decode_channel(dec, c, ch_in, per_ch, sc, sc->u_pcm.pcm_f);
+        if (st == PHON_LC3_BFI_CONCEALED) {
+            any_bfi = 1;
         }
-    } else {
         for (uint16_t i = 0u; i < n; ++i) {
-            out_interleaved_q23[2u * i]      = f32_to_q23_from_pcm16(sc->pcm_f[0][i]);
-            out_interleaved_q23[2u * i + 1u] = f32_to_q23_from_pcm16(sc->pcm_f[1][i]);
+            out_interleaved_q23[((size_t)i * (size_t)nch) + (size_t)c] = f32_to_q23_from_pcm16(sc->u_pcm.pcm_f[i]);
         }
     }
-    return st;
+    return any_bfi ? PHON_LC3_BFI_CONCEALED : PHON_LC3_OK;
 }

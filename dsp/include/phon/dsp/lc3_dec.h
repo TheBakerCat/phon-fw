@@ -50,9 +50,10 @@ typedef struct {
 
 typedef struct {
     float    ola[PHON_LC3_MAX_OLA];
-    float    prev_spec[PHON_LC3_MAX_CODED_BINS];
+    int16_t  prev_spec_q15[PHON_LC3_MAX_CODED_BINS];
+    float    prev_spec_scale;
     float    ltpf_x_hist[PHON_LC3_LTPF_X_HIST];
-    float    ltpf_y_hist[PHON_LC3_LTPF_Y_HIST];
+    int16_t  ltpf_y_hist[PHON_LC3_LTPF_Y_HIST];
     uint16_t prev_ltpf_pitch_int;
     uint8_t  prev_ltpf_pitch_fr;
     uint8_t  prev_ltpf_active;
@@ -82,21 +83,37 @@ typedef struct {
 
 typedef struct {
     float   spec[PHON_LC3_MAX_SAMPLES];
+    union {
+        float   pcm_f[PHON_LC3_MAX_SAMPLES];
+        int32_t qspec[PHON_LC3_MAX_CODED_BINS];
+    } u_pcm;
+    union {
+        float td_buf[PHON_LC3_MAX_SAMPLES * 2u];
+        struct {
+            float re[PHON_LC3_MAX_SAMPLES / 2u];
+            float im[PHON_LC3_MAX_SAMPLES / 2u];
+            float tmp_re[PHON_LC3_MAX_SAMPLES / 2u];
+            float tmp_im[PHON_LC3_MAX_SAMPLES / 2u];
+        } fft;
+        struct {
+            int32_t qspec[PHON_LC3_MAX_CODED_BINS];
+            uint8_t save_lev[PHON_LC3_MAX_CODED_BINS / 2u];
+        } dec_ac;
+        struct {
+            float y_out[PHON_LC3_MAX_SAMPLES];
+            float z_tmp[PHON_LC3_MAX_SAMPLES / 4u];
+        } ltpf;
+        struct {
+            uint8_t res_bits[PHON_LC3_MAX_CODED_BINS];
+            uint8_t lsb_bits[PHON_LC3_MAX_CODED_BINS * 2u];
+        } enc_bits;
+    } u_work;
     float   scf[PHON_LC3_MAX_BANDS];
     float   sns_scf[PHON_LC3_SNS_NUM_BANDS];
-    float   fft_re[PHON_LC3_MAX_SAMPLES / 2u];
-    float   fft_im[PHON_LC3_MAX_SAMPLES / 2u];
-    float   tmp_re[PHON_LC3_MAX_SAMPLES / 2u];
-    float   tmp_im[PHON_LC3_MAX_SAMPLES / 2u];
-    float   td_buf[PHON_LC3_MAX_SAMPLES * 2u];
-    int32_t qspec[PHON_LC3_MAX_CODED_BINS];
-    uint8_t save_lev[PHON_LC3_MAX_CODED_BINS / 2u];
     uint8_t tns_active[PHON_LC3_TNS_MAX_FILTERS];
     uint8_t tns_order[PHON_LC3_TNS_MAX_FILTERS];
     int8_t  tns_rc_idx[PHON_LC3_TNS_MAX_FILTERS][PHON_LC3_TNS_MAX_ORDER];
     float   tns_rc[PHON_LC3_TNS_MAX_FILTERS][PHON_LC3_TNS_MAX_ORDER];
-    float   pcm_f[PHON_LC3_MAX_CHANNELS][PHON_LC3_MAX_SAMPLES];
-    float   ltpf_tmp[PHON_LC3_MAX_SAMPLES];
 } phon_lc3_scratch_t;
 
 size_t phon_lc3_dec_state_size(void);

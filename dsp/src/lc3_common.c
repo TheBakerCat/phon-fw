@@ -380,17 +380,18 @@ static void lc3_dct4_ortho(const float *in, float *out, uint16_t n, phon_lc3_scr
         const float b = -in[(uint16_t)(n - 1u - (2u * r))];
         float sr = 0.0f, cr = 1.0f;
         phon_dsp_sin_cosf((pre_step * (float)r) + (0.5f * post_base), &sr, &cr);
-        sc->fft_re[r] = (a * cr) - (b * sr);
-        sc->fft_im[r] = (a * sr) + (b * cr);
+        sc->u_work.fft.re[r] = (a * cr) - (b * sr);
+        sc->u_work.fft.im[r] = (a * sr) + (b * cr);
     }
 
-    lc3_complex_ifft_unscaled(sc->fft_re, sc->fft_im, sc->tmp_re, sc->tmp_im, m);
+    lc3_complex_ifft_unscaled(sc->u_work.fft.re, sc->u_work.fft.im,
+                              sc->u_work.fft.tmp_re, sc->u_work.fft.tmp_im, m);
 
     for (uint16_t k = 0u; k < m; ++k) {
         float sk = 0.0f, ck = 1.0f;
         phon_dsp_sin_cosf((post_step * (float)k) + (0.5f * post_base), &sk, &ck);
-        const float zr = sc->fft_re[k];
-        const float zi = sc->fft_im[k];
+        const float zr = sc->u_work.fft.re[k];
+        const float zi = sc->u_work.fft.im[k];
         out[2u * k] = norm * ((zr * ck) - (zi * sk));
         out[(uint16_t)(n - 1u - (2u * k))] = norm * ((zr * sk) + (zi * ck));
     }
@@ -409,7 +410,7 @@ void phon_lc3_mdct_block(const float *in_pcm, uint8_t dms_idx, uint8_t sr_idx,
     const int16_t *win_q14 = phon_lc3_mdct_win_q14[dms_idx][sr_idx];
     const float q14_inv = 1.0f / 16384.0f;
 
-    float *tmp = sc->td_buf;
+    float *tmp = sc->u_work.td_buf;
     memcpy(tmp, ola_state, (size_t)nz * sizeof(float));
     memcpy(tmp + nz, in_pcm, (size_t)n * sizeof(float));
     memset(tmp + two_n - z, 0, (size_t)z * sizeof(float));
@@ -422,13 +423,13 @@ void phon_lc3_mdct_block(const float *in_pcm, uint8_t dms_idx, uint8_t sr_idx,
         tmp[i] *= (float)win_q14[i] * q14_inv;
     }
 
-    float *folded = sc->spec;
+    /* Fold directly into out_spec (alias-safe even when out_spec == in_pcm) */
     for (uint16_t i = 0u; i < h; ++i) {
-        folded[i]     = -tmp[(uint16_t)(3u * h - 1u - i)] - tmp[(uint16_t)(3u * h + i)];
-        folded[h + i] =  tmp[i] - tmp[(uint16_t)(2u * h - 1u - i)];
+        out_spec[i]     = -tmp[(uint16_t)(3u * h - 1u - i)] - tmp[(uint16_t)(3u * h + i)];
+        out_spec[h + i] =  tmp[i] - tmp[(uint16_t)(2u * h - 1u - i)];
     }
 
-    lc3_dct4_ortho(folded, out_spec, n, sc);
+    lc3_dct4_ortho(out_spec, out_spec, n, sc);
 }
 
 void phon_lc3_imdct_block(const float *spec, uint8_t dms_idx, uint8_t sr_idx,
@@ -442,18 +443,16 @@ void phon_lc3_imdct_block(const float *spec, uint8_t dms_idx, uint8_t sr_idx,
     const int16_t *win_q14 = phon_lc3_mdct_win_q14[dms_idx][sr_idx];
     const float q14_inv = 1.0f / 16384.0f;
 
-    float *tda = sc->td_buf;
-    lc3_dct4_ortho(spec, tda, n, sc);
+    /* DCT-IV directly into out_pcm (uses u_work.fft, does not touch out_pcm until end) */
+    lc3_dct4_ortho(spec, out_pcm, n, sc);
 
-    /* Copy DCT-IV output to ltpf_tmp[0..N-1], then unfold + apply flipped analysis window w[2N - 1 - i] */
-    memcpy(sc->ltpf_tmp, tda, (size_t)n * sizeof(float));
-    const float *u = sc->ltpf_tmp;
-    float *ov = sc->td_buf;
+    /* Unfold out_pcm -> u_work.td_buf[0..2N-1] with flipped analysis window w[2N - 1 - i] */
+    float *ov = sc->u_work.td_buf;
     const uint16_t active = (uint16_t)(two_n - z);
 
     for (uint16_t i = 0u; i < h; ++i) {
-        const float a = u[h + i];
-        const float b = u[i];
+        const float a = out_pcm[h + i];
+        const float b = out_pcm[i];
         const uint16_t i0 = i;
         const uint16_t i1 = (uint16_t)(2u * h - 1u - i);
         const uint16_t i2 = (uint16_t)(3u * h - 1u - i);
