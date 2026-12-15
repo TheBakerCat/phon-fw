@@ -53,6 +53,7 @@ phon_add_host_c_test(test_gatt_proto             "${CMAKE_CURRENT_SOURCE_DIR}/un
 phon_add_host_c_test(test_fuzz_parsers           "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_fuzz_parsers.c")
 phon_add_host_c_test(test_lea_and_auracast       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_lea_and_auracast.c")
 phon_add_host_c_test(test_sbc_codec              "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_sbc_codec.c")
+phon_add_host_c_test(test_jlvm_cfg               "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_jlvm_cfg.c")
 
 # 2. Full 7-Layer Headset Application Flow Integration Test
 phon_add_host_c_test(test_headset_app_flow       "${CMAKE_CURRENT_SOURCE_DIR}/integration/test_headset_app_flow.c")

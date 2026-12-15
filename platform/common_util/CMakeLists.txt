@@ -3,6 +3,7 @@ add_library(phon_common_util STATIC
     src/crc32.c
     src/kv_store.c
     src/jlfs_ro.c
+    src/jlvm_cfg.c
     src/crypto.c
     src/crypto_bt.c
     src/fmt.c

@@ -258,6 +258,13 @@ set(PHON_FS_SDK_LIB "")
 if(NOT PHON_OPEN_FS)
     set(PHON_FS_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/fs.a")
 endif()
+option(PHON_OPEN_VM_CFG "Use independent open C11 VM + SysCfg/BTIF/CfgBin/VOTP instead of closed vm.a + cfg_tool.a" ON)
+set(PHON_VM_SDK_LIB "")
+set(PHON_CFG_TOOL_SDK_LIB "")
+if(NOT PHON_OPEN_VM_CFG)
+    set(PHON_VM_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/vm.a")
+    set(PHON_CFG_TOOL_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/cfg_tool.a")
+endif()
 option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongside jlstream" OFF)
 
 #   Replaced in R2 by open C11 phon_dsp (limiter_plc.c + open_limiter_plc_bridge.c):
@@ -279,6 +286,8 @@ option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongsi
 #     - fs.a (3 members: sdfile, sdfile_compact, sdfile_resfile_compact) + cfg_tool.a(protected_flash.c.o)
 #   Replaced in Wave 5 (R3b) by dsp/src/lc3_{tables,common,dec,enc}.c + open_lc3_bridge.c:
 #     - lib_lc3_codec.a (4 members, 12.2 KB) + lib_jl_codec_common.a (63 members, 69.2 KB)
+#   Replaced in Wave 6 (R1b) by common_util/src/jlvm_cfg.c + open_vm_cfg_bridge.c:
+#     - vm.a (1 member: vm.c.o) + cfg_tool.a (4 members: cfg_btif, syscfg_api, cfg_otp, cfg_bin)
 set(PHON_PRUNED_SDK_LIBS
     "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/system.a"
@@ -291,9 +300,9 @@ set(PHON_PRUNED_SDK_LIBS
     ${PHON_SBC_MSBC_SDK_LIB}
     ${PHON_JL_CODEC_COMMON_SDK_LIB}
     "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/vm.a"
+    ${PHON_VM_SDK_LIB}
     ${PHON_FS_SDK_LIB}
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/cfg_tool.a"
+    ${PHON_CFG_TOOL_SDK_LIB}
 )
 
 if(NOT DEFINED PHON_BOARD_ARTIFACT_PREFIX OR "${PHON_BOARD_ARTIFACT_PREFIX}" STREQUAL "")
@@ -504,6 +513,19 @@ if(PHON_OPEN_FS)
     set(PHON_FS_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_fs_bridge>")
 endif()
 
+set(PHON_VM_CFG_BRIDGE_OBJ "")
+if(PHON_OPEN_VM_CFG)
+    add_library(phon_open_vm_cfg_bridge OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_vm_cfg_bridge.c"
+    )
+    target_include_directories(phon_open_vm_cfg_bridge PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/common_util/include"
+    )
+    target_include_directories(phon_open_vm_cfg_bridge SYSTEM PRIVATE ${PHON_BR50_SDK_INCLUDES})
+    target_compile_definitions(phon_open_vm_cfg_bridge PRIVATE ${PHON_BR50_DEFINES})
+    set(PHON_VM_CFG_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_vm_cfg_bridge>")
+endif()
+
 set(PHON_LC3_BRIDGE_OBJ "")
 if(PHON_OPEN_LC3_DEC)
     list(APPEND PHON_BR50_DEFINES PHON_OPEN_LC3_DEC=1)
@@ -530,6 +552,7 @@ add_custom_command(
             $<TARGET_OBJECTS:phon_open_printf_bridge>
             ${PHON_SBC_MSBC_BRIDGE_OBJ}
             ${PHON_FS_BRIDGE_OBJ}
+            ${PHON_VM_CFG_BRIDGE_OBJ}
             ${PHON_LC3_BRIDGE_OBJ}
             "${PHON_SFC_OBJECT}"
             "${PHON_LEA_ISO_OBJECT}"
@@ -582,6 +605,7 @@ add_custom_command(
         phon_open_printf_bridge $<TARGET_OBJECTS:phon_open_printf_bridge>
         ${PHON_SBC_MSBC_BRIDGE_OBJ}
         ${PHON_FS_BRIDGE_OBJ}
+        ${PHON_VM_CFG_BRIDGE_OBJ}
         ${PHON_LC3_BRIDGE_OBJ}
         phon_app phon_fw_proto phon_services phon_dsp phon_drivers phon_bsp ${PHON_BOARD_TARGET} phon_common_util phon_platform_br50
         "${PHON_GEN_USED}" "${PHON_GEN_LD}" "${PHON_SFC_OBJECT}" "${PHON_LEA_ISO_OBJECT}"
