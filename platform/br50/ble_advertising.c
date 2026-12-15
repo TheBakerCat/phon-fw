@@ -600,7 +600,7 @@ void phon_br50_ble_reconcile_adv_poll(void *primary_hdl, bool primary_connected,
         const bool fp_idle = (cur_fp == NULL) ||
                              (app_ble_get_hdl_con_handle(cur_fp) == 0u &&
                               app_ble_adv_state_get(cur_fp) != 1);
-        if (fp_idle && (now_ms - g_last_fp_retry_ms) >= 100u) {
+        if (fp_idle && (now_ms - g_last_fp_retry_ms) >= 500u) {
             g_last_fp_retry_ms = now_ms;
             g_ble_primary_dirty = true;
         }

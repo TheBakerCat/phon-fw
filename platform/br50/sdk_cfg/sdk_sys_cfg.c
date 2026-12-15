@@ -404,7 +404,7 @@ static void phon_app_core_task(void *priv)
                                phon_br50_a2dp_is_active() ||
                                phon_br50_hfp_is_active() ||
                                phon_br50_uac_is_active() ||
-                               phon_br50_lea_is_enabled() ||
+                               (phon_br50_lea_is_enabled() && !phon_br50_lea_is_connected()) ||
                                phon_br50_lea_is_cis_streaming() ||
                                phon_br50_lea_is_bis_streaming() ||
                                phon_br50_lea_mic_is_active() ||

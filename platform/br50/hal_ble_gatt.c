@@ -486,7 +486,7 @@ void phon_hal_bt_notify_battery_1pct(uint8_t pct)
     if (hfp_chg) { g_bat_hfp_pct = clamped; }
     phon_br50_ble_state_unlock();
     if (hdl != NULL) { (void)app_ble_att_send_data(hdl, PHON_ATT_HDL_BAS_LVL, &clamped, 1u, ATT_OP_NOTIFY); }
-    phon_br50_lea_notify_battery_1pct(clamped);
+    if (beacon_chg) { phon_br50_lea_notify_battery_1pct(clamped); }
     if (hfp_chg) { phon_br50_bt_notify_hfp_battery(); }
     if (beacon_chg) { (void)phon_br50_ble_update_beacon(clamped, flags); }
 }
@@ -507,7 +507,7 @@ void phon_hal_bt_update_beacon_status(uint8_t pct, uint8_t beacon_flags)
     if (hfp_chg) { g_bat_hfp_pct = clamped; }
     phon_br50_ble_state_unlock();
     if (hdl != NULL) { (void)app_ble_att_send_data(hdl, PHON_ATT_HDL_BAS_LVL, &clamped, 1u, ATT_OP_NOTIFY); }
-    if (pct_chg || bas_chg || hfp_chg) { phon_br50_lea_notify_battery_1pct(clamped); }
+    if (pct_chg) { phon_br50_lea_notify_battery_1pct(clamped); }
     if (hfp_chg) { phon_br50_bt_notify_hfp_battery(); }
     if (pct_chg || flg_chg) { (void)phon_br50_ble_update_beacon(clamped, norm_flags); }
 }

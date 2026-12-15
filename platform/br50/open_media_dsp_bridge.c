@@ -303,7 +303,14 @@ static int convert_data_adapter_bind(struct stream_node *node, u16 uuid)
 
 static void convert_data_adapter_release(struct stream_node *node)
 {
-    (void)node;
+    if (node == NULL) {
+        return;
+    }
+    struct convert_data_node_hdl *hdl = (struct convert_data_node_hdl *)node->private_data;
+    if (hdl->frame != NULL) {
+        jlstream_free_frame(hdl->frame);
+        hdl->frame = NULL;
+    }
 }
 
 static int convert_data_adapter_ioctl(struct stream_iport *iport, int cmd, int arg)
@@ -595,9 +602,23 @@ static int limiter_adapter_bind(struct stream_node *node, u16 uuid)
     return 0;
 }
 
+static void limiter_free_fade_buf(struct limiter_node_hdl *hdl);
+
 static void limiter_adapter_release(struct stream_node *node)
 {
-    (void)node;
+    if (node == NULL) {
+        return;
+    }
+    struct limiter_node_hdl *hdl = (struct limiter_node_hdl *)node->private_data;
+    if (hdl->limiter != NULL) {
+        (void)audio_limiter_close(hdl->limiter);
+        hdl->limiter = NULL;
+    }
+    if (hdl->frame != NULL) {
+        jlstream_free_frame(hdl->frame);
+        hdl->frame = NULL;
+    }
+    limiter_free_fade_buf(hdl);
 }
 
 static void limiter_fill_open_param(struct audio_limiter_param *out,

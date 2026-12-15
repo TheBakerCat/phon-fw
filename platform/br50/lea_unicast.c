@@ -84,6 +84,8 @@ static uint32_t      g_lea_adv_restart_due_ms = 0u;
 static volatile bool g_lea_targeted_adv = false;
 static uint32_t      g_lea_targeted_until_ms = 0u;
 static volatile uint8_t g_lea_bat_pct = 100u;
+static volatile uint8_t g_lea_bat_notified_pct = 0xFFu;
+static volatile u16     g_lea_bat_notified_hdl = 0u;
 static volatile bool g_lea_open_req = false;
 static volatile bool g_lea_close_req = false;
 static volatile bool g_lea_ase_enabled = false;
@@ -466,9 +468,16 @@ void phon_br50_lea_notify_battery_1pct(uint8_t pct)
 {
     const uint8_t clamped = (pct > 100u) ? 100u : pct;
     g_lea_bat_pct = clamped;
-    if (g_lea_gatt_ready) {
-        battery_service_server_set_battery_value(g_lea_con_handle, clamped);
+    const u16 hdl = g_lea_con_handle;
+    if (!g_lea_gatt_ready || hdl == 0u) {
+        return;
     }
+    if (g_lea_bat_notified_hdl == hdl && g_lea_bat_notified_pct == clamped) {
+        return;
+    }
+    g_lea_bat_notified_hdl = hdl;
+    g_lea_bat_notified_pct = clamped;
+    battery_service_server_set_battery_value(hdl, clamped);
 }
 
 void phon_br50_lea_hold_clock(void)
@@ -630,7 +639,11 @@ static void phon_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 s
             g_lea_diag.last_acl_disconn_hdl = con_handle;
             g_lea_diag.last_acl_disconn_reason = packet[5];
             const bool was_connected = (con_handle == g_lea_con_handle);
-            if (was_connected) { g_lea_con_handle = 0u; }
+            if (was_connected) {
+                g_lea_con_handle = 0u;
+                g_lea_bat_notified_hdl = 0u;
+                g_lea_bat_notified_pct = 0xFFu;
+            }
             if (con_handle == g_lea_disconn_pending_hdl) { g_lea_disconn_pending_hdl = 0u; }
             g_mic_cis_hdl = 0u;
             g_mic_max_pdu = 0u;
@@ -846,6 +859,8 @@ static void phon_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 s
             phon_lea_force_notify_source_loc(con_handle);
             g_lea_pacs_notify_due_ms = phon_hal_uptime_ms() + 1500u;
             g_lea_pacs_notify_req = true;
+            g_lea_bat_notified_hdl = con_handle;
+            g_lea_bat_notified_pct = g_lea_bat_pct;
             battery_service_server_set_battery_value(con_handle, g_lea_bat_pct);
         }
         if (newly_connected && g_cis_en) {
@@ -1343,7 +1358,11 @@ void phon_br50_lea_gatt_register(const uint8_t *user_profile_db)
     le_audio_init(1u);
     /* Expose standard Front Left mono Source Audio Location (0x01) instead of SDK default 0x40. */
     pacs_server_set_source_audio_locations(0x00000001u);
-    battery_service_server_set_battery_value(g_lea_con_handle, g_lea_bat_pct);
+    if (g_lea_con_handle != 0u) {
+        g_lea_bat_notified_hdl = g_lea_con_handle;
+        g_lea_bat_notified_pct = g_lea_bat_pct;
+        battery_service_server_set_battery_value(g_lea_con_handle, g_lea_bat_pct);
+    }
 }
 void phon_br50_lea_unicast_init(void)
 {
@@ -1511,6 +1530,8 @@ int phon_hal_bt_set_lea_cis_enabled(bool en)
         }
     }
     g_lea_con_handle = 0u;
+    g_lea_bat_notified_hdl = 0u;
+    g_lea_bat_notified_pct = 0xFFu;
     const bool was = g_cis_streaming || g_sinks[0].active;
     phon_br50_lea_close_sink_stream(false);
     phon_br50_a2dp_hold_for_lea(false);
