@@ -70,6 +70,8 @@ extern void sm_numeric_comparison_confirm(uint16_t con_handle);
 extern void sm_passkey_input(uint16_t con_handle, uint32_t passkey);
 extern void att_set_le_audio_profile_db(const uint8_t *db);
 extern void att_set_handler_db(const uint8_t *db);
+extern int  app_ble_adv_handle_get(void *_hdl);
+extern void set_address_for_adv_handle(uint8_t adv_handle, uint8_t *addr);
 extern void get_random_number(u8 *ptr, u8 len);
 extern void hci_iso_receive_callback_register_for_bis(
     void (*callback)(uint8_t *packet, uint16_t size));
@@ -361,7 +363,8 @@ static bool phon_srv_get_ltk(void *user, uint16_t con_hdl, uint8_t out_ltk_msb[1
         return false;
     }
     memset(out_ltk_msb, 0, 16u);
-    if (sm_get_ltk(con_hdl, out_ltk_msb) == 0u) {
+    /* btstack.a(sm.c.o): sm_get_ltk returns 0 on success, non-zero (2) if no sm_connection. */
+    if (sm_get_ltk(con_hdl, out_ltk_msb) != 0u) {
         return false;
     }
     uint8_t acc = 0u;
@@ -1279,15 +1282,20 @@ void hci_iso_packet_handler(uint8_t *packet, uint16_t size)
     phon_auracast_iso_bis_cb(packet, size);
 }
 
-__attribute__((weak)) void set_address_for_adv_handle(uint8_t adv_handle, uint8_t *addr)
-{
-    (void)adv_handle;
-    (void)addr;
-}
-
 /* =========================================================================
  * Public Unicast & GATT Profile APIs (matching JieLi SDK contracts)
  * ========================================================================= */
+
+static void phon_lea_app_ble_pkt_handler(void *hdl, uint8_t packet_type,
+                                         uint16_t channel, uint8_t *packet,
+                                         uint16_t size)
+{
+    (void)hdl;
+    (void)packet_type;
+    (void)channel;
+    (void)packet;
+    (void)size;
+}
 
 typedef struct {
     void *next;
@@ -1344,6 +1352,9 @@ void le_audio_init(u8 mode)
             (void)app_ble_profile_set(hdl, db);
             (void)app_ble_att_read_callback_register(hdl, phon_lea_att_read_cb);
             (void)app_ble_att_write_callback_register(hdl, phon_lea_att_write_cb);
+            (void)app_ble_att_server_packet_handler_register(hdl, phon_lea_app_ble_pkt_handler);
+            (void)app_ble_hci_event_callback_register(hdl, phon_lea_app_ble_pkt_handler);
+            (void)app_ble_l2cap_packet_handler_register(hdl, phon_lea_app_ble_pkt_handler);
             g_lea_ble_hdl = hdl;
         }
     }
@@ -1420,7 +1431,12 @@ void bt_le_audio_adv_enable(u8 enable)
         memcpy(adv_addr, lea_mac, 6u);
     }
     le_audio_adv_open_success(g_lea_ble_hdl, adv_addr);
-    set_address_for_adv_handle(0u, adv_addr);
+    /* Bind g_phon_lea_mac to the REAL allocated adv_handle (1 or 2, NOT 0 which belongs to
+     * g_ble_hdl) so btstack 0x3E/0x12 populates conn+0x1c = lea_mac and sm.c.o finds LTK. */
+    const int adv_hdl = app_ble_adv_handle_get(g_lea_ble_hdl);
+    if (adv_hdl >= 0 && adv_hdl < 4) {
+        set_address_for_adv_handle((uint8_t)adv_hdl, adv_addr);
+    }
     (void)app_ble_set_mac_addr(g_lea_ble_hdl, adv_addr);
 
     bool targeted = (g_lea_request_conn_flag != 0u);
