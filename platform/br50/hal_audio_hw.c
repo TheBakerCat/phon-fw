@@ -399,6 +399,29 @@ static int cue_write_hw_pcm(const int16_t *stereo_lr, size_t frames, uint32_t sr
     return g_cue.trace.rc;
 }
 
+static __attribute__((noinline)) void cue_ramp_down_on_abort(bool is_24b, unsigned frame_bytes)
+{
+    /* Best-effort 32-frame linear ramp-down to zero on mid-cue I/O abort to prevent a pop. */
+    union {
+        int16_t pcm16[32u * 2u];
+        int32_t q23[32u * 2u];
+    } ramp;
+    for (unsigned i = 0u; i < 32u; ++i) {
+        const int32_t scale = (int32_t)(31u - i);
+        const int16_t l = (int16_t)(((int32_t)g_cue.prev_lr[0] * scale) / 32);
+        const int16_t r = (int16_t)(((int32_t)g_cue.prev_lr[1] * scale) / 32);
+        if (is_24b) {
+            ramp.q23[i * 2u]      = (int32_t)l << 8;
+            ramp.q23[i * 2u + 1u] = (int32_t)r << 8;
+        } else {
+            ramp.pcm16[i * 2u]      = l;
+            ramp.pcm16[i * 2u + 1u] = r;
+        }
+    }
+    (void)audio_dac_channel_write(&g_cue.ch, &ramp, (int)(32u * frame_bytes));
+    (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 128);
+}
+
 void phon_hal_audio_end_cue(void)
 {
     if (!g_cue.open && g_cue.prefill != NULL && g_cue.prefill_frames > 0u && g_cue.trace.rc == PHON_OK) {
@@ -433,25 +456,7 @@ void phon_hal_audio_end_cue(void)
                 else { phon_hal_delay_ms(5u); }
             }
         } else if (g_cue.has_prev && (g_cue.prev_lr[0] != 0 || g_cue.prev_lr[1] != 0)) {
-            /* Best-effort 32-frame linear ramp-down to zero on mid-cue I/O abort to prevent a pop. */
-            union {
-                int16_t pcm16[32u * 2u];
-                int32_t q23[32u * 2u];
-            } ramp;
-            for (unsigned i = 0u; i < 32u; ++i) {
-                const int32_t scale = (int32_t)(31u - i);
-                const int16_t l = (int16_t)(((int32_t)g_cue.prev_lr[0] * scale) / 32);
-                const int16_t r = (int16_t)(((int32_t)g_cue.prev_lr[1] * scale) / 32);
-                if (is_24b) {
-                    ramp.q23[i * 2u]      = (int32_t)l << 8;
-                    ramp.q23[i * 2u + 1u] = (int32_t)r << 8;
-                } else {
-                    ramp.pcm16[i * 2u]      = l;
-                    ramp.pcm16[i * 2u + 1u] = r;
-                }
-            }
-            (void)audio_dac_channel_write(&g_cue.ch, &ramp, (int)(32u * frame_bytes));
-            (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 128);
+            cue_ramp_down_on_abort(is_24b, frame_bytes);
         }
         g_cue.trace.queued_after = audio_dac_channel_data_len(&g_cue.ch);
         if (g_cue.blocking && g_cue.trace.queued_after > 0) { g_cue.trace.rc = PHON_ERR_IO; }

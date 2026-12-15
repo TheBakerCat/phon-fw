@@ -28,7 +28,7 @@ extern "C" {
 #define PHON_CUE_MAX_DURATION_MS         560u
 #define PHON_CUE_MAX_FRAMES_48K          26880u
 #define PHON_CUE_MAX_VOICES              4u
-#define PHON_CUE_STREAM_CHUNK_FRAMES     256u
+#define PHON_CUE_STREAM_CHUNK_FRAMES     64u
 
 typedef enum {
     PHON_CUE_NONE             = 0,
