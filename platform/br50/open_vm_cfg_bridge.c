@@ -281,22 +281,15 @@ static int rw_cfg_file_read(void *buf, int len)
     if (g_rwfile.id <= 0 || buf == NULL || len <= 0) {
         return 0;
     }
-    if (g_rwfile.fptr < 0 || g_rwfile.fptr >= g_rwfile.fsize) {
+    if (g_rwfile.fptr < 0 || g_rwfile.fptr + len > g_rwfile.fsize || g_rwfile.fsize > 64) {
         return 0;
     }
+    /* Match stock vm.c.o rw_cfg_file_read(): prefill 0xFF (empty btstack remote_db sentinel),
+     * ignore VM_READ_NO_INDEX so database_file.c advances dbf_fptr across empty slots,
+     * and always return len. */
     uint8_t tmp[64];
-    memset(tmp, 0, sizeof(tmp));
-    const int got = syscfg_read((u16)g_rwfile.id, tmp, (u16)g_rwfile.fsize);
-    if (got <= 0) {
-        return 0;
-    }
-    int avail = got - g_rwfile.fptr;
-    if (avail <= 0) {
-        return 0;
-    }
-    if (len > avail) {
-        len = avail;
-    }
+    memset(tmp, 0xFF, sizeof(tmp));
+    (void)syscfg_read((u16)g_rwfile.id, tmp, (u16)g_rwfile.fsize);
     memcpy(buf, tmp + g_rwfile.fptr, (size_t)len);
     g_rwfile.fptr += len;
     return len;
@@ -310,13 +303,18 @@ static int rw_cfg_file_write(void *buf, int len)
     if (g_rwfile.fptr < 0 || g_rwfile.fptr + len > g_rwfile.fsize || g_rwfile.fsize > 64) {
         return 0;
     }
-    uint8_t tmp[64];
-    memset(tmp, 0, sizeof(tmp));
-    (void)syscfg_read((u16)g_rwfile.id, tmp, (u16)g_rwfile.fsize);
-    memcpy(tmp + g_rwfile.fptr, buf, (size_t)len);
-    const int wrote = syscfg_write((u16)g_rwfile.id, tmp, (u16)g_rwfile.fsize);
-    if (wrote <= 0) {
-        return 0;
+    if (len == g_rwfile.fsize && g_rwfile.fptr == 0) {
+        (void)syscfg_write((u16)g_rwfile.id, buf, (u16)len);
+    } else {
+        uint8_t tmp[64];
+        memset(tmp, 0xFF, sizeof(tmp));
+        const int cur = syscfg_read((u16)g_rwfile.id, tmp, (u16)g_rwfile.fsize);
+        memcpy(tmp + g_rwfile.fptr, buf, (size_t)len);
+        u16 wlen = (u16)(g_rwfile.fptr + len);
+        if (cur > (int)wlen && cur <= g_rwfile.fsize) {
+            wlen = (u16)cur;
+        }
+        (void)syscfg_write((u16)g_rwfile.id, tmp, wlen);
     }
     g_rwfile.fptr += len;
     return len;

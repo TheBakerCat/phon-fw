@@ -426,17 +426,29 @@ int phon_jlvm_read(const phon_jlvm_t *vm, uint16_t id, uint8_t *out_buf, uint16_
         (uint32_t)off + PHON_JLVM_HDR_SIZE + rec_len > vm->area_size) {
         return PHON_JLVM_ERR_READ_DATA;
     }
-    if (rec_len > max_len) {
-        return PHON_JLVM_ERR_DATA_LEN;
+    /* Match stock vm.c.o vm_read_flash(): validate CRC16 over the full stored record,
+     * then copy min(rec_len, max_len) bytes into out_buf (used by btstack Classic DB reads). */
+    const uint32_t data_addr = base + off + PHON_JLVM_HDR_SIZE;
+    if (rec_len <= max_len) {
+        if (vm->ops.read(vm->ops.ctx, data_addr, out_buf, rec_len) != 0) {
+            return PHON_JLVM_ERR_READ_DATA;
+        }
+        const uint8_t calc_crc8 = (uint8_t)(phon_jlcfg_crc16(out_buf, rec_len, 0u) & 0xFFu);
+        if (calc_crc8 != expect_crc8) {
+            return PHON_JLVM_ERR_READ_DATA;
+        }
+        return (int)rec_len;
     }
-    if (vm->ops.read(vm->ops.ctx, base + off + PHON_JLVM_HDR_SIZE, out_buf, rec_len) != 0) {
+
+    uint8_t calc_crc8 = 0u;
+    if (jlvm_crc_flash_payload(vm, data_addr, rec_len, &calc_crc8) != PHON_JLVM_OK ||
+        calc_crc8 != expect_crc8) {
         return PHON_JLVM_ERR_READ_DATA;
     }
-    const uint8_t calc_crc8 = (uint8_t)(phon_jlcfg_crc16(out_buf, rec_len, 0u) & 0xFFu);
-    if (calc_crc8 != expect_crc8) {
+    if (vm->ops.read(vm->ops.ctx, data_addr, out_buf, max_len) != 0) {
         return PHON_JLVM_ERR_READ_DATA;
     }
-    return (int)rec_len;
+    return (int)max_len;
 }
 
 static bool jlvm_record_matches_data(const phon_jlvm_t *vm, uint16_t id,

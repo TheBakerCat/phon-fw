@@ -161,6 +161,16 @@ static void test_stock_binary_compat_and_dedup(void)
 
     /* Absent ID returns VM_READ_NO_INDEX (-253) */
     ASSERT_EQ(phon_jlvm_read(&vm, 63u, out, sizeof(out)), PHON_JLVM_ERR_NO_INDEX);
+
+    /* Prefix read (max_len < rec_len) must verify full-record CRC and return min(rec_len, max_len) */
+    uint8_t prefix[4] = { 0 };
+    ASSERT_EQ(phon_jlvm_read(&vm, 62u, prefix, sizeof(prefix)), 4);
+    ASSERT_TRUE(memcmp(prefix, bt_rec_v2, 4u) == 0);
+
+    /* Corrupting tail byte beyond max_len must still fail full-record CRC check */
+    nor.mem[a1 + 20u + 7u] ^= 0x01u;
+    ASSERT_EQ(phon_jlvm_read(&vm, 62u, prefix, sizeof(prefix)), PHON_JLVM_ERR_READ_DATA);
+    nor.mem[a1 + 20u + 7u] ^= 0x01u;
 }
 
 static void test_defrag_and_powercut_recovery(void)
