@@ -69,7 +69,6 @@ tone_file_plug
 eq_node_adapter
 phon_peq_node_adapter
 limiter_node_adapter
-gain_node_adapter
 convert_node_adapter
 convert_data_round_node_adapter
 sbc_hwaccel

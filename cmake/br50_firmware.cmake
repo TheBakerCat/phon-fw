@@ -265,6 +265,11 @@ if(NOT PHON_OPEN_VM_CFG)
     set(PHON_VM_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/vm.a")
     set(PHON_CFG_TOOL_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/cfg_tool.a")
 endif()
+option(PHON_OPEN_AAC_EXT "Use independent open C11 AAC MaskROM adapter instead of closed lib_bt_aac_dec_rom_ext.a" ON)
+set(PHON_AAC_EXT_SDK_LIB "")
+if(NOT PHON_OPEN_AAC_EXT)
+    set(PHON_AAC_EXT_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_bt_aac_dec_rom_ext.a")
+endif()
 option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongside jlstream" OFF)
 
 #   Replaced in R2 by open C11 phon_dsp (limiter_plc.c + open_limiter_plc_bridge.c):
@@ -288,6 +293,8 @@ option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongsi
 #     - lib_lc3_codec.a (4 members, 12.2 KB) + lib_jl_codec_common.a (63 members, 69.2 KB)
 #   Replaced in Wave 6 (R1b) by common_util/src/jlvm_cfg.c + open_vm_cfg_bridge.c:
 #     - vm.a (1 member: vm.c.o) + cfg_tool.a (4 members: cfg_btif, syscfg_api, cfg_otp, cfg_bin)
+#   Replaced in Wave 7A by open_aac_bridge.c:
+#     - lib_bt_aac_dec_rom_ext.a (1 member: aac_newapi.o_pi32v2)
 set(PHON_PRUNED_SDK_LIBS
     "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/system.a"
@@ -296,7 +303,7 @@ set(PHON_PRUNED_SDK_LIBS
     "${JIELI_SDK_ROOT}/cpu/br50/liba/le_audio_profile.a"
     ${PHON_LC3_SDK_LIB}
     ${PHON_LDAC_SDK_LIB}
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_bt_aac_dec_rom_ext.a"
+    ${PHON_AAC_EXT_SDK_LIB}
     ${PHON_SBC_MSBC_SDK_LIB}
     ${PHON_JL_CODEC_COMMON_SDK_LIB}
     "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a"
@@ -526,6 +533,16 @@ if(PHON_OPEN_VM_CFG)
     set(PHON_VM_CFG_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_vm_cfg_bridge>")
 endif()
 
+set(PHON_AAC_BRIDGE_OBJ "")
+if(PHON_OPEN_AAC_EXT)
+    add_library(phon_open_aac_bridge OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_aac_bridge.c"
+    )
+    target_include_directories(phon_open_aac_bridge SYSTEM PRIVATE ${PHON_BR50_SDK_INCLUDES})
+    target_compile_definitions(phon_open_aac_bridge PRIVATE ${PHON_BR50_DEFINES})
+    set(PHON_AAC_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_aac_bridge>")
+endif()
+
 set(PHON_LC3_BRIDGE_OBJ "")
 if(PHON_OPEN_LC3_DEC)
     list(APPEND PHON_BR50_DEFINES PHON_OPEN_LC3_DEC=1)
@@ -553,6 +570,7 @@ add_custom_command(
             ${PHON_SBC_MSBC_BRIDGE_OBJ}
             ${PHON_FS_BRIDGE_OBJ}
             ${PHON_VM_CFG_BRIDGE_OBJ}
+            ${PHON_AAC_BRIDGE_OBJ}
             ${PHON_LC3_BRIDGE_OBJ}
             "${PHON_SFC_OBJECT}"
             "${PHON_LEA_ISO_OBJECT}"
