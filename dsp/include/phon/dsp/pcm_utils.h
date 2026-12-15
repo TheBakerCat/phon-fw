@@ -1,0 +1,89 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+/*
+ * dsp/include/phon/dsp/pcm_utils.h
+ *
+ * Portable pure-C11 PCM splicing, silence/noise analysis, format conversion,
+ * and saturation primitives (zero heap, zero SDK headers, stack < 512 B).
+ */
+
+#ifndef PHON_DSP_PCM_UTILS_H
+#define PHON_DSP_PCM_UTILS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PHON_PCM_Q23_MIN_VAL (-8388608)
+#define PHON_PCM_Q23_MAX_VAL (8388607)
+
+/* -------------------------------------------------------------------------
+ * Channel splicing (interleaved stereo <-> mono)
+ * ------------------------------------------------------------------------- */
+
+/* Downmix interleaved 16-bit stereo (L, R) to mono ((L + R) >> 1).
+ * In-place safe when out == in. */
+void phon_pcm_dual_to_single_i16(int16_t *out, const int16_t *in, size_t frames);
+
+/* Duplicate mono 16-bit samples to interleaved stereo (L=x, R=x).
+ * In-place safe when out == in. */
+void phon_pcm_single_to_dual_i16(int16_t *out, const int16_t *in, size_t samples);
+
+/* Downmix interleaved 32-bit stereo (L, R) to mono ((L + R) >> 1).
+ * In-place safe when out == in. */
+void phon_pcm_dual_to_single_i32(int32_t *out, const int32_t *in, size_t frames);
+
+/* Duplicate mono 32-bit samples to interleaved stereo (L=x, R=x).
+ * In-place safe when out == in. */
+void phon_pcm_single_to_dual_i32(int32_t *out, const int32_t *in, size_t samples);
+
+/* -------------------------------------------------------------------------
+ * PCM silence & noise-threshold analysis
+ * ------------------------------------------------------------------------- */
+
+/* Return true if any sample in the buffer is non-zero, false if all-zero
+ * (or ptr == NULL / too short for one sample). byte_len is in bytes;
+ * trailing partial sample bytes (<2 or <4) are ignored. */
+bool phon_pcm_silence_check(const void *ptr, size_t byte_len, bool is_32bit);
+
+/* Return true if any sample strictly exceeds +/- threshold (|sample| > thr).
+ * For is_32bit == true, thr_16bit is scaled by 256 (<< 8) into Q23 domain. */
+bool phon_pcm_noise_check(const void *ptr, size_t byte_len, bool is_32bit, int32_t thr_16bit);
+
+/* -------------------------------------------------------------------------
+ * Format conversion & saturation
+ * ------------------------------------------------------------------------- */
+
+/* Convert 16-bit Q15 samples to 32-bit Q23 (x << 8). In-place safe if out == in. */
+void phon_pcm_i16_to_i32_q23(const int16_t *in, int32_t *out, size_t npoint);
+
+/* Convert 32-bit Q23 samples to 16-bit Q15 with rounding ((x + 0x80) >> 8)
+ * and saturation to [INT16_MIN, INT16_MAX]. In-place safe if out == in. */
+void phon_pcm_i32_q23_to_i16_round(const int32_t *in, int16_t *out, size_t npoint);
+
+/* Sign-extend 16-bit samples to 32-bit without shifting. In-place safe if out == in. */
+void phon_pcm_i16_to_i32_signext(const int16_t *in, int32_t *out, size_t npoint);
+
+/* Saturate 32-bit samples to [INT16_MIN, INT16_MAX] without shifting.
+ * In-place safe if out == in. */
+void phon_pcm_i32_to_i16_sat(const int32_t *in, int16_t *out, size_t npoint);
+
+/* Unpack 3-byte little-endian 24-bit samples to 16-bit (top 16 bits, truncating
+ * LSB byte). In-place safe if out == (const int16_t *)in. */
+void phon_pcm_24p_to_i16(const uint8_t *in, int16_t *out, size_t npoint);
+
+/* Unpack 3-byte little-endian 24-bit samples to sign-extended 32-bit integers.
+ * In-place safe if (const uint8_t *)out == in. */
+void phon_pcm_24p_to_i32(const uint8_t *in, int32_t *out, size_t npoint);
+
+/* Saturate 32-bit samples in-place to signed 24-bit Q23 [-8388608, 8388607]. */
+void phon_pcm_saturate_q23(int32_t *data, size_t npoint);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PHON_DSP_PCM_UTILS_H */

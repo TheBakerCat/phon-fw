@@ -78,7 +78,6 @@ msbc_encoder_plug
 aac_dec_plug
 ldac_dec_plug
 lc3_dec_plug
-capture_sync_adapter
 cvsd_encoder_plug
 cvsd_decoder_plug
 pcm_dec_plug

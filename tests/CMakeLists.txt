@@ -46,6 +46,7 @@ phon_add_host_c_test(test_smart_anc_dsp          "${CMAKE_CURRENT_SOURCE_DIR}/un
 phon_add_host_c_test(test_anc_coeff_layout      "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_anc_coeff_layout.c")
 phon_add_host_c_test(test_cue_synth              "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_cue_synth.c")
 phon_add_host_c_test(test_pcm                    "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_pcm.c")
+phon_add_host_c_test(test_pcm_utils              "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_pcm_utils.c")
 phon_add_host_c_test(test_icm42607p_and_gestures "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_icm42607p_and_gestures.c")
 phon_add_host_c_test(test_ota_and_tentative      "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ota_and_tentative.c")
 phon_add_host_c_test(test_battery_and_sleep      "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_battery_and_sleep.c")

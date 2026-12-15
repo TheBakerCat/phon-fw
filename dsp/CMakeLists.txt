@@ -17,6 +17,7 @@ set(_PHON_DSP_SRCS
     src/ir_loader.c
     src/limiter_plc.c
     src/pcm.c
+    src/pcm_utils.c
     src/cue_synth.c
     src/ldac_dec.c
     src/sbc_codec.c
