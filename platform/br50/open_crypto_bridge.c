@@ -461,9 +461,10 @@ uint32_t g_function(const uint8_t *U_le, const uint8_t *V_le,
 }
 
 void f1_function(const uint8_t *U_le, const uint8_t *V_le,
-                 const uint8_t *X_le, uint8_t Z, uint8_t *out_le)
+                 const uint8_t *X_le, const uint8_t *Z_ptr, uint8_t *out_le)
 {
-    phon_bt_f1_func(g_crypto_key_bytes, U_le, V_le, X_le, Z, out_le);
+    phon_bt_f1_func(g_crypto_key_bytes, U_le, V_le, X_le,
+                    (Z_ptr != NULL) ? *Z_ptr : 0u, out_le);
 }
 
 void f2_function(const uint8_t *W_le, const uint8_t *N1_le, const uint8_t *N2_le,
