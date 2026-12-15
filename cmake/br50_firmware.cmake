@@ -248,6 +248,11 @@ set(PHON_LC3_SDK_LIB "")
 if(NOT PHON_OPEN_LC3_DEC)
     set(PHON_LC3_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_lc3_codec.a")
 endif()
+option(PHON_OPEN_SBC_MSBC "Use independent open C11 SBC/mSBC codec instead of closed lib_sbc_msbc.a" ON)
+set(PHON_SBC_MSBC_SDK_LIB "")
+if(NOT PHON_OPEN_SBC_MSBC)
+    set(PHON_SBC_MSBC_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_sbc_msbc.a")
+endif()
 option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongside jlstream" OFF)
 
 #   Replaced in R2 by open C11 phon_dsp (limiter_plc.c + open_limiter_plc_bridge.c):
@@ -263,6 +268,8 @@ option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongsi
 #   open_{crypto,icsd,printf}_bridge.c:
 #     - crypto_toolbox_Osize.a (all remaining members: uECC_new, bigint, Crypto_hash)
 #     - printf.a, lib_icsd_common_v2.a, aec.a, lib_resample_fast_cal.a
+#   Replaced in Wave 4A (R3c) by dsp/src/sbc_codec.c + open_sbc_msbc_bridge.c:
+#     - lib_sbc_msbc.a (6 members)
 set(PHON_PRUNED_SDK_LIBS
     "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/system.a"
@@ -272,7 +279,7 @@ set(PHON_PRUNED_SDK_LIBS
     ${PHON_LC3_SDK_LIB}
     ${PHON_LDAC_SDK_LIB}
     "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_bt_aac_dec_rom_ext.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_sbc_msbc.a"
+    ${PHON_SBC_MSBC_SDK_LIB}
     "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_jl_codec_common.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/vm.a"
@@ -462,6 +469,19 @@ target_include_directories(phon_open_printf_bridge PRIVATE
 )
 target_compile_definitions(phon_open_printf_bridge PRIVATE ${PHON_BR50_DEFINES})
 
+set(PHON_SBC_MSBC_BRIDGE_OBJ "")
+if(PHON_OPEN_SBC_MSBC)
+    add_library(phon_open_sbc_msbc_bridge OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_sbc_msbc_bridge.c"
+    )
+    target_include_directories(phon_open_sbc_msbc_bridge PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/dsp/include"
+    )
+    target_include_directories(phon_open_sbc_msbc_bridge SYSTEM PRIVATE ${PHON_BR50_SDK_INCLUDES})
+    target_compile_definitions(phon_open_sbc_msbc_bridge PRIVATE ${PHON_BR50_DEFINES})
+    set(PHON_SBC_MSBC_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_sbc_msbc_bridge>")
+endif()
+
 set(PHON_LC3_BRIDGE_OBJ "")
 if(PHON_OPEN_LC3_DEC)
     list(APPEND PHON_BR50_DEFINES PHON_OPEN_LC3_DEC=1)
@@ -486,6 +506,7 @@ add_custom_command(
             $<TARGET_OBJECTS:phon_open_r0b_util_bridge>
             $<TARGET_OBJECTS:phon_open_icsd_bridge>
             $<TARGET_OBJECTS:phon_open_printf_bridge>
+            ${PHON_SBC_MSBC_BRIDGE_OBJ}
             ${PHON_LC3_BRIDGE_OBJ}
             "${PHON_SFC_OBJECT}"
             "${PHON_LEA_ISO_OBJECT}"
@@ -536,6 +557,7 @@ add_custom_command(
         phon_open_r0b_util_bridge $<TARGET_OBJECTS:phon_open_r0b_util_bridge>
         phon_open_icsd_bridge $<TARGET_OBJECTS:phon_open_icsd_bridge>
         phon_open_printf_bridge $<TARGET_OBJECTS:phon_open_printf_bridge>
+        ${PHON_SBC_MSBC_BRIDGE_OBJ}
         ${PHON_LC3_BRIDGE_OBJ}
         phon_app phon_fw_proto phon_services phon_dsp phon_drivers phon_bsp ${PHON_BOARD_TARGET} phon_common_util phon_platform_br50
         "${PHON_GEN_USED}" "${PHON_GEN_LD}" "${PHON_SFC_OBJECT}" "${PHON_LEA_ISO_OBJECT}"

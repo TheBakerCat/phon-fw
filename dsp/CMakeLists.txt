@@ -19,6 +19,7 @@ set(_PHON_DSP_SRCS
     src/pcm.c
     src/cue_synth.c
     src/ldac_dec.c
+    src/sbc_codec.c
     src/lc3_tables.c
     src/lc3_dec.c
     src/src_polyphase.c
