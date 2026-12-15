@@ -478,10 +478,82 @@ static void test_sbc_case(const char *label,
     }
 }
 
+static size_t make_sbc_header_frame(uint8_t *dst,
+                                    int sr_idx, int blocks, int mode, int alloc, int nsb, int bp)
+{
+    const int nch = (mode == PHON_SBC_MODE_MONO) ? 1 : 2;
+    const int joint = (mode == PHON_SBC_MODE_JOINT_STEREO) ? 1 : 0;
+    const int blk_idx = (blocks / 4) - 1;
+    const size_t flen = (size_t)(4 + ((4 * nsb * nch) >> 3) +
+        (mode >= PHON_SBC_MODE_STEREO
+         ? (((joint ? nsb : 0) + blocks * bp + 7) >> 3)
+         : ((blocks * nch * bp + 7) >> 3)));
+    memset(dst, 0x5A, flen);
+    dst[0] = PHON_SBC_SYNCWORD;
+    dst[1] = (uint8_t)((sr_idx << 6) | (blk_idx << 4) | (mode << 2) | (alloc << 1) | (nsb == 8 ? 1 : 0));
+    dst[2] = (uint8_t)bp;
+    dst[3] = 0u;
+    return flen;
+}
+
+static void test_count_frames(void)
+{
+    assert(phon_sbc_count_frames(NULL, 16u) == 0);
+    uint8_t empty[4] = { PHON_SBC_SYNCWORD, 0x9Du, 53u, 0u };
+    assert(phon_sbc_count_frames(empty, 0u) == 0);
+    assert(phon_sbc_count_frames(empty, 3u) == 0);
+
+    static uint8_t pkt[1024];
+    /* Single frame across all 4 channel modes + 4/8 subbands + 4/8/12/16 blocks */
+    const int modes[4] = {
+        PHON_SBC_MODE_MONO, PHON_SBC_MODE_DUAL_CHANNEL,
+        PHON_SBC_MODE_STEREO, PHON_SBC_MODE_JOINT_STEREO
+    };
+    const int blks[4] = { 4, 8, 12, 16 };
+    for (int m = 0; m < 4; ++m) {
+        const int nsb = (m == 0) ? 4 : 8;
+        const int bp = (m == 0) ? 16 : 36;
+        const size_t flen = make_sbc_header_frame(pkt, 3, blks[m], modes[m], PHON_SBC_ALLOC_LOUDNESS, nsb, bp);
+        assert(phon_sbc_count_frames(pkt, flen) == 1);
+        /* Truncated single frame -> 0 */
+        assert(phon_sbc_count_frames(pkt, flen - 1u) == 0);
+    }
+
+    /* Multi-frame A2DP payload (5 frames, including varying bitpool) */
+    size_t off = 0u;
+    for (int i = 0; i < 5; ++i) {
+        const int bp = (i == 2) ? 45 : 53;
+        off += make_sbc_header_frame(pkt + off, 3, 16, PHON_SBC_MODE_JOINT_STEREO,
+                                     PHON_SBC_ALLOC_LOUDNESS, 8, bp);
+    }
+    assert(phon_sbc_count_frames(pkt, off) == 5);
+    /* Trailing truncated 6th frame still returns 5 complete frames */
+    const size_t f6 = make_sbc_header_frame(pkt + off, 3, 16, PHON_SBC_MODE_JOINT_STEREO,
+                                            PHON_SBC_ALLOC_LOUDNESS, 8, 53);
+    assert(phon_sbc_count_frames(pkt, off + f6 - 1u) == 5);
+    assert(phon_sbc_count_frames(pkt, off + f6) == 6);
+
+    /* Corrupt syncword rejection */
+    uint8_t bad[128];
+    const size_t b_len = make_sbc_header_frame(bad, 3, 16, PHON_SBC_MODE_JOINT_STEREO,
+                                               PHON_SBC_ALLOC_LOUDNESS, 8, 53);
+    bad[0] = 0xAAu;
+    assert(phon_sbc_count_frames(bad, b_len) == 0);
+
+    /* 0-bitpool & over-max bitpool rejection */
+    make_sbc_header_frame(bad, 3, 16, PHON_SBC_MODE_JOINT_STEREO,
+                          PHON_SBC_ALLOC_LOUDNESS, 8, 53);
+    bad[2] = 0u;
+    assert(phon_sbc_count_frames(bad, b_len) == 0);
+    bad[2] = 1u;
+    assert(phon_sbc_count_frames(bad, b_len) == 0);
+}
+
 int main(void)
 {
     printf("=== R3c Open C11 SBC/mSBC Codec Unit Tests ===\n");
     test_crc8_and_error_cases();
+    test_count_frames();
     test_msbc_roundtrip(26u, 35.0);
     test_msbc_roundtrip(21u, 35.0);
     test_msbc_roundtrip(8u,  20.0);

@@ -521,6 +521,32 @@ int phon_sbc_parse_header(const uint8_t *frame,
     return PHON_SBC_ERR_SYNC;
 }
 
+int phon_sbc_count_frames(const uint8_t *data, size_t len)
+{
+    if (data == NULL || len < 4u) {
+        return 0;
+    }
+
+    phon_sbc_frame_info_t info;
+    size_t pos = 0u;
+    int count = 0;
+
+    while ((pos + 4u) <= len) {
+        if (data[pos] != PHON_SBC_SYNCWORD) {
+            break;
+        }
+        if (phon_sbc_parse_header(data + pos, len - pos, 0u, &info) != PHON_SBC_OK ||
+            info.frame_bytes < 4u ||
+            (pos + (size_t)info.frame_bytes) > len) {
+            break;
+        }
+        count++;
+        pos += (size_t)info.frame_bytes;
+    }
+
+    return count;
+}
+
 void phon_sbc_dec_init(phon_sbc_dec_t *dec)
 {
     if (dec == NULL) {

@@ -100,6 +100,12 @@ int phon_sbc_parse_header(const uint8_t *frame,
                           uint8_t msbc_bitpool,
                           phon_sbc_frame_info_t *out_info);
 
+/*
+ * Count complete A2DP SBC (0x9C) frames in a contiguous payload buffer.
+ * Returns 0 on NULL, truncated, non-0x9C, or invalid/0-bitpool headers.
+ */
+int phon_sbc_count_frames(const uint8_t *data, size_t len);
+
 void phon_sbc_dec_init(phon_sbc_dec_t *dec);
 void phon_sbc_dec_reset(phon_sbc_dec_t *dec);
 int phon_sbc_dec_set_msbc_bitpool(phon_sbc_dec_t *dec, uint8_t bitpool);

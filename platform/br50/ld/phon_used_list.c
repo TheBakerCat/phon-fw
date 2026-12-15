@@ -71,9 +71,8 @@ phon_peq_node_adapter
 limiter_node_adapter
 convert_node_adapter
 convert_data_round_node_adapter
-sbc_hwaccel
-sbc_decoder_hw_plug
-msbc_decoder_hw_plug
+sbc_decoder_sw_plug
+msbc_decoder_sw_plug
 msbc_encoder_plug
 aac_dec_plug
 ldac_dec_plug

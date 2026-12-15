@@ -272,6 +272,7 @@ if(NOT PHON_OPEN_AAC_EXT)
     set(PHON_AAC_EXT_SDK_LIB "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_bt_aac_dec_rom_ext.a")
 endif()
 option(PHON_OPEN_MEDIA_DSP "Replace media.a pure-DSP helpers and convert/limiter nodes with open C11" ON)
+option(PHON_OPEN_MEDIA_CODECS "Replace media.a codec plugs and sbc_hwaccel with open C11 plugs" ON)
 option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongside jlstream" OFF)
 
 #   Replaced in R2 by open C11 phon_dsp (limiter_plc.c + open_limiter_plc_bridge.c):
@@ -573,6 +574,19 @@ if(PHON_OPEN_MEDIA_DSP)
     set(PHON_MEDIA_DSP_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_media_dsp_bridge>")
 endif()
 
+set(PHON_MEDIA_CODECS_BRIDGE_OBJ "")
+if(PHON_OPEN_MEDIA_CODECS)
+    add_library(phon_open_media_codecs_bridge OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_codecs_bridge.c"
+    )
+    target_include_directories(phon_open_media_codecs_bridge PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/dsp/include"
+    )
+    target_include_directories(phon_open_media_codecs_bridge SYSTEM PRIVATE ${PHON_BR50_SDK_INCLUDES})
+    target_compile_definitions(phon_open_media_codecs_bridge PRIVATE ${PHON_BR50_DEFINES})
+    set(PHON_MEDIA_CODECS_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_media_codecs_bridge>")
+endif()
+
 add_custom_command(
     OUTPUT "${PHON_OUT_ELF}" "${PHON_OUT_MAP}"
     COMMAND "${PI32V2_LTO_WRAPPER}"
@@ -588,6 +602,7 @@ add_custom_command(
             ${PHON_AAC_BRIDGE_OBJ}
             ${PHON_LC3_BRIDGE_OBJ}
             ${PHON_MEDIA_DSP_BRIDGE_OBJ}
+            ${PHON_MEDIA_CODECS_BRIDGE_OBJ}
             "${PHON_SFC_OBJECT}"
             "${PHON_LEA_ISO_OBJECT}"
             ${PHON_OPTIONAL_AUDIO_OBJECTS}
@@ -642,6 +657,7 @@ add_custom_command(
         ${PHON_VM_CFG_BRIDGE_OBJ}
         ${PHON_LC3_BRIDGE_OBJ}
         ${PHON_MEDIA_DSP_BRIDGE_OBJ}
+        ${PHON_MEDIA_CODECS_BRIDGE_OBJ}
         phon_app phon_fw_proto phon_services phon_dsp phon_drivers phon_bsp ${PHON_BOARD_TARGET} phon_common_util phon_platform_br50
         "${PHON_GEN_USED}" "${PHON_GEN_LD}" "${PHON_SFC_OBJECT}" "${PHON_LEA_ISO_OBJECT}"
         ${PHON_OPTIONAL_AUDIO_OBJECTS} ${PHON_GRAPH_OBJECTS} ${PHON_LDAC_OBJECT}
