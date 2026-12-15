@@ -457,8 +457,8 @@ static void phon_lea_mic_drain_locked(void)
         return;
     }
 
-    /* Cap queued backlog to <= 3 frames so voice latency stays low (<30 ms). */
-    const uint32_t max_backlog = (uint32_t)ctx->frame_samples * 3u;
+    /* Cap queued backlog to <= 2 frames so voice latency stays low (<= 20 ms). */
+    const uint32_t max_backlog = (uint32_t)ctx->frame_samples * 2u;
     uint32_t wr = ctx->ring_wr;
     asm volatile("" ::: "memory");
     uint32_t rd = ctx->ring_rd;

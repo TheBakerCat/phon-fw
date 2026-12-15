@@ -124,7 +124,7 @@ const struct task_info task_info_table[] = {
     {"jlstream_0",  5, 0,  768,   0},
     {"phon_peq",     3, 0, 1024,   0},
     {"phon_cue",     4, 0, 1024,   0},
-    {"phon_mic",     4, 0,  768,   0},
+    {"phon_mic",     3, 0,  768,   0},
     {"jlstream_1",  5, 0,  768,   0},
     {"jlstream_2",  5, 0,  768,   0},
     {"jlstream_3",  5, 0,  768,   0},
@@ -172,9 +172,9 @@ static void phon_br50_clock_governor_poll(uint32_t now_ms)
                             phon_br50_bt_is_reconnecting() ||
                             (phon_br50_lea_is_enabled() && !phon_br50_lea_is_connected());
     if (audio_busy) {
-        /* Restore full HSB clock immediately whenever leaving an idle 24/48 MHz clamp
-         * so non-app_core tasks (phon_cue, phon_mic, btstack) never starve at 24 MHz. */
-        if (s_applied_hz != 0u || clk_get("sys") < 96000000u) {
+        /* Restore HSB clock when leaving an idle clamp, but NEVER lower sys below an
+         * active 192 MHz LE Audio / LDAC hold! */
+        if (clk_get("sys") < 120000000u) {
             (void)clk_set_api("sys", 120000000u);
         }
         s_applied_hz = 0u;
@@ -183,7 +183,8 @@ static void phon_br50_clock_governor_poll(uint32_t now_ms)
     }
 
     const uint32_t target_hz =
-        (phon_hw1_probe_is_running() || phon_br50_usb_is_active()) ? 48000000u : 24000000u;
+        (phon_hw1_probe_is_running() || phon_br50_usb_is_active() ||
+         phon_br50_lea_is_connected()) ? 48000000u : 24000000u;
 
     if (s_applied_hz != 0u && target_hz > s_applied_hz) {
         s_idle_since_ms = 0u;

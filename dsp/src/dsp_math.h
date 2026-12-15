@@ -205,16 +205,24 @@ PHON_DSP_ALWAYS_INLINE float phon_dsp_clampf(float x, float lo, float hi)
     return (x < lo) ? lo : ((x > hi) ? hi : x);
 }
 
+/* Division-free IEEE-754 inverse sqrt for strictly positive x > 0 (2-step NR, ~2e-6 rel err) */
+PHON_DSP_ALWAYS_INLINE float phon_dsp_rsqrtf_pos(float x)
+{
+    const float half_x = 0.5f * x;
+    uint32_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    bits = 0x5f3759dfu - (bits >> 1u);
+    float y = 0.0f;
+    memcpy(&y, &bits, sizeof(y));
+    y = y * (1.5f - (half_x * y * y));
+    y = y * (1.5f - (half_x * y * y));
+    return y;
+}
+
 static inline float phon_dsp_sqrtf(float x)
 {
     if (x <= 0.0f) { return 0.0f; }
-    uint32_t bits = 0u;
-    memcpy(&bits, &x, sizeof(bits));
-    bits = (bits >> 1u) + (127u << 22u);
-    float y = 0.0f;
-    memcpy(&y, &bits, sizeof(y));
-    for (int i = 0; i < 4; i++) { y = 0.5f * (y + (x / y)); }
-    return y;
+    return x * phon_dsp_rsqrtf_pos(x);
 }
 
 static inline void phon_dsp_sin_cosf(float x, float *out_sin, float *out_cos)
@@ -244,7 +252,7 @@ static inline float phon_dsp_log10f(float x)
     float m = 1.0f;
     memcpy(&m, &bits, sizeof(m));
     if (m >= 1.41421356f) { m *= 0.5f; exp2 += 1; }
-    const float u = (m - 1.0f) / (m + 1.0f);
+    const float u = (m - 1.0f) * phon_dsp_rcpf_pos(m + 1.0f);
     const float u2 = u * u;
     const float ln_m = 2.0f * u * (1.0f + u2 * (0.33333334f + u2 * (0.2f + u2 * 0.14285715f)));
     return (((float)exp2 * 0.69314718f) + ln_m) * 0.43429448f;

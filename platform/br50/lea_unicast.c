@@ -476,10 +476,10 @@ void phon_br50_lea_hold_clock(void)
     if (!g_lea_clk_held) {
         /* 192 MHz covers concurrent Dual-CIS 48 kHz LC3 dec + LC3 enc + 2x JL_EQ + Limiter + 4-mic Smart ANC */
         clock_alloc("lea_lc3", 192000000u);
-        if (clk_get("sys") < 96000000u) {
-            (void)clk_set_api("sys", 192000000u);
-        }
         g_lea_clk_held = true;
+    }
+    if (clk_get("sys") < 192000000u) {
+        (void)clk_set_api("sys", 192000000u);
     }
 }
 

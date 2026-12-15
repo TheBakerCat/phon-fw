@@ -60,18 +60,30 @@ static float lc3_asinf(float x)
     return sgn * res;
 }
 
-/* Exact Q11 Shannon bit cost of a 10-bit AC symbol frequency sf in [1..1024]:
- * bits_q11 = round(2048 * -log2(sf / 1024)) = 20480 - round(2048 * log2(sf)) */
+/* Integer-only Q11 Shannon bit cost of a 10-bit AC symbol frequency sf in [1..1024]:
+ * bits_q11 = round(2048 * -log2(sf / 1024)) = 20480 - round(2048 * log2(sf)), max err <= 1 Q11 */
 static inline uint32_t lc3_ac_sym_bits_q11(uint16_t sf)
 {
+    static const uint16_t k_log2_q11_lut[33] = {
+           0u,   91u,  179u,  265u,  348u,  429u,  508u,  585u,
+         659u,  732u,  803u,  873u,  941u, 1007u, 1072u, 1136u,
+        1198u, 1259u, 1319u, 1377u, 1435u, 1491u, 1546u, 1600u,
+        1653u, 1706u, 1757u, 1808u, 1857u, 1906u, 1954u, 2001u,
+        2048u
+    };
     if (sf == 0u) {
         return 20480u;
     }
     if (sf >= 1024u) {
         return 0u;
     }
-    const float bits = 20480.0f - (2048.0f * phon_lc3_log2f((float)sf));
-    return (bits > 0.0f) ? (uint32_t)(bits + 0.5f) : 0u;
+    const uint32_t k    = phon_lc3_floor_log2_u32((uint32_t)sf);
+    const uint32_t m    = ((uint32_t)sf << (10u - k)) - 1024u;
+    const uint32_t idx  = m >> 5u;
+    const uint32_t rem  = m & 31u;
+    const uint32_t l2_f = (uint32_t)k_log2_q11_lut[idx] +
+                          ((((uint32_t)(k_log2_q11_lut[idx + 1u] - k_log2_q11_lut[idx]) * rem) + 16u) >> 5u);
+    return 20480u - ((k << 11u) + l2_f);
 }
 
 /* ---------------- Backward Bitstream Writer (End -> Front, LSB-first) ---------------- */
@@ -386,7 +398,7 @@ static void lc3_pvq_search(const float *target, uint8_t dim, uint8_t k_pulses,
     float yy = 0.0f;
 
     if (sum_abs > 1e-12f && k_pulses > 1u) {
-        const float proj = (float)(k_pulses - 1u) / sum_abs;
+        const float proj = (float)(k_pulses - 1u) * phon_dsp_rcpf_pos(sum_abs);
         for (uint8_t i = 0u; i < dim; ++i) {
             const int16_t yi = (int16_t)(abs_t[i] * proj);
             if (yi > 0) {
@@ -467,9 +479,11 @@ static PHON_LC3_NOINLINE void lc3_sns_encode(uint8_t sr_idx, uint16_t nb, uint8_
         memcpy(e64, band_en, 64u * sizeof(float));
     }
 
-    /* 3-tap smoothing + pre-emphasis */
+    /* 3-tap smoothing + pre-emphasis (geometric recurrence: 1 pow10f instead of 64) */
     float ep_sum = 0.0f;
     const float tilt = tilt_tab[sr_idx];
+    const float pre_step = phon_lc3_pow10f(tilt * (1.0f / 630.0f));
+    float pre = 1.0f;
     for (uint8_t b = 0u; b < 64u; ++b) {
         float es;
         if (b == 0u) {
@@ -479,9 +493,9 @@ static PHON_LC3_NOINLINE void lc3_sns_encode(uint8_t sr_idx, uint16_t nb, uint8_
         } else {
             es = (0.25f * e64[b - 1u]) + (0.5f * e64[b]) + (0.25f * e64[b + 1u]);
         }
-        const float pre = phon_lc3_pow10f(((float)b * tilt) * (1.0f / 630.0f));
         ep[b] = es * pre;
         ep_sum += ep[b];
+        pre *= pre_step;
     }
 
     /* -40 dB noise floor + 0.5*log2 */
@@ -581,10 +595,10 @@ static PHON_LC3_NOINLINE void lc3_sns_encode(uint8_t sr_idx, uint16_t nb, uint8_
     y_reg_b[best_b] = (sns_rot[10u + best_b] < 0.0f) ? -1 : 1;
 
     const float corr[4] = {
-        (xy_ra + best_b_abs) / phon_dsp_sqrtf(yy_ra + 1.0f),
-        xy_ra / phon_dsp_sqrtf(yy_ra),
-        xy_n  / phon_dsp_sqrtf(yy_n),
-        xy_f  / phon_dsp_sqrtf(yy_f)
+        (xy_ra + best_b_abs) * phon_dsp_rsqrtf_pos(yy_ra + 1.0f),
+        xy_ra * phon_dsp_rsqrtf_pos(yy_ra),
+        xy_n  * phon_dsp_rsqrtf_pos(yy_n),
+        xy_f  * phon_dsp_rsqrtf_pos(yy_f)
     };
     static const uint8_t ngains[4] = { 2u, 4u, 4u, 8u };
 
@@ -662,7 +676,7 @@ static PHON_LC3_NOINLINE uint32_t lc3_tns_encode(float *spec, uint8_t dms_idx, u
                 r[0] += 1.0f;
                 continue;
             }
-            const float inv_e0 = 1.0f / e0;
+            const float inv_e0 = phon_dsp_rcpf_pos(e0);
             r[0] += 1.0f;
             for (uint8_t k = 1u; k <= 8u; ++k) {
                 float acc = 0.0f;
@@ -691,7 +705,7 @@ static PHON_LC3_NOINLINE uint32_t lc3_tns_encode(float *spec, uint8_t dms_idx, u
             for (uint8_t i = 0u; i < k; ++i) {
                 acc += a[i] * r[k - i];
             }
-            float rc = -acc / err;
+            float rc = -acc * phon_dsp_rcpf_pos(err);
             if (rc > 0.999f)  { rc = 0.999f; }
             if (rc < -0.999f) { rc = -0.999f; }
             an[0] = 1.0f;
@@ -706,7 +720,7 @@ static PHON_LC3_NOINLINE uint32_t lc3_tns_encode(float *spec, uint8_t dms_idx, u
             }
         }
 
-        const float pred_gain = (err > 1e-12f) ? (r[0] / err) : 0.0f;
+        const float pred_gain = (err > 1e-12f) ? (r[0] * phon_dsp_rcpf_pos(err)) : 0.0f;
         if (pred_gain <= 1.5f) {
             continue;
         }

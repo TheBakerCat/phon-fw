@@ -117,9 +117,20 @@ static uint8_t ac_dec_sym(lc3_ac_dec_t *ac, const uint16_t *cumfreq, uint8_t nsy
         ac->bec = true;
         return 0u;
     }
-    uint8_t val = (uint8_t)(nsyms - 1u);
-    while (val > 0u && ac->low < (tmp * (uint32_t)cumfreq[val])) {
-        --val;
+    /* Fast-path val == 0 (most frequent LC3 spectral symbol), else binary search */
+    uint8_t val = 0u;
+    if (nsyms > 1u && ac->low >= (tmp * (uint32_t)cumfreq[1])) {
+        uint8_t lo = 1u;
+        uint8_t hi = nsyms;
+        while ((uint8_t)(lo + 1u) < hi) {
+            const uint8_t mid = (uint8_t)((lo + hi) >> 1u);
+            if (ac->low < (tmp * (uint32_t)cumfreq[mid])) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        val = lo;
     }
     const uint32_t cf = (uint32_t)cumfreq[val];
     const uint32_t sf = (uint32_t)cumfreq[val + 1u] - cf;
@@ -682,20 +693,21 @@ static PHON_LC3_NOINLINE int lc3_decode_channel(phon_lc3_dec_t *dec, uint8_t ch_
         const uint16_t nf_start = (dec->dms_idx == 0u) ? 18u : 24u;
         const uint16_t nf_width = (dec->dms_idx == 0u) ? 2u  : 3u;
 
-        for (uint16_t k = nf_start; k < bw_stop; ++k) {
-            const uint16_t lo = (uint16_t)(k - nf_width);
-            uint16_t hi = (uint16_t)(k + nf_width);
-            if (hi >= bw_stop) { hi = (uint16_t)(bw_stop - 1u); }
-            bool all_zero = true;
-            for (uint16_t i = lo; i <= hi; ++i) {
-                if (qspec[i] != 0) {
-                    all_zero = false;
-                    break;
-                }
+        if (nf_start < bw_stop) {
+            uint16_t init_hi = (uint16_t)(nf_start + nf_width);
+            if (init_hi >= bw_stop) { init_hi = (uint16_t)(bw_stop - 1u); }
+            uint32_t nz_cnt = 0u;
+            for (uint16_t i = (uint16_t)(nf_start - nf_width); i <= init_hi; ++i) {
+                if (qspec[i] != 0) { ++nz_cnt; }
             }
-            if (all_zero) {
-                nf_seed = (uint16_t)((13849u + (uint32_t)nf_seed * 31821u) & 0xffffu);
-                sc->spec[k] = (nf_seed < 0x8000u) ? l_nf : -l_nf;
+            for (uint16_t k = nf_start; k < bw_stop; ++k) {
+                if (nz_cnt == 0u) {
+                    nf_seed = (uint16_t)((13849u + (uint32_t)nf_seed * 31821u) & 0xffffu);
+                    sc->spec[k] = (nf_seed < 0x8000u) ? l_nf : -l_nf;
+                }
+                if (qspec[(uint16_t)(k - nf_width)] != 0) { --nz_cnt; }
+                const uint16_t next_hi = (uint16_t)(k + 1u + nf_width);
+                if (next_hi < bw_stop && qspec[next_hi] != 0) { ++nz_cnt; }
             }
         }
     }

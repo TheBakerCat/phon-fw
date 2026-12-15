@@ -506,7 +506,7 @@ typedef struct {
     volatile uint32_t ENCRES2; /* +0x14 */
     volatile uint32_t ENCRES3; /* +0x18 */
     volatile uint32_t NONCE;   /* +0x1C */
-    volatile uint8_t  HEADER;  /* +0x20 (+3 bytes padding) */
+    volatile uint32_t HEADER;  /* +0x20 (32-bit SFR write matching stock aes_hw) */
     volatile uint32_t SRCADR;  /* +0x24 */
     volatile uint32_t DSTADR;  /* +0x28 */
     volatile uint32_t CTCNT;   /* +0x2C */
@@ -519,9 +519,10 @@ typedef struct {
 
 #define PHON_JL_AES_BASE       0x00FE1500u
 #define PHON_JL_AES            ((phon_jl_aes_regs_t *)PHON_JL_AES_BASE)
-#define PHON_MMU_VADDR_BASE    0x00400000u
+#define PHON_RAM0_PHYS_START   0x00100000u
+#define PHON_RAM0_PHYS_END     0x00160000u
 #define PHON_CCM_BOUNCE_MAX    264u
-#define PHON_AES_POLL_LIMIT    20000u
+#define PHON_AES_POLL_LIMIT    40000u
 
 extern void local_irq_disable(void);
 extern void local_irq_enable(void);
@@ -621,6 +622,10 @@ void aes128_start_enc(const uint8_t *key, const uint8_t *plaintext, uint8_t *out
 
     phon_jl_aes_lock();
 
+    /* Clear any sticky CCM/AES pending bit before loading new key/state. */
+    aes->CON = 0x40000000u;
+    phon_jl_csync();
+
     aes->KEY = phon_load_be32(key + 12u);
     aes->KEY = phon_load_be32(key + 8u);
     aes->KEY = phon_load_be32(key + 4u);
@@ -705,8 +710,14 @@ void ccm_memory_v2(const uint8_t *key, const uint8_t *nonce,
 
     const uintptr_t src_addr = (uintptr_t)src;
     const uintptr_t dst_addr = (uintptr_t)dst;
-    const bool need_src_bounce = (src_addr >= PHON_MMU_VADDR_BASE) || ((src_addr & 3u) != 0u);
-    const bool need_dst_bounce = (dst_addr >= PHON_MMU_VADDR_BASE) || ((dst_addr & 3u) != 0u) ||
+    const bool src_in_ram0 = (src_addr >= PHON_RAM0_PHYS_START) &&
+                             (src_addr < PHON_RAM0_PHYS_END) &&
+                             ((PHON_RAM0_PHYS_END - src_addr) >= (uintptr_t)ptlen);
+    const bool dst_in_ram0 = (dst_addr >= PHON_RAM0_PHYS_START) &&
+                             (dst_addr < PHON_RAM0_PHYS_END) &&
+                             ((PHON_RAM0_PHYS_END - dst_addr) >= (uintptr_t)ptlen);
+    const bool need_src_bounce = (!src_in_ram0) || ((src_addr & 3u) != 0u);
+    const bool need_dst_bounce = (!dst_in_ram0) || ((dst_addr & 3u) != 0u) ||
                                  (src_addr == dst_addr);
 
     if (ptlen > PHON_CCM_BOUNCE_MAX && (need_src_bounce || need_dst_bounce)) {
@@ -719,6 +730,10 @@ void ccm_memory_v2(const uint8_t *key, const uint8_t *nonce,
     bool hw_ok = true;
 
     phon_jl_aes_lock();
+
+    /* Clear any sticky CCM done pending bit (bit 31, W1C via bit 30) before starting. */
+    aes->CON = 0x40000000u;
+    phon_jl_csync();
 
     const uint8_t *hw_src = src;
     uint8_t *hw_dst = dst;
@@ -757,7 +772,7 @@ void ccm_memory_v2(const uint8_t *key, const uint8_t *nonce,
         aes->NONCE = phon_load_le32(nonce + 4u);
         aes->NONCE = phon_load_le32(nonce + 8u);
         aes->NONCE = (uint32_t)nonce[12];
-        aes->HEADER = (header != NULL) ? header[0] : 0u;
+        aes->HEADER = (header != NULL) ? (uint32_t)header[0] : 0u;
         ccm_status = 0u;
 
         aes->SRCADR = (uint32_t)(uintptr_t)hw_src;

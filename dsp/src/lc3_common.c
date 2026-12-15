@@ -60,7 +60,7 @@ float phon_lc3_log2f(float x)
         exp_i += 1;
     }
     /* Atanh series: ln(m) = 2*(u + u^3/3 + u^5/5 + u^7/7), u = (m-1)/(m+1), |u| <= 0.1716 */
-    const float u  = (m - 1.0f) / (m + 1.0f);
+    const float u  = (m - 1.0f) * phon_dsp_rcpf_pos(m + 1.0f);
     const float u2 = u * u;
     const float ln_m = 2.0f * u * (1.0f + u2 * (0.33333334f + u2 * (0.20000000f + u2 * 0.14285715f)));
     return (float)exp_i + (ln_m * 1.44269504f);
@@ -73,12 +73,19 @@ float phon_lc3_log10f(float x)
 
 uint32_t phon_lc3_floor_log2_u32(uint32_t x)
 {
+    if (x <= 1u) {
+        return 0u;
+    }
+#if defined(__GNUC__) || defined(__clang__)
+    return 31u - (uint32_t)__builtin_clz(x);
+#else
     uint32_t r = 0u;
     while (x > 1u) {
         x >>= 1u;
         ++r;
     }
     return r;
+#endif
 }
 
 /* ---------------- Parameter & Bit-Budget Helpers ---------------- */
@@ -246,16 +253,18 @@ static void lc3_complex_ifft_unscaled(float *re, float *im, float *tmp_re, float
         const uint16_t r = radices[s];
         const uint16_t stride = (uint16_t)(m / (r * sub_size));
         const uint16_t period = (uint16_t)(r * sub_size);
-        const float angle_step = (2.0f * PHON_DSP_PI_F) / (float)period;
+        const float angle_step = (2.0f * PHON_DSP_PI_F) * phon_dsp_rcpf_pos((float)period);
+        float sd = 0.0f, cd = 1.0f;
+        if (sub_size > 1u) {
+            phon_dsp_sin_cosf(angle_step, &sd, &cd);
+        }
+        float s1 = 0.0f, c1 = 1.0f;
 
         for (uint16_t k = 0u; k < sub_size; ++k) {
-            const float ang = angle_step * (float)k;
-            float s1 = 0.0f, c1 = 1.0f;
             float s2 = 0.0f, c2 = 1.0f;
             float s3 = 0.0f, c3 = 1.0f;
             float s4 = 0.0f, c4 = 1.0f;
             if (k != 0u) {
-                phon_dsp_sin_cosf(ang, &s1, &c1);
                 if (r > 2u) {
                     c2 = (c1 * c1) - (s1 * s1);
                     s2 = 2.0f * s1 * c1;
@@ -351,6 +360,17 @@ static void lc3_complex_ifft_unscaled(float *re, float *im, float *tmp_re, float
                     out_i[base_out + 4u * sub_size] = r1i - i1r;
                 }
             }
+            if ((uint16_t)(k + 1u) < sub_size) {
+                const float nc = (c1 * cd) - (s1 * sd);
+                const float ns = (s1 * cd) + (c1 * sd);
+                c1 = nc;
+                s1 = ns;
+                if ((k & 31u) == 31u) {
+                    const float renorm = 0.5f * (3.0f - ((c1 * c1) + (s1 * s1)));
+                    c1 *= renorm;
+                    s1 *= renorm;
+                }
+            }
         }
         sub_size = period;
         float *srp = in_r; in_r = out_r; out_r = srp;
@@ -369,31 +389,52 @@ static void lc3_complex_ifft_unscaled(float *re, float *im, float *tmp_re, float
 static void lc3_dct4_ortho(const float *in, float *out, uint16_t n, phon_lc3_scratch_t *sc)
 {
     const uint16_t m = (uint16_t)(n >> 1u);
-    const float pre_step  = PHON_DSP_PI_F / (float)n;
-    const float post_step = PHON_DSP_PI_F / (float)n;
-    const float post_base = (0.25f * PHON_DSP_PI_F) / (float)n;
-    const float norm = phon_dsp_sqrtf(2.0f / (float)n);
+    const float inv_n = phon_dsp_rcpf_pos((float)n);
+    const float step  = PHON_DSP_PI_F * inv_n;
+    const float base  = (0.125f * PHON_DSP_PI_F) * inv_n;
+    const float norm  = phon_dsp_sqrtf(2.0f * inv_n);
+
+    float sd = 0.0f, cd = 1.0f;
+    float s0 = 0.0f, c0 = 1.0f;
+    phon_dsp_sin_cosf(step, &sd, &cd);
+    phon_dsp_sin_cosf(base, &s0, &c0);
 
     /* Split angle: pi/N * (2r + 0.5) * (2k + 0.5) = 2pi/M*r*k + pi/N*(r + 0.125) + pi/N*(k + 0.125) */
+    float sr = s0, cr = c0;
     for (uint16_t r = 0u; r < m; ++r) {
         const float a = in[2u * r];
         const float b = -in[(uint16_t)(n - 1u - (2u * r))];
-        float sr = 0.0f, cr = 1.0f;
-        phon_dsp_sin_cosf((pre_step * (float)r) + (0.5f * post_base), &sr, &cr);
         sc->u_work.fft.re[r] = (a * cr) - (b * sr);
         sc->u_work.fft.im[r] = (a * sr) + (b * cr);
+        const float nc = (cr * cd) - (sr * sd);
+        const float ns = (sr * cd) + (cr * sd);
+        cr = nc;
+        sr = ns;
+        if ((r & 31u) == 31u) {
+            const float renorm = 0.5f * (3.0f - ((cr * cr) + (sr * sr)));
+            cr *= renorm;
+            sr *= renorm;
+        }
     }
 
     lc3_complex_ifft_unscaled(sc->u_work.fft.re, sc->u_work.fft.im,
                               sc->u_work.fft.tmp_re, sc->u_work.fft.tmp_im, m);
 
+    float sk = s0, ck = c0;
     for (uint16_t k = 0u; k < m; ++k) {
-        float sk = 0.0f, ck = 1.0f;
-        phon_dsp_sin_cosf((post_step * (float)k) + (0.5f * post_base), &sk, &ck);
         const float zr = sc->u_work.fft.re[k];
         const float zi = sc->u_work.fft.im[k];
         out[2u * k] = norm * ((zr * ck) - (zi * sk));
         out[(uint16_t)(n - 1u - (2u * k))] = norm * ((zr * sk) + (zi * ck));
+        const float nc = (ck * cd) - (sk * sd);
+        const float ns = (sk * cd) + (ck * sd);
+        ck = nc;
+        sk = ns;
+        if ((k & 31u) == 31u) {
+            const float renorm = 0.5f * (3.0f - ((ck * ck) + (sk * sk)));
+            ck *= renorm;
+            sk *= renorm;
+        }
     }
 }
 
@@ -480,6 +521,22 @@ void phon_lc3_imdct_block(const float *spec, uint8_t dms_idx, uint8_t sr_idx,
 
 /* ---------------- 16-Point Orthogonalized DCT-II / IDCT-II ---------------- */
 
+static inline float lc3_cos32_lut(uint32_t m)
+{
+    static const float k_cos32[17] = {
+        1.00000000f, 0.99518473f, 0.98078528f, 0.95694034f,
+        0.92387953f, 0.88192126f, 0.83146961f, 0.77301045f,
+        0.70710678f, 0.63439328f, 0.55557023f, 0.47139674f,
+        0.38268343f, 0.29028468f, 0.19509032f, 0.09801714f,
+        0.00000000f
+    };
+    m &= 63u;
+    if (m <= 16u) { return  k_cos32[m]; }
+    if (m <= 32u) { return -k_cos32[32u - m]; }
+    if (m <= 48u) { return -k_cos32[m - 32u]; }
+    return k_cos32[64u - m];
+}
+
 void phon_lc3_dct16_fwd(const float in[16], float out[16])
 {
     const float c0 = 0.25f;
@@ -488,10 +545,7 @@ void phon_lc3_dct16_fwd(const float in[16], float out[16])
         float acc = 0.0f;
         const float scale = (k == 0u) ? c0 : ck;
         for (uint8_t n = 0u; n < 16u; ++n) {
-            float s = 0.0f, c = 1.0f;
-            const float ang = (PHON_DSP_PI_F * ((float)n + 0.5f) * (float)k) * (1.0f / 16.0f);
-            phon_dsp_sin_cosf(ang, &s, &c);
-            acc += in[n] * c;
+            acc += in[n] * lc3_cos32_lut(((2u * (uint32_t)n) + 1u) * (uint32_t)k);
         }
         out[k] = scale * acc;
     }
@@ -503,11 +557,9 @@ void phon_lc3_dct16_inv(const float in[16], float out[16])
     const float ck = 0.35355339f; /* sqrt(2)/4 */
     for (uint8_t n = 0u; n < 16u; ++n) {
         float acc = c0 * in[0];
+        const uint32_t base = (2u * (uint32_t)n) + 1u;
         for (uint8_t k = 1u; k < 16u; ++k) {
-            float s = 0.0f, c = 1.0f;
-            const float ang = (PHON_DSP_PI_F * ((float)n + 0.5f) * (float)k) * (1.0f / 16.0f);
-            phon_dsp_sin_cosf(ang, &s, &c);
-            acc += ck * in[k] * c;
+            acc += ck * in[k] * lc3_cos32_lut(base * (uint32_t)k);
         }
         out[n] = acc;
     }
@@ -600,7 +652,7 @@ void phon_lc3_sns_reconstruct_16(uint8_t ind_lf, uint8_t ind_hf,
         const float yf = (float)y[i];
         energy += yf * yf;
     }
-    const float inv_norm = (energy > 0.0f) ? (1.0f / phon_dsp_sqrtf(energy)) : 0.0f;
+    const float inv_norm = (energy > 0.0f) ? phon_dsp_rsqrtf_pos(energy) : 0.0f;
 
     float xq[16];
     for (uint8_t i = 0u; i < 16u; ++i) {
