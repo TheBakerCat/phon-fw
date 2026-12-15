@@ -80,6 +80,10 @@ extern void hci_iso_receive_callback_register_for_bis(
 extern bool phon_br50_ble_is_control_con_handle(uint16_t con_handle);
 extern const u8 *phon_br50_bt_get_lea_mac(void);
 extern void *le_hci_connection_for_handle(u16 con_handle);
+extern uint8_t le_hci_stack[];
+#define PHON_LE_HCI_STACK_ISO_CB_OFF 0x0B10u
+typedef void (*phon_iso_rx_cb_t)(uint8_t packet_type, uint16_t channel,
+                                 uint8_t *packet, uint16_t size);
 extern u8   le_audio_get_user_sirk(u8 *sirk);
 extern void le_audio_adv_open_success(void *le_audio_ble_hdl, u8 *addr);
 extern u8   le_audio_need_requesting_phone_connection(void) __attribute__((weak));
@@ -1279,6 +1283,14 @@ void hci_iso_handle_command_status_event(uint8_t *packet, uint16_t size)
 
 void hci_iso_packet_handler(uint8_t *packet, uint16_t size)
 {
+    if (packet == NULL || size < 4u) {
+        return;
+    }
+    phon_iso_rx_cb_t rx_cb =
+        *(phon_iso_rx_cb_t *)(uintptr_t)(le_hci_stack + PHON_LE_HCI_STACK_ISO_CB_OFF);
+    if (rx_cb != NULL) {
+        rx_cb(0x05u, 0u, packet, size);
+    }
     phon_auracast_iso_bis_cb(packet, size);
 }
 
