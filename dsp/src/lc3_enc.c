@@ -31,17 +31,17 @@
 
 /* ---------------- Pure-float math & bit-cost helpers ---------------- */
 
-static inline float lc3_fabsf(float x)
+PHON_LC3_INLINE float lc3_fabsf(float x)
 {
     return (x < 0.0f) ? -x : x;
 }
 
-static inline int32_t lc3_nint(float x)
+PHON_LC3_INLINE int32_t lc3_nint(float x)
 {
     return (x >= 0.0f) ? (int32_t)(x + 0.5f) : (int32_t)(x - 0.5f);
 }
 
-static inline int32_t lc3_clamp_i32(int32_t x, int32_t lo, int32_t hi)
+PHON_LC3_INLINE int32_t lc3_clamp_i32(int32_t x, int32_t lo, int32_t hi)
 {
     return (x < lo) ? lo : ((x > hi) ? hi : x);
 }
@@ -62,7 +62,7 @@ static float lc3_asinf(float x)
 
 /* Integer-only Q11 Shannon bit cost of a 10-bit AC symbol frequency sf in [1..1024]:
  * bits_q11 = round(2048 * -log2(sf / 1024)) = 20480 - round(2048 * log2(sf)), max err <= 1 Q11 */
-static inline uint32_t lc3_ac_sym_bits_q11(uint16_t sf)
+PHON_LC3_INLINE uint32_t lc3_ac_sym_bits_q11(uint16_t sf)
 {
     static const uint16_t k_log2_q11_lut[33] = {
            0u,   91u,  179u,  265u,  348u,  429u,  508u,  585u,
@@ -105,7 +105,7 @@ static void side_wr_init(lc3_side_wr_t *wr, uint8_t *buf, uint16_t nbytes)
     wr->total_bits   = (uint32_t)nbytes * 8u;
 }
 
-static void side_wr_bit(lc3_side_wr_t *wr, uint32_t bit)
+PHON_LC3_INLINE void side_wr_bit(lc3_side_wr_t *wr, uint32_t bit)
 {
     if (wr->bp_side < 0 || wr->bits_written >= wr->total_bits) {
         return;
@@ -124,7 +124,7 @@ static void side_wr_bit(lc3_side_wr_t *wr, uint32_t bit)
     wr->bits_written++;
 }
 
-static void side_wr_uint(lc3_side_wr_t *wr, uint32_t val, uint8_t nbits)
+PHON_LC3_INLINE void side_wr_uint(lc3_side_wr_t *wr, uint32_t val, uint8_t nbits)
 {
     for (uint8_t i = 0u; i < nbits; ++i) {
         side_wr_bit(wr, (val >> i) & 1u);
@@ -192,7 +192,7 @@ static void ac_enc_shift(lc3_ac_enc_t *ac)
     ac->low = (ac->low << 8u) & 0x00ffffffu;
 }
 
-static void ac_enc_sym(lc3_ac_enc_t *ac, const uint16_t *cumfreq, uint8_t sym)
+PHON_LC3_INLINE void ac_enc_sym(lc3_ac_enc_t *ac, const uint16_t *cumfreq, uint8_t sym)
 {
     const uint32_t r  = ac->range >> 10u;
     const uint32_t cf = (uint32_t)cumfreq[sym];
@@ -1007,21 +1007,22 @@ static uint8_t lc3_estimate_noise_level(const float *spec, const int32_t *qspec,
     float sum_abs = 0.0f;
     uint32_t sum_k = 0u;
 
-    for (uint16_t k = nf_start; k < bw_stop; ++k) {
-        const uint16_t lo = (uint16_t)(k - nf_width);
-        uint16_t hi = (uint16_t)(k + nf_width);
-        if (hi >= bw_stop) { hi = (uint16_t)(bw_stop - 1u); }
-        bool all_zero = true;
-        for (uint16_t i = lo; i <= hi; ++i) {
-            if (qspec[i] != 0) {
-                all_zero = false;
-                break;
-            }
+    if (nf_start < bw_stop) {
+        uint16_t init_hi = (uint16_t)(nf_start + nf_width);
+        if (init_hi >= bw_stop) { init_hi = (uint16_t)(bw_stop - 1u); }
+        uint32_t nz_cnt = 0u;
+        for (uint16_t i = (uint16_t)(nf_start - nf_width); i <= init_hi; ++i) {
+            if (qspec[i] != 0) { ++nz_cnt; }
         }
-        if (all_zero) {
-            sum_abs += lc3_fabsf(spec[k]);
-            sum_k   += (uint32_t)k;
-            ++cnt;
+        for (uint16_t k = nf_start; k < bw_stop; ++k) {
+            if (nz_cnt == 0u) {
+                sum_abs += lc3_fabsf(spec[k]);
+                sum_k   += (uint32_t)k;
+                ++cnt;
+            }
+            if (qspec[(uint16_t)(k - nf_width)] != 0) { --nz_cnt; }
+            const uint16_t next_hi = (uint16_t)(k + 1u + nf_width);
+            if (next_hi < bw_stop && qspec[next_hi] != 0) { ++nz_cnt; }
         }
     }
 

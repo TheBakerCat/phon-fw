@@ -213,8 +213,9 @@ static void phon_lea_mic_adc_output(void *priv, s16 *data, int bytes)
         g_mic_diag.ring_drop_n++;
         return;
     }
-    asm volatile("" ::: "memory");
+    __asm__ volatile("csync" ::: "memory");
     ctx->ring_wr = wr + nsmp;
+    __asm__ volatile("csync" ::: "memory");
     if (g_mic_worker_started) {
         (void)os_sem_post(&g_mic_tx_sem);
     }
@@ -248,6 +249,7 @@ static u16 phon_lea_mic_enc_output(void *priv, u8 *buf, u16 len)
 static void phon_lea_mic_close_now(void)
 {
     g_mic_tx_halted = true;
+    __asm__ volatile("csync" ::: "memory");
     g_mic_waiting_anc = false;
     if (g_mic_sync_init) { (void)os_mutex_pend(&g_mic_ctx_mutex, 0); }
     phon_lea_mic_ctx_t *ctx = g_mic_ctx;
@@ -432,6 +434,7 @@ void phon_br50_lea_mic_request_stop(uint16_t cis_hdl)
     if (cis_hdl == 0u || cis_hdl == g_mic_req_cis_hdl ||
         (g_mic_ctx != NULL && cis_hdl == g_mic_ctx->cis_hdl)) {
         g_mic_tx_halted   = true;
+        __asm__ volatile("csync" ::: "memory");
         g_mic_open_req    = false;
         g_mic_close_req   = true;
         g_mic_req_cis_hdl = 0u;
@@ -460,7 +463,7 @@ static void phon_lea_mic_drain_locked(void)
     /* Cap queued backlog to <= 2 frames so voice latency stays low (<= 20 ms). */
     const uint32_t max_backlog = (uint32_t)ctx->frame_samples * 2u;
     uint32_t wr = ctx->ring_wr;
-    asm volatile("" ::: "memory");
+    __asm__ volatile("csync" ::: "memory");
     uint32_t rd = ctx->ring_rd;
     if ((wr - rd) > max_backlog) {
         rd = wr - max_backlog;

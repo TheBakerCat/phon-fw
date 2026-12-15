@@ -342,9 +342,12 @@ static void phon_stage_crash_record(const char *kind, bool is_assert,
     st.rets = rets_val;
     st.psr  = emu_val;
 
-    /* "EX s=14 c=XXXXXXXX h=XXXXXXXX i=XX" = 34 chars, fits tag_log[36] lossless. */
-    size_t p = phon_buf_str(st.tag_log, 0u, sizeof(st.tag_log),
-                           (file == NULL && system_fault != NULL) ? "EX" : kind);
+    /* "EX0 s=14 c=XXXXXXXX h=XXXXXXXX i=XX" = 35 chars, fits tag_log[36] lossless. */
+    const char *tag_kind = kind;
+    if (file == NULL && system_fault != NULL) {
+        tag_kind = (current_cpu_id() == 0u) ? "EX0" : "EX1";
+    }
+    size_t p = phon_buf_str(st.tag_log, 0u, sizeof(st.tag_log), tag_kind);
     p = phon_buf_str(st.tag_log, p, sizeof(st.tag_log), " s=");
     p = phon_buf_dec(st.tag_log, p, sizeof(st.tag_log), g_boot_stage);
     if (file != NULL) {

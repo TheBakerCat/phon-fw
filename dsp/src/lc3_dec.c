@@ -27,7 +27,7 @@
 
 /* ---------------- Pure float PCM conversion helpers ---------------- */
 
-static inline int16_t f32_to_i16(float x)
+PHON_LC3_INLINE int16_t f32_to_i16(float x)
 {
     if (x > 32767.0f)  { return 32767; }
     if (x < -32768.0f) { return -32768; }
@@ -63,7 +63,7 @@ static void side_rd_init(lc3_side_rd_t *rd, const uint8_t *buf, uint16_t nbytes)
     rd->bec        = false;
 }
 
-static uint32_t side_rd_bit(lc3_side_rd_t *rd)
+PHON_LC3_INLINE uint32_t side_rd_bit(lc3_side_rd_t *rd)
 {
     if (rd->bits_read >= rd->total_bits || rd->bp_side < 0) {
         rd->bec = true;
@@ -80,7 +80,7 @@ static uint32_t side_rd_bit(lc3_side_rd_t *rd)
     return bit;
 }
 
-static uint32_t side_rd_uint(lc3_side_rd_t *rd, uint8_t nbits)
+PHON_LC3_INLINE uint32_t side_rd_uint(lc3_side_rd_t *rd, uint8_t nbits)
 {
     uint32_t v = 0u;
     for (uint8_t i = 0u; i < nbits; ++i) {
@@ -241,7 +241,7 @@ static void lc3_ltpf_build_coeffs(uint8_t sr_idx, uint8_t p_fr, uint8_t gain_ind
     *out_l_den   = l_den;
 }
 
-static inline float lc3_ltpf_x_at(const float *x_hist, const float *x_cur, int32_t idx)
+PHON_LC3_INLINE float lc3_ltpf_x_at(const float *x_hist, const float *x_cur, int32_t idx)
 {
     if (idx >= 0) {
         return x_cur[idx];
@@ -250,7 +250,7 @@ static inline float lc3_ltpf_x_at(const float *x_hist, const float *x_cur, int32
     return (hidx >= 0 && hidx < (int32_t)PHON_LC3_LTPF_X_HIST) ? x_hist[hidx] : 0.0f;
 }
 
-static inline float lc3_ltpf_y_at(const int16_t *y_hist, const float *y_cur, int32_t idx)
+PHON_LC3_INLINE float lc3_ltpf_y_at(const int16_t *y_hist, const float *y_cur, int32_t idx)
 {
     if (idx >= 0) {
         return y_cur[idx];

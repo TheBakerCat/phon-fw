@@ -13,8 +13,10 @@
 
 #if defined(__GNUC__) || defined(__clang__)
 #define PHON_LC3_NOINLINE __attribute__((noinline))
+#define PHON_LC3_INLINE   static inline __attribute__((always_inline))
 #else
 #define PHON_LC3_NOINLINE
+#define PHON_LC3_INLINE   static inline
 #endif
 
 #define PHON_LC3_SNS_SUBMODE_REG      0u

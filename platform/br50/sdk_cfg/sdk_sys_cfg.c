@@ -114,24 +114,28 @@ const int config_tws_auto_role_switch_by_rssi         = 0;
 const int CONFIG_UPDATE_ENABLE                        = 0;
 const int CONFIG_UPDATE_BT_LMP_EN                     = 0;
 
-/* Pruned RTOS task table: zero RCSP, zero TWS, full jlstream worker pool + usb_stack */
+/* Pruned RTOS task table: zero RCSP, zero TWS.
+ * With config_os_core_affinity_en = 1:
+ *   - Core 0 owns Radio / Protocol / Control / Flash / WDT (btctrler, btstack, app_core, usb_stack)
+ *   - Core 1 owns Real-Time Audio DSP (jlstream_0..7, phon_mic, phon_peq, phon_cue, a2dp_dec, aec)
+ * This isolates LC3/LDAC/PEQ compute from btctrler and app_core so WDT and CIS radio never starve. */
 const struct task_info task_info_table[] = {
     {"app_core",    1, 0, 1536, 512},
     {"btctrler",    4, 0,  768, 512},
     {"btencry",     1, 0,  512, 128},
     {"btstack",     3, 0, 1024, 512},
     {"jlstream",    3, 0,  768, 128},
-    {"jlstream_0",  5, 0,  768,   0},
-    {"phon_peq",     3, 0, 1024,   0},
-    {"phon_cue",     4, 0, 1024,   0},
-    {"phon_mic",     3, 0,  768,   0},
-    {"jlstream_1",  5, 0,  768,   0},
-    {"jlstream_2",  5, 0,  768,   0},
-    {"jlstream_3",  5, 0,  768,   0},
-    {"jlstream_4",  5, 0,  768,   0},
-    {"jlstream_5",  5, 0,  768,   0},
-    {"jlstream_6",  5, 0,  768,   0},
-    {"jlstream_7",  5, 0,  768,   0},
+    {"jlstream_0",  5, 1,  768,   0},
+    {"phon_peq",     3, 1, 1024,   0},
+    {"phon_cue",     4, 1, 1024,   0},
+    {"phon_mic",     4, 1,  768,   0},
+    {"jlstream_1",  5, 1,  768,   0},
+    {"jlstream_2",  5, 1,  768,   0},
+    {"jlstream_3",  5, 1,  768,   0},
+    {"jlstream_4",  5, 1,  768,   0},
+    {"jlstream_5",  5, 1,  768,   0},
+    {"jlstream_6",  5, 1,  768,   0},
+    {"jlstream_7",  5, 1,  768,   0},
     {"a2dp_dec",    4, 1,  768,   0},
     {"file_dec",    4, 0,  640,   0},
     {"aec",         2, 1,  768, 128},

@@ -38,6 +38,16 @@ endif()
 
 add_library(phon_dsp STATIC ${_PHON_DSP_SRCS})
 
+if(PHON_TARGET_BR50 OR PHON_TARGET_BR28)
+    # Override global -Oz size flag for real-time LC3 codec hot loops (keeps <= 512 B stack guard).
+    set_source_files_properties(
+        src/lc3_common.c
+        src/lc3_dec.c
+        src/lc3_enc.c
+        PROPERTIES COMPILE_OPTIONS "-O2"
+    )
+endif()
+
 target_compile_definitions(phon_dsp PUBLIC
     $<$<NOT:$<BOOL:${PHON_PEQ_ENABLE_SW_REF}>>:PHON_PEQ_ENABLE_SW_REF=0>
 )
