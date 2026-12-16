@@ -282,12 +282,107 @@ static void test_conversions_and_saturation(void)
     assert(memcmp(shared.s16, in16, 4u * sizeof(int16_t)) == 0);
 }
 
+static void test_wave9a_peak_rms_fade_udiv_demux(void)
+{
+    /* Peak & mean-square power */
+    const int16_t s16[] = {0, -32768, 16384, -100};
+    assert(phon_pcm_peak_i16(s16, 4u) == 32768);
+    assert(phon_pcm_peak_i16(NULL, 4u) == 0);
+    const float ms16 = phon_pcm_mean_square_i16(s16, 4u);
+    assert(ms16 > 3.35e8f && ms16 < 3.36e8f);
+
+    const int32_t s32[] = {0, INT32_MIN, 1000, -500};
+    assert(phon_pcm_peak_i32(s32, 4u) == INT32_MAX);
+    const int32_t s32_q23[] = {0, -8388608, 4000000, 0};
+    assert(phon_pcm_peak_i32(s32_q23, 4u) == 8388608);
+    const float ms32 = phon_pcm_mean_square_i32(s32_q23, 4u);
+    assert(ms32 > 2.15e13f && ms32 < 2.16e13f);
+
+    /* Q14 fade-in / fade-out (16-bit stereo, 4 frames) */
+    int16_t f16[8] = {10000, -10000, 10000, -10000, 10000, -10000, 10000, -10000};
+    int32_t g = phon_pcm_fade_in_i16(0, 4096, f16, sizeof(f16), 2u);
+    assert(g == PHON_PCM_FADE_GAIN_MAX);
+    assert(f16[0] == 2500 && f16[1] == -2500);
+    assert(f16[6] == 10000 && f16[7] == -10000);
+
+    int16_t fo16[8] = {10000, -10000, 10000, -10000, 10000, -10000, 10000, -10000};
+    g = phon_pcm_fade_out_i16(PHON_PCM_FADE_GAIN_MAX, 4096, fo16, sizeof(fo16), 2u);
+    assert(g == 0);
+    assert(fo16[0] == 7500 && fo16[6] == 0 && fo16[7] == 0);
+    /* value == 0 zeroes entire buffer */
+    fo16[0] = 12345;
+    assert(phon_pcm_fade_out_i16(0, 4096, fo16, sizeof(fo16), 2u) == 0 && fo16[0] == 0);
+
+    /* Q14 crossfade 16-bit & 32-bit */
+    int16_t xin16[4] = {10000, 10000, 10000, 10000};
+    int16_t xout16[4] = {10000, 10000, 10000, 10000};
+    int16_t xdst16[4] = {0};
+    phon_pcm_crossfade_i16(xin16, xout16, xdst16, sizeof(xdst16), 1u);
+    for (int i = 0; i < 4; ++i) {
+        assert(xdst16[i] == 10000);
+    }
+
+    int32_t xin32[4] = {4000000, 4000000, 4000000, 4000000};
+    int32_t xout32[4] = {4000000, 4000000, 4000000, 4000000};
+    int32_t xdst32[4] = {0};
+    phon_pcm_crossfade_i32(xin32, xout32, xdst32, sizeof(xdst32), 1u);
+    for (int i = 0; i < 4; ++i) {
+        assert(xdst32[i] == 4000000);
+    }
+
+    /* Float fade-out / fade-in / xfade */
+    int32_t flt32[4] = {100000, -100000, 100000, -100000};
+    float gv = phon_pcm_fade_out_f32(flt32, 0.5f, 1.0f, 2, 2, true);
+    assert(gv == 0.0f && flt32[0] == 50000 && flt32[1] == -50000 && flt32[2] == 0 && flt32[3] == 0);
+    int16_t flt16[4] = {1000, -1000, 1000, -1000};
+    gv = phon_pcm_fade_in_f32(flt16, 0.5f, 0.0f, 2, 2, false);
+    assert(gv == 1.0f && flt16[0] == 500 && flt16[2] == 1000);
+
+    float fv_in = 0.0f, fv_out = 1.0f;
+    int16_t fa[2] = {2000, 2000}, fb[2] = {2000, 2000}, fc[2] = {0};
+    phon_pcm_xfade_f32(&fv_in, &fv_out, 0.5f, fa, fb, fc, sizeof(fc), 1u, false);
+    assert(fv_in == 1.0f && fv_out == 0.0f && fc[0] == 2000 && fc[1] == 2000);
+
+    /* Unsigned division ceil / half-up round */
+    assert(phon_udiv64_u32_ceil(0u, 7u) == 0u);
+    assert(phon_udiv64_u32_ceil(7u, 7u) == 1u);
+    assert(phon_udiv64_u32_ceil(8u, 7u) == 2u);
+    assert(phon_udiv64_u32_ceil(100u, 0u) == 0u);
+    assert(phon_udiv64_u32_round(10u, 4u) == 3u); /* 2.5 -> 3 half-up */
+    assert(phon_udiv64_u32_round(9u, 4u) == 2u);  /* 2.25 -> 2 */
+    assert(phon_udiv64_u32_round(0x100000005ULL, 2u) == 0x80000003ULL);
+    assert(phon_udiv32_round(5u, 2u) == 3u);
+    assert(phon_udiv32_round(4u, 2u) == 2u);
+
+    /* Container magic probe */
+    const uint8_t flac_hdr[4] = {'f', 'L', 'a', 'C'};
+    const uint8_t wav_hdr[4]  = {'R', 'I', 'F', 'F'};
+    const uint8_t m4a_hdr[8]  = {0, 0, 0, 0x20, 'f', 't', 'y', 'p'};
+    const uint8_t ogg_hdr[4]  = {'O', 'g', 'g', 'S'};
+    const uint8_t amr_hdr[6]  = {'#', '!', 'A', 'M', 'R', '\n'};
+    const uint8_t ape_hdr[4]  = {'M', 'A', 'C', ' '};
+    const uint8_t dts_hdr[8]  = {'D', 'T', 'S', 'H', 'D', 'H', 'D', 'R'};
+    const uint8_t wma_hdr[8]  = {0x30u, 0x26u, 0xB2u, 0x75u, 0x8Eu, 0x66u, 0xCFu, 0x11u};
+    const uint8_t unk_hdr[4]  = {0xFFu, 0xFBu, 0x90u, 0x00u};
+    assert(phon_demux_probe_magic(flac_hdr, sizeof(flac_hdr)) == PHON_DEMUX_FMT_FLAC);
+    assert(phon_demux_probe_magic(wav_hdr, sizeof(wav_hdr)) == PHON_DEMUX_FMT_WAV);
+    assert(phon_demux_probe_magic(m4a_hdr, sizeof(m4a_hdr)) == PHON_DEMUX_FMT_M4A);
+    assert(phon_demux_probe_magic(ogg_hdr, sizeof(ogg_hdr)) == PHON_DEMUX_FMT_OGG);
+    assert(phon_demux_probe_magic(amr_hdr, sizeof(amr_hdr)) == PHON_DEMUX_FMT_AMR);
+    assert(phon_demux_probe_magic(ape_hdr, sizeof(ape_hdr)) == PHON_DEMUX_FMT_APE);
+    assert(phon_demux_probe_magic(dts_hdr, sizeof(dts_hdr)) == PHON_DEMUX_FMT_DTS);
+    assert(phon_demux_probe_magic(wma_hdr, sizeof(wma_hdr)) == PHON_DEMUX_FMT_WMA);
+    assert(phon_demux_probe_magic(unk_hdr, sizeof(unk_hdr)) == PHON_DEMUX_FMT_UNKNOWN);
+    assert(phon_demux_probe_magic(NULL, 12u) == PHON_DEMUX_FMT_UNKNOWN);
+}
+
 int main(void)
 {
     test_splicing_i16();
     test_splicing_i32();
     test_silence_and_noise_check();
     test_conversions_and_saturation();
+    test_wave9a_peak_rms_fade_udiv_demux();
     puts("test_pcm_utils: all assertions passed");
     return 0;
 }

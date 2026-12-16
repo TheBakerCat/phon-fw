@@ -278,6 +278,7 @@ if(NOT PHON_OPEN_LE_AUDIO_PROFILE)
 endif()
 option(PHON_OPEN_MEDIA_DSP "Replace media.a pure-DSP helpers and convert/limiter nodes with open C11" ON)
 option(PHON_OPEN_MEDIA_CODECS "Replace media.a codec plugs and sbc_hwaccel with open C11 plugs" ON)
+option(PHON_OPEN_MEDIA_UTILS "Replace media.a zero-MMIO utility/fade/analysis/demux/refclk members with open C11" ON)
 option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongside jlstream" OFF)
 
 #   Replaced in R2 by open C11 phon_dsp (limiter_plc.c + open_limiter_plc_bridge.c):
@@ -600,6 +601,19 @@ if(PHON_OPEN_MEDIA_CODECS)
     set(PHON_MEDIA_CODECS_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_media_codecs_bridge>")
 endif()
 
+set(PHON_MEDIA_UTILS_BRIDGE_OBJ "")
+if(PHON_OPEN_MEDIA_UTILS)
+    add_library(phon_open_media_utils_bridge OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_utils_bridge.c"
+    )
+    target_include_directories(phon_open_media_utils_bridge PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/dsp/include"
+    )
+    target_include_directories(phon_open_media_utils_bridge SYSTEM PRIVATE ${PHON_BR50_SDK_INCLUDES})
+    target_compile_definitions(phon_open_media_utils_bridge PRIVATE ${PHON_BR50_DEFINES})
+    set(PHON_MEDIA_UTILS_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_media_utils_bridge>")
+endif()
+
 add_custom_command(
     OUTPUT "${PHON_OUT_ELF}" "${PHON_OUT_MAP}"
     COMMAND "${PI32V2_LTO_WRAPPER}"
@@ -616,6 +630,7 @@ add_custom_command(
             ${PHON_LC3_BRIDGE_OBJ}
             ${PHON_MEDIA_DSP_BRIDGE_OBJ}
             ${PHON_MEDIA_CODECS_BRIDGE_OBJ}
+            ${PHON_MEDIA_UTILS_BRIDGE_OBJ}
             "${PHON_SFC_OBJECT}"
             "${PHON_LEA_ISO_OBJECT}"
             ${PHON_OPTIONAL_AUDIO_OBJECTS}
@@ -671,6 +686,7 @@ add_custom_command(
         ${PHON_LC3_BRIDGE_OBJ}
         ${PHON_MEDIA_DSP_BRIDGE_OBJ}
         ${PHON_MEDIA_CODECS_BRIDGE_OBJ}
+        ${PHON_MEDIA_UTILS_BRIDGE_OBJ}
         phon_app phon_fw_proto phon_services phon_dsp phon_drivers phon_bsp ${PHON_BOARD_TARGET} phon_common_util phon_platform_br50
         "${PHON_GEN_USED}" "${PHON_GEN_LD}" "${PHON_SFC_OBJECT}" "${PHON_LEA_ISO_OBJECT}"
         ${PHON_OPTIONAL_AUDIO_OBJECTS} ${PHON_GRAPH_OBJECTS} ${PHON_LDAC_OBJECT}

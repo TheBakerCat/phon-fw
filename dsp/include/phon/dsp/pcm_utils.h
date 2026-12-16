@@ -17,8 +17,21 @@
 extern "C" {
 #endif
 
-#define PHON_PCM_Q23_MIN_VAL (-8388608)
-#define PHON_PCM_Q23_MAX_VAL (8388607)
+#define PHON_PCM_Q23_MIN_VAL     (-8388608)
+#define PHON_PCM_Q23_MAX_VAL     (8388607)
+#define PHON_PCM_FADE_GAIN_MAX   (16384)
+
+typedef enum {
+    PHON_DEMUX_FMT_UNKNOWN = 0u,
+    PHON_DEMUX_FMT_FLAC    = 1u,
+    PHON_DEMUX_FMT_WAV     = 2u,
+    PHON_DEMUX_FMT_WMA     = 3u,
+    PHON_DEMUX_FMT_M4A     = 4u,
+    PHON_DEMUX_FMT_APE     = 5u,
+    PHON_DEMUX_FMT_DTS     = 6u,
+    PHON_DEMUX_FMT_AMR     = 7u,
+    PHON_DEMUX_FMT_OGG     = 8u,
+} phon_demux_fmt_t;
 
 /* -------------------------------------------------------------------------
  * Channel splicing (interleaved stereo <-> mono)
@@ -81,6 +94,60 @@ void phon_pcm_24p_to_i32(const uint8_t *in, int32_t *out, size_t npoint);
 
 /* Saturate 32-bit samples in-place to signed 24-bit Q23 [-8388608, 8388607]. */
 void phon_pcm_saturate_q23(int32_t *data, size_t npoint);
+
+/* -------------------------------------------------------------------------
+ * Peak & mean-square power analysis (Wave 9A)
+ * ------------------------------------------------------------------------- */
+
+/* Return peak absolute integer amplitude max(|mono_pcm[i]|) in [0, 32768]. */
+int32_t phon_pcm_peak_i16(const int16_t *mono_pcm, size_t npoint);
+
+/* Return peak absolute integer amplitude max(|mono_pcm[i]|) saturated to INT32_MAX. */
+int32_t phon_pcm_peak_i32(const int32_t *mono_pcm, size_t npoint);
+
+/* Return mean-square power sum(x[i]^2) / npoint (SDK rms_calc contract). */
+float phon_pcm_mean_square_i16(const int16_t *mono_pcm, size_t npoint);
+float phon_pcm_mean_square_i32(const int32_t *mono_pcm, size_t npoint);
+
+/* -------------------------------------------------------------------------
+ * Q14 integer fade / crossfade (PHON_PCM_FADE_GAIN_MAX = 16384)
+ * ------------------------------------------------------------------------- */
+
+int32_t phon_pcm_fade_in_i16(int32_t value, int16_t step, int16_t *data,
+                             size_t byte_len, uint8_t ch);
+int32_t phon_pcm_fade_out_i16(int32_t value, int16_t step, int16_t *data,
+                              size_t byte_len, uint8_t ch);
+int32_t phon_pcm_fade_in_i32(int32_t value, int16_t step, int32_t *data,
+                             size_t byte_len, uint8_t ch);
+int32_t phon_pcm_fade_out_i32(int32_t value, int16_t step, int32_t *data,
+                              size_t byte_len, uint8_t ch);
+
+void phon_pcm_crossfade_i16(int16_t *fin, int16_t *fout, int16_t *out,
+                            size_t byte_len, uint8_t ch);
+void phon_pcm_crossfade_i32(int32_t *fin, int32_t *fout, int32_t *out,
+                            size_t byte_len, uint8_t ch);
+
+/* -------------------------------------------------------------------------
+ * Float [0.0f, 1.0f] gain fade / crossfade
+ * ------------------------------------------------------------------------- */
+
+float phon_pcm_fade_in_f32(void *data, float step, float value,
+                           int ch, int per_ch_npoint, bool is_32bit);
+float phon_pcm_fade_out_f32(void *data, float step, float value,
+                            int ch, int per_ch_npoint, bool is_32bit);
+void phon_pcm_xfade_f32(float *fin_value, float *fout_value, float step,
+                        void *fin, void *fout, void *out,
+                        size_t byte_len, uint8_t ch, bool is_32bit);
+
+/* -------------------------------------------------------------------------
+ * Unsigned division with ceiling / half-up rounding & container magic probe
+ * ------------------------------------------------------------------------- */
+
+uint64_t phon_udiv64_u32_ceil(uint64_t n, uint32_t d);
+uint64_t phon_udiv64_u32_round(uint64_t n, uint32_t d);
+uint32_t phon_udiv32_round(uint32_t n, uint32_t d);
+
+phon_demux_fmt_t phon_demux_probe_magic(const uint8_t *data, size_t len);
 
 #ifdef __cplusplus
 }

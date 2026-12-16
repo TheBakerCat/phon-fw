@@ -65,7 +65,6 @@ mixer_node_adapter
 resample_node_adapter
 bt_audio_sync_node_adapter
 clk_sync_node_adapter
-tone_file_plug
 eq_node_adapter
 phon_peq_node_adapter
 limiter_node_adapter
