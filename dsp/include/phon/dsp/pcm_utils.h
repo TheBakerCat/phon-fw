@@ -149,6 +149,16 @@ uint32_t phon_udiv32_round(uint32_t n, uint32_t d);
 
 phon_demux_fmt_t phon_demux_probe_magic(const uint8_t *data, size_t len);
 
+/* -------------------------------------------------------------------------
+ * Saturating multi-channel PCM accumulation (Wave 9B mixer core)
+ * ------------------------------------------------------------------------- */
+
+/* Saturating accumulate src into dst: dst[i] = clamp_i16(dst[i] + src[i]). */
+void phon_pcm_mix_accum_i16(int16_t *dst, const int16_t *src, size_t samples);
+
+/* Saturating accumulate src into dst in 24-bit Q23 domain [-8388608, 8388607]. */
+void phon_pcm_mix_accum_q23(int32_t *dst, const int32_t *src, size_t samples);
+
 #ifdef __cplusplus
 }
 #endif

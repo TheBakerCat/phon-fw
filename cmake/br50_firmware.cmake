@@ -605,6 +605,7 @@ set(PHON_MEDIA_UTILS_BRIDGE_OBJ "")
 if(PHON_OPEN_MEDIA_UTILS)
     add_library(phon_open_media_utils_bridge OBJECT
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_utils_bridge.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_mixer_bridge.c"
     )
     target_include_directories(phon_open_media_utils_bridge PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/dsp/include"

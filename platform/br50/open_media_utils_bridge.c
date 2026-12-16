@@ -17,6 +17,7 @@
  */
 
 #include "phon/dsp/pcm_utils.h"
+#include "phon/dsp/bt_timestamp.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -26,9 +27,11 @@
 #include "generic/list.h"
 #include "system/malloc.h"
 #include "asm/cpu.h"
+#include "clock_manager.h"
 #include "media/audio_def.h"
 #include "media/audio_event_manager.h"
 #include "media/audio_time.h"
+#include "media/bt_audio_timestamp.h"
 #include "media/media_analysis.h"
 #include "media/media_config.h"
 #include "media/media_memory.h"
@@ -760,4 +763,245 @@ u8 audio_reference_network_exist(u8 reference)
         }
     }
     return 0u;
+}
+
+/* -------------------------------------------------------------------------
+ * 11. aud_clock_manager.c.o replacements (Wave 9B)
+ * ------------------------------------------------------------------------- */
+
+int aud_clock_alloc(const char *name, u32 clk);
+int aud_clock_free(const char *name);
+
+int aud_clock_alloc(const char *name, u32 clk)
+{
+    (void)clock_alloc((char *)name, clk);
+    return 0;
+}
+
+int aud_clock_free(const char *name)
+{
+    (void)clock_free((char *)name);
+    return 0;
+}
+
+/* -------------------------------------------------------------------------
+ * 12. jlstream_async_node.c.o replacements (CONFIG_JLSTREAM_ASYNC_NODE_ENABLE=0)
+ * ------------------------------------------------------------------------- */
+
+int jlstream_async_node_handle_frame(struct stream_iport *iport, struct stream_note *note);
+int jlstream_stop_node_task(struct stream_node *node);
+int jlstream_del_node_task(struct stream_node *node);
+
+int jlstream_async_node_handle_frame(struct stream_iport *iport, struct stream_note *note)
+{
+    (void)iport; (void)note;
+    return 0;
+}
+
+int jlstream_stop_node_task(struct stream_node *node)
+{
+    (void)node;
+    return 0;
+}
+
+int jlstream_del_node_task(struct stream_node *node)
+{
+    (void)node;
+    return 0;
+}
+
+int jlstream_set_node_task(struct jlstream *stream, u16 node_uuid,
+                           const char *node_name, const char *task_name)
+{
+    (void)stream; (void)node_uuid; (void)node_name; (void)task_name;
+    return 0;
+}
+
+/* -------------------------------------------------------------------------
+ * 13. Unused closed SDK ANC sub-blobs (Wave 9B: 5 members dropped)
+ *     - audio_anc_sz_fft.c.o + HpEst_Loop.c.o (CONST_ANC_DUT_SZ_EN = 0)
+ *     - anc_adaptive.c.o + anc_btspp.c.o (Phon owns Smart ANC v2; SPP = 0)
+ *     - anc_howling_detect.c.o (preserves anc_core_hd_corr_ie(0) in anc_isr)
+ * ------------------------------------------------------------------------- */
+
+extern void anc_core_hd_corr_ie(u8 en);
+
+void audio_anc_sz_fft_start(void *param, int sel);
+void audio_anc_pow_adap_start(void);
+void audio_anc_pow_adap_stop(void);
+void anc_howling_detect_isr_handle(u8 pend);
+
+void audio_anc_sz_fft_start(void *param, int sel)
+{
+    (void)param; (void)sel;
+}
+
+void audio_anc_pow_adap_start(void)
+{
+}
+
+void audio_anc_pow_adap_stop(void)
+{
+}
+
+void anc_howling_detect_isr_handle(u8 pend)
+{
+    (void)pend;
+    anc_core_hd_corr_ie(0u);
+}
+
+/* -------------------------------------------------------------------------
+ * 14. bt_audio_timestamp.c.o replacements (zero-heap static pool)
+ * ------------------------------------------------------------------------- */
+
+#define PHON_A2DP_TS_SLOTS 2u
+#define PHON_ESCO_TS_SLOTS 2u
+
+static struct {
+    bool           in_use;
+    phon_a2dp_ts_t ts;
+} g_a2dp_ts_pool[PHON_A2DP_TS_SLOTS];
+
+static struct {
+    bool           in_use;
+    phon_esco_ts_t ts;
+} g_esco_ts_pool[PHON_ESCO_TS_SLOTS];
+
+void *a2dp_audio_timestamp_create(int sample_rate, u32 timestamp, u8 factor)
+{
+    for (size_t i = 0u; i < PHON_A2DP_TS_SLOTS; ++i) {
+        if (!g_a2dp_ts_pool[i].in_use) {
+            g_a2dp_ts_pool[i].in_use = true;
+            phon_a2dp_ts_init(&g_a2dp_ts_pool[i].ts, sample_rate, timestamp, factor);
+            return &g_a2dp_ts_pool[i].ts;
+        }
+    }
+    return NULL;
+}
+
+u32 a2dp_audio_update_timestamp(void *handle, u16 seqn, u32 dts)
+{
+    return phon_a2dp_ts_update((phon_a2dp_ts_t *)handle, seqn, dts);
+}
+
+void a2dp_audio_delay_offset_update(void *handle, int distance)
+{
+    phon_a2dp_ts_delay_offset_update((phon_a2dp_ts_t *)handle, (int32_t)distance);
+}
+
+int a2dp_audio_sample_rate(void *handle)
+{
+    return (int)phon_a2dp_ts_sample_rate((const phon_a2dp_ts_t *)handle);
+}
+
+bool a2dp_audio_timestamp_is_available(void *handle, u16 seqn, u32 dts, int *drop)
+{
+    (void)handle; (void)seqn; (void)dts;
+    if (drop != NULL) { *drop = 0; }
+    return true;
+}
+
+int tws_a2dp_share_timestamp(void *handle)
+{
+    (void)handle;
+    return 0;
+}
+
+void a2dp_audio_set_base_time(void *handle, u32 base_time)
+{
+    phon_a2dp_ts_t *ts = (phon_a2dp_ts_t *)handle;
+    if (ts != NULL) {
+        ts->pts_base = (uint32_t)((uint64_t)base_time * 625ULL * (uint64_t)ts->factor);
+    }
+}
+
+void a2dp_audio_timestamp_close(void *handle)
+{
+    if (handle == NULL) {
+        return;
+    }
+    for (size_t i = 0u; i < PHON_A2DP_TS_SLOTS; ++i) {
+        if (&g_a2dp_ts_pool[i].ts == handle) {
+            g_a2dp_ts_pool[i].in_use = false;
+            return;
+        }
+    }
+}
+
+int a2dp_tws_audio_conn_offline(void) { return 0; }
+void a2dp_tws_audio_conn_delete(void) {}
+int a2dp_tws_timestamp_event_handler(int event, void *args)
+{
+    (void)event; (void)args;
+    return 0;
+}
+
+void *esco_audio_timestamp_create(u8 frame_clkn, u32 delay_time, u8 factor)
+{
+    for (size_t i = 0u; i < PHON_ESCO_TS_SLOTS; ++i) {
+        if (!g_esco_ts_pool[i].in_use) {
+            g_esco_ts_pool[i].in_use = true;
+            phon_esco_ts_init(&g_esco_ts_pool[i].ts, frame_clkn, delay_time, factor);
+            return &g_esco_ts_pool[i].ts;
+        }
+    }
+    return NULL;
+}
+
+u32 esco_audio_timestamp_update(void *handle, u32 time)
+{
+    return phon_esco_ts_update((const phon_esco_ts_t *)handle, time);
+}
+
+void esco_audio_timestamp_close(void *handle)
+{
+    if (handle == NULL) {
+        return;
+    }
+    for (size_t i = 0u; i < PHON_ESCO_TS_SLOTS; ++i) {
+        if (&g_esco_ts_pool[i].ts == handle) {
+            g_esco_ts_pool[i].in_use = false;
+            return;
+        }
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * 15. system.a(memory_trace.c.o) & system.a(memory.c.o) replacements (Wave 9B)
+ * ------------------------------------------------------------------------- */
+
+void unfree_rets_push(void *ptr, u32 rets, u32 size);
+void unfree_rets_pop(void *ptr);
+
+void unfree_rets_push(void *ptr, u32 rets, u32 size) { (void)ptr; (void)rets; (void)size; }
+void unfree_rets_pop(void *ptr)                      { (void)ptr; }
+void memory_trace_dump(void)                         {}
+int  memory_trace_dump_minimal(void)                 { return 0; }
+void memory_trace_reset(void)                        {}
+void mem_unfree_dump(void)                           {}
+
+void *arch_malloc(size_t size);
+void *arch_free(void *ptr);
+
+void *arch_malloc(size_t size)
+{
+    (void)size;
+    return NULL;
+}
+
+void *arch_free(void *ptr)
+{
+    return ptr;
+}
+
+int memory_in_phy(const void *mem)
+{
+    const uintptr_t addr = (uintptr_t)mem;
+    return (addr >= 0x00100000u && addr < 0x00160000u) ? 1 : 0;
+}
+
+int memory_in_vtl(const void *mem)
+{
+    const uintptr_t addr = (uintptr_t)mem;
+    return (addr >= 0x00400000u && addr < 0x00800000u) ? 1 : 0;
 }

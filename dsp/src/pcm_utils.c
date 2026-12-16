@@ -641,3 +641,30 @@ phon_demux_fmt_t phon_demux_probe_magic(const uint8_t *data, size_t len)
     }
     return PHON_DEMUX_FMT_UNKNOWN;
 }
+
+void phon_pcm_mix_accum_i16(int16_t *dst, const int16_t *src, size_t samples)
+{
+    if (dst == NULL || src == NULL || samples == 0u) {
+        return;
+    }
+    for (size_t i = 0u; i < samples; ++i) {
+        dst[i] = clamp_i16((int64_t)dst[i] + (int64_t)src[i]);
+    }
+}
+
+void phon_pcm_mix_accum_q23(int32_t *dst, const int32_t *src, size_t samples)
+{
+    if (dst == NULL || src == NULL || samples == 0u) {
+        return;
+    }
+    for (size_t i = 0u; i < samples; ++i) {
+        const int64_t sum = (int64_t)dst[i] + (int64_t)src[i];
+        if (sum > PHON_PCM_Q23_MAX_VAL) {
+            dst[i] = PHON_PCM_Q23_MAX_VAL;
+        } else if (sum < PHON_PCM_Q23_MIN_VAL) {
+            dst[i] = PHON_PCM_Q23_MIN_VAL;
+        } else {
+            dst[i] = (int32_t)sum;
+        }
+    }
+}

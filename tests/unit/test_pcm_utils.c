@@ -6,6 +6,7 @@
  */
 
 #include "phon/dsp/pcm_utils.h"
+#include "phon/dsp/bt_timestamp.h"
 
 #include <assert.h>
 #include <limits.h>
@@ -376,6 +377,55 @@ static void test_wave9a_peak_rms_fade_udiv_demux(void)
     assert(phon_demux_probe_magic(NULL, 12u) == PHON_DEMUX_FMT_UNKNOWN);
 }
 
+static void test_wave9b_mix_accum_and_bt_timestamp(void)
+{
+    /* Saturating 16-bit & 24-bit Q23 mix accumulation */
+    int16_t m16[4] = {20000, -20000, 1000, -1000};
+    const int16_t a16[4] = {20000, -20000, -500, 1500};
+    phon_pcm_mix_accum_i16(m16, a16, 4u);
+    assert(m16[0] == INT16_MAX && m16[1] == INT16_MIN && m16[2] == 500 && m16[3] == 500);
+
+    int32_t m24[4] = {6000000, -6000000, 100000, -100000};
+    const int32_t a24[4] = {5000000, -5000000, -40000, 140000};
+    phon_pcm_mix_accum_q23(m24, a24, 4u);
+    assert(m24[0] == PHON_PCM_Q23_MAX_VAL && m24[1] == PHON_PCM_Q23_MIN_VAL &&
+           m24[2] == 60000 && m24[3] == 40000);
+
+    /* A2DP timestamp steady progression (48 kHz, factor=32, 1 second = 32,000,000 ticks) */
+    phon_a2dp_ts_t ts;
+    phon_a2dp_ts_init(&ts, 48000, 100u, 32u);
+    const uint32_t t0 = phon_a2dp_ts_update(&ts, 1u, 0u);
+    assert(t0 == 100u * 625u * 32u);
+    const uint32_t t_half = phon_a2dp_ts_update(&ts, 2u, 24000u);
+    assert(t_half - t0 == 16000000u);
+    const uint32_t t_one = phon_a2dp_ts_update(&ts, 3u, 48000u);
+    assert(t_one - t0 == 32000000u);
+    assert(phon_a2dp_ts_sample_rate(&ts) == 48000);
+
+    /* A2DP delay-sync convergence (2 consistent positive distance windows of 20 samples) */
+    for (int w = 0; w < 2; ++w) {
+        for (int i = 0; i < 20; ++i) {
+            phon_a2dp_ts_delay_offset_update(&ts, 20);
+        }
+    }
+    assert(ts.delay_sync == 1u && ts.delay_offset == 20);
+    /* Advance past 1s -> enters state 2 then state 3 with positive sr offset */
+    (void)phon_a2dp_ts_update(&ts, 4u, 48000u);
+    assert(ts.delay_sync == 2u);
+    const uint32_t t_sync_start = phon_a2dp_ts_update(&ts, 5u, 96000u);
+    assert(ts.delay_sync == 3u && ts.sample_rate_offset > 0 && t_sync_start > t_one);
+    assert(phon_a2dp_ts_sample_rate(&ts) == 48000 + ts.sample_rate_offset);
+    /* Advance past sync_to_dts -> returns cleanly to state 0 with prev_sample_rate_offset saved */
+    const uint32_t t_sync_end = phon_a2dp_ts_update(&ts, 6u, ts.sync_to_dts + 128u);
+    assert(ts.delay_sync == 0u && ts.sample_rate_offset == 0 && ts.prev_sample_rate_offset > 0);
+    assert(t_sync_end > t_sync_start);
+
+    /* eSCO timestamp calculation */
+    phon_esco_ts_t esco;
+    phon_esco_ts_init(&esco, 12u, 15u, 32u);
+    assert(phon_esco_ts_update(&esco, 100u) == 32u * (100u * 625u + 15u * 1000u));
+}
+
 int main(void)
 {
     test_splicing_i16();
@@ -383,6 +433,7 @@ int main(void)
     test_silence_and_noise_check();
     test_conversions_and_saturation();
     test_wave9a_peak_rms_fade_udiv_demux();
+    test_wave9b_mix_accum_and_bt_timestamp();
     puts("test_pcm_utils: all assertions passed");
     return 0;
 }
