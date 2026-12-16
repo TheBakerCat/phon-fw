@@ -26,8 +26,13 @@
 
 #include "generic/list.h"
 #include "system/malloc.h"
+#include "os/os_api.h"
 #include "asm/cpu.h"
+#include "crc.h"
+#include "system/boot.h"
+#include "fs/resfile.h"
 #include "clock_manager.h"
+#include "media/anc.h"
 #include "media/audio_def.h"
 #include "media/audio_event_manager.h"
 #include "media/audio_time.h"
@@ -826,14 +831,14 @@ int jlstream_set_node_task(struct jlstream *stream, u16 node_uuid,
 
 extern void anc_core_hd_corr_ie(u8 en);
 
-void audio_anc_sz_fft_start(void *param, int sel);
+void audio_anc_sz_fft_start(audio_anc_t *param, int len);
 void audio_anc_pow_adap_start(void);
 void audio_anc_pow_adap_stop(void);
 void anc_howling_detect_isr_handle(u8 pend);
 
-void audio_anc_sz_fft_start(void *param, int sel)
+void audio_anc_sz_fft_start(audio_anc_t *param, int len)
 {
-    (void)param; (void)sel;
+    (void)param; (void)len;
 }
 
 void audio_anc_pow_adap_start(void)
@@ -1004,4 +1009,165 @@ int memory_in_vtl(const void *mem)
 {
     const uintptr_t addr = (uintptr_t)mem;
     return (addr >= 0x00400000u && addr < 0x00800000u) ? 1 : 0;
+}
+
+/* -------------------------------------------------------------------------
+ * 16. media.a(dac_noisegate.c.o) replacements (Wave 9C, noisefloor_opt=0)
+ * ------------------------------------------------------------------------- */
+
+int  audio_dac_noisegate_init(void *dac);
+void audio_dac_noisegate_run(void *dac, void *data, int len);
+int  audio_dac_noisefloor_optimize_ioctl(int cmd, int arg);
+void audio_dac_noisefloor_optimize_mute(u8 mute);
+void audio_dac_noisefloor_optimize_onoff(u8 onoff);
+void audio_dac_set_unmute_disable_ch(u8 ch);
+
+int  audio_dac_noisegate_init(void *dac)                       { (void)dac; return 0; }
+void audio_dac_noisegate_run(void *dac, void *data, int len)   { (void)dac; (void)data; (void)len; }
+int  audio_dac_noisefloor_optimize_ioctl(int cmd, int arg)     { (void)cmd; (void)arg; return 0; }
+void audio_dac_noisefloor_optimize_mute(u8 mute)               { (void)mute; }
+void audio_dac_noisefloor_optimize_onoff(u8 onoff)             { (void)onoff; }
+void audio_dac_set_unmute_disable_ch(u8 ch)                    { (void)ch; }
+
+/* -------------------------------------------------------------------------
+ * 17. media.a(anc_db.c.o) replacements (Wave 9C, zero-MMIO ANCIF/ANCIF1 reader)
+ * ------------------------------------------------------------------------- */
+
+static const char *const k_anc_coeff_paths[2] = {
+    "flash/app/ANCIF1",
+    "flash/EXT_RESERVED/ANCIF3",
+};
+static const char *const k_anc_gains_paths[2] = {
+    "flash/app/ANCIF",
+    "flash/EXT_RESERVED/ANCIF2",
+};
+
+static OS_MUTEX g_anc_db_mutex;
+static anc_db_t g_anc_db;
+
+int anc_db_init(void)
+{
+    os_mutex_create(&g_anc_db_mutex);
+    g_anc_db.state = 1u;
+    g_anc_db.index = 0u;
+    return 0;
+}
+
+int anc_db_index_set(u8 index)
+{
+    g_anc_db.index = (index < 2u) ? index : 0u;
+    return 0;
+}
+
+int *anc_db_get(u8 id, u32 *len)
+{
+    if (id > ANC_DB_GAIN || (g_anc_db.state & 1u) == 0u) {
+        return NULL;
+    }
+    os_mutex_pend(&g_anc_db_mutex, 0);
+
+    const u8 idx = (g_anc_db.index < 2u) ? g_anc_db.index : 0u;
+    const char *path = (id == ANC_DB_COEFF) ? k_anc_coeff_paths[idx] : k_anc_gains_paths[idx];
+    const u16 expect_magic = (id == ANC_DB_COEFF) ? 0x98C1u : 0x9881u;
+    const char *expect_tag = (id == ANC_DB_COEFF) ? "ANCCOEF01" : "ANCGAIN01";
+
+    RESFILE *fp = resfile_open(path);
+    if (fp == NULL) {
+        os_mutex_post(&g_anc_db_mutex);
+        return NULL;
+    }
+
+    struct resfile_attrs attrs;
+    memset(&attrs, 0, sizeof(attrs));
+    resfile_get_attrs(fp, &attrs);
+    if (attrs.sclust == 0u || attrs.fsize < 20u) {
+        goto fail;
+    }
+    const u8 *base = (const u8 *)(uintptr_t)attrs.sclust;
+    u32 total_len = 0u;
+    memcpy(&total_len, base, sizeof(total_len));
+
+    if (total_len < 16u || total_len == 0xFFFFFFFFu || total_len > attrs.fsize - 4u) {
+        goto fail;
+    }
+    u16 crc_stored = 0u, magic = 0u, pay_plus_10 = 0u;
+    memcpy(&crc_stored, base + 4u, sizeof(crc_stored));
+    memcpy(&magic, base + 6u, sizeof(magic));
+    memcpy(&pay_plus_10, base + 8u, sizeof(pay_plus_10));
+
+    if (magic != expect_magic || pay_plus_10 <= 10u) {
+        goto fail;
+    }
+    if (strcmp((const char *)(base + 10u), expect_tag) != 0) {
+        goto fail;
+    }
+    if (CRC16(base + 6u, total_len - 2u) != crc_stored) {
+        goto fail;
+    }
+
+    if (len != NULL) {
+        *len = (u32)(pay_plus_10 - 10u);
+    }
+    resfile_close(fp);
+    os_mutex_post(&g_anc_db_mutex);
+    return (int *)(uintptr_t)(attrs.sclust + 20u);
+
+fail:
+    resfile_close(fp);
+    os_mutex_post(&g_anc_db_mutex);
+    if (len != NULL) {
+        *len = 0u;
+    }
+    return NULL;
+}
+
+int anc_db_put(audio_anc_t *param, anc_gain_t *gain, anc_coeff_t *coeff)
+{
+    (void)param; (void)gain; (void)coeff;
+    return -1;
+}
+
+/* -------------------------------------------------------------------------
+ * 18. system.a(boot.c.o) replacements (Wave 9C — also drops cpu.a(key0_decode.c.o))
+ * ------------------------------------------------------------------------- */
+
+BOOT_INFO boot_info __attribute__((section(".boot_info")));
+volatile unsigned long jiffies = 10;
+u8 jiffies_unit = 10u;
+
+__attribute__((weak)) void boot_init_hook(BOOT_DEVICE_INFO *_info)
+{
+    (void)_info;
+}
+
+BOOT_INFO *get_boot_info(void)
+{
+    return &boot_info;
+}
+
+u32 boot_info_get_sfc_base_addr(void)
+{
+    return boot_info.sfc.sfc_base_addr;
+}
+
+void printf_boot_info(void);
+void printf_boot_info(void)
+{
+}
+
+void boot_info_init(BOOT_DEVICE_INFO *_info);
+void boot_info_init(BOOT_DEVICE_INFO *_info)
+{
+    boot_init_hook(_info);
+    if (_info == NULL) {
+        return;
+    }
+    boot_info.sfc = _info->sfc;
+    if (_info->fs_info != NULL) {
+        boot_info.flash_size = _info->fs_info->FlashSize;
+        boot_info.vm.align   = _info->fs_info->align;
+    }
+    boot_info.chip_id    = _info->chip_id;
+    boot_info.trim_value = _info->trim_value;
+    memcpy(&boot_info.mac, _info->bt_mac_addr, sizeof(boot_info.mac));
 }

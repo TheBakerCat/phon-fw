@@ -56,6 +56,10 @@ phon_add_host_c_test(test_lea_and_auracast       "${CMAKE_CURRENT_SOURCE_DIR}/un
 phon_add_host_c_test(test_open_le_audio_profile  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_open_le_audio_profile.c")
 phon_add_host_c_test(test_sbc_codec              "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_sbc_codec.c")
 phon_add_host_c_test(test_jlvm_cfg               "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_jlvm_cfg.c")
+phon_add_host_c_test(test_stream_bin_parser      "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_stream_bin_parser.c")
+target_compile_definitions(test_stream_bin_parser PRIVATE
+    "PHON_TEST_STREAM_BIN_PATH=\"${CMAKE_SOURCE_DIR}/boards/phon_s40/assets/stream.bin\""
+)
 
 # 2. Full 7-Layer Headset Application Flow Integration Test
 phon_add_host_c_test(test_headset_app_flow       "${CMAKE_CURRENT_SOURCE_DIR}/integration/test_headset_app_flow.c")

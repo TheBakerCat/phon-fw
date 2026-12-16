@@ -11,6 +11,7 @@ add_library(phon_common_util STATIC
     src/r0b_compat.c
     src/le_audio_gatt_db.c
     src/le_audio_services.c
+    src/stream_bin.c
 )
 
 target_include_directories(phon_common_util PUBLIC

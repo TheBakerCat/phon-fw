@@ -606,9 +606,11 @@ if(PHON_OPEN_MEDIA_UTILS)
     add_library(phon_open_media_utils_bridge OBJECT
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_utils_bridge.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_mixer_bridge.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_stream_parse_bridge.c"
     )
     target_include_directories(phon_open_media_utils_bridge PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/dsp/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/common_util/include"
     )
     target_include_directories(phon_open_media_utils_bridge SYSTEM PRIVATE ${PHON_BR50_SDK_INCLUDES})
     target_compile_definitions(phon_open_media_utils_bridge PRIVATE ${PHON_BR50_DEFINES})
