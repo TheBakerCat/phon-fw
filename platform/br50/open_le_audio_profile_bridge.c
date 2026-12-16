@@ -80,6 +80,7 @@ extern void hci_iso_receive_callback_register_for_bis(
 extern bool phon_br50_ble_is_control_con_handle(uint16_t con_handle);
 extern const u8 *phon_br50_bt_get_lea_mac(void);
 extern void *le_hci_connection_for_handle(u16 con_handle);
+extern void *ll_cis_by_handle(u16 handle);
 typedef void (*phon_iso_rx_cb_t)(uint8_t packet_type, uint16_t channel,
                                  uint8_t *packet, uint16_t size);
 static phon_iso_rx_cb_t g_unicast_iso_rx_cb;
@@ -1023,9 +1024,13 @@ void hci_iso_event_handler(uint8_t *packet, uint16_t size)
         }
         bool is_cis = false;
         bool is_acl = false;
+        uint16_t cis_acl_hdl = 0u;
+        uint8_t  cis_cig_id  = 0xFFu;
         spin_lock(&g_lea_bridge_lock);
         for (size_t i = 0u; i < PHON_LEA_CIS_MAP_CAP; ++i) {
             if (g_cis_map[i].used && g_cis_map[i].cis_hdl == hdl) {
+                cis_acl_hdl = g_cis_map[i].acl_hdl;
+                cis_cig_id  = g_cis_map[i].cig_id;
                 memset(&g_cis_map[i], 0, sizeof(g_cis_map[i]));
                 is_cis = true;
             }
@@ -1035,6 +1040,36 @@ void hci_iso_event_handler(uint8_t *packet, uint16_t size)
         }
         if (is_cis) {
             phon_lea_server_on_cis_disconnected(&g_lea_srv, hdl);
+            /* BR50 btctrler.a ll_cis_close_selective() calls ll_cig_destroy() on peripheral
+             * CIS disconnect, freeing sibling CISes in the same CIG without emitting a second
+             * HCI 0x05 event. Reap sibling CISes that btctrler already freed or whose ASE is
+             * already RELEASING so the central receives ASE 2 -> IDLE before its 3.5 s watchdog. */
+            for (size_t i = 0u; i < PHON_LEA_CIS_MAP_CAP; ++i) {
+                if (!g_cis_map[i].used || g_cis_map[i].cis_hdl == 0u) {
+                    continue;
+                }
+                const uint16_t sib_hdl = g_cis_map[i].cis_hdl;
+                const bool same_cig = (g_cis_map[i].acl_hdl == cis_acl_hdl &&
+                                       g_cis_map[i].cig_id == cis_cig_id);
+                bool sib_releasing = false;
+                if (same_cig) {
+                    const int cslot = phon_find_conn_slot_locked(cis_acl_hdl);
+                    if (cslot >= 0) {
+                        for (size_t a = 0u; a < PHON_LEA_NUM_ASES; ++a) {
+                            const phon_lea_ase_t *ase = &g_lea_srv.conns[cslot].ases[a];
+                            if (ase->cis_hdl == sib_hdl &&
+                                ase->state == PHON_LEA_ASE_STATE_RELEASING) {
+                                sib_releasing = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (sib_releasing || ll_cis_by_handle(sib_hdl) == NULL) {
+                    memset(&g_cis_map[i], 0, sizeof(g_cis_map[i]));
+                    phon_lea_server_on_cis_disconnected(&g_lea_srv, sib_hdl);
+                }
+            }
         }
         if (is_acl) {
             const int slot = phon_find_conn_slot_locked(hdl);

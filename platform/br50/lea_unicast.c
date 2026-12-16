@@ -54,6 +54,7 @@ extern bool phon_br50_bt_is_ready(void);
 extern bool phon_br50_ble_is_control_con_handle(uint16_t con_handle);
 extern void hci_add_event_handler(void *callback_handler);
 extern void *le_hci_connection_for_handle(u16 con_handle);
+extern void *ll_cis_by_handle(u16 handle);
 extern uint8_t le_hci_stack[];
 extern void phon_bt_lea_on_unicast_event(uint8_t evt, uint32_t rate_hz, uint8_t ch);
 extern void phon_log(const char *fmt, ...);
@@ -637,6 +638,7 @@ static void phon_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 s
             g_lea_diag.last_cis_disconn_hdl = con_handle;
             g_lea_diag.last_cis_disconn_reason = packet[5];
             phon_br50_lea_mic_request_stop(con_handle);
+            u16 reaped_mic_hdl = 0u;
             spin_lock(&g_lea_req_lock);
             if (con_handle == g_cis_hdl[0]) {
                 g_cis_hdl[0] = g_cis_hdl[1];
@@ -644,10 +646,20 @@ static void phon_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 s
             } else if (con_handle == g_cis_hdl[1]) {
                 g_cis_hdl[1] = 0u;
             }
+            /* Reap sibling CIS freed by BR50 ll_cig_destroy() without a second HCI 0x05. */
+            if (g_cis_hdl[0] != 0u && ll_cis_by_handle(g_cis_hdl[0]) == NULL) {
+                g_cis_hdl[0] = g_cis_hdl[1];
+                g_cis_hdl[1] = 0u;
+            }
+            if (g_cis_hdl[1] != 0u && ll_cis_by_handle(g_cis_hdl[1]) == NULL) {
+                g_cis_hdl[1] = 0u;
+            }
             if (g_cis_reasm_ptr != NULL) {
                 phon_br50_lea_dual_reasm_reset(g_cis_reasm_ptr);
             }
-            if (g_mic_cis_hdl == con_handle) {
+            if (g_mic_cis_hdl == con_handle ||
+                (g_mic_cis_hdl != 0u && ll_cis_by_handle(g_mic_cis_hdl) == NULL)) {
+                reaped_mic_hdl = g_mic_cis_hdl;
                 g_mic_cis_hdl = 0u;
                 g_mic_max_pdu = 0u;
                 g_mic_bn = 0u;
@@ -657,6 +669,9 @@ static void phon_lea_hci_event_cb(u8 packet_type, u16 channel, u8 *packet, u16 s
                 g_lea_play_latency_us = PHON_LEA_LATENCY_US;
             }
             spin_unlock(&g_lea_req_lock);
+            if (reaped_mic_hdl != 0u && reaped_mic_hdl != con_handle) {
+                phon_br50_lea_mic_request_stop(reaped_mic_hdl);
+            }
             phon_lea_clear_stale_ase_cis_ids(g_lea_con_handle);
             return;
         }
