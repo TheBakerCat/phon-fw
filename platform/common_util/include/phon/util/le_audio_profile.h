@@ -367,6 +367,8 @@ typedef struct {
     uint8_t  device_name_len;
     char     fw_rev[PHON_LEA_MAX_FW_REV_LEN + 1u];
     uint8_t  fw_rev_len;
+    bool     pnp_override;
+    uint8_t  pnp_id[7];
 
     uint8_t  sirk_msb[16];
     bool     sirk_encrypted;
@@ -398,6 +400,9 @@ void phon_lea_server_init(phon_lea_server_t *srv,
 void phon_lea_server_set_device_name(phon_lea_server_t *srv,
                                      const char *name, uint8_t len);
 void phon_lea_server_set_fw_version(phon_lea_server_t *srv, const char *fw_rev);
+void phon_lea_server_set_pnp_id(phon_lea_server_t *srv, bool enabled,
+                                uint8_t vendor_id_source, uint16_t vendor_id,
+                                uint16_t product_id, uint16_t version);
 void phon_lea_server_set_sirk(phon_lea_server_t *srv,
                               const uint8_t sirk_msb[16], bool encrypted);
 void phon_lea_server_set_pacs_locations(phon_lea_server_t *srv,

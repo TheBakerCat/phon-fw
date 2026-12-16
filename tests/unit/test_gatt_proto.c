@@ -1354,6 +1354,83 @@ static void test_read_device_logs_0x38(void)
           "0x38 offset == total returns slice=0");
 }
 
+static void test_pnp_id_cfg_0x08(void)
+{
+    phon_sim_reset_all();
+    phon_sim_flash_reset_with_bank1(1u);
+    phon_gatt_router_reset();
+
+    uint8_t rsp[PHON_GATT_MAX_FRAME_SIZE];
+    uint16_t rlen = 0u;
+
+    /* 1. Default GET returns spoof OFF + factory defaults */
+    CHECK(exec_cmd(250u, PHON_OP_PNP_ID_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK &&
+          rlen == PHON_GATT_OVERHEAD_SIZE + 1u + PHON_PNP_CFG_WIRE_BYTES &&
+          rsp[8] == 0u && rsp[9] == PHON_BT_PNP_DEFAULT_SRC &&
+          phon_wire_rd_le16(&rsp[10]) == PHON_BT_PNP_DEFAULT_VID &&
+          phon_wire_rd_le16(&rsp[12]) == PHON_BT_PNP_DEFAULT_PID &&
+          phon_wire_rd_le16(&rsp[14]) == PHON_BT_PNP_DEFAULT_VER,
+          "0x08 GET default PnP ID (spoof OFF)");
+
+    /* 2. Invalid lengths and invalid field values rejected */
+    uint8_t bad_len[3] = { 1u, 1u, 0x4Cu };
+    CHECK(exec_cmd(251u, PHON_OP_PNP_ID_CFG, bad_len, sizeof(bad_len), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x08 rejects invalid payload length");
+    uint8_t bad_src[PHON_PNP_CFG_WIRE_BYTES] = { 1u, 0x03u, 0x4Cu, 0x00u, 0x0Au, 0x20u, 0x00u, 0x01u };
+    CHECK(exec_cmd(252u, PHON_OP_PNP_ID_CFG, bad_src, sizeof(bad_src), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x08 rejects invalid vendor_id_source");
+    uint8_t bad_vid[PHON_PNP_CFG_WIRE_BYTES] = { 1u, 0x01u, 0xFFu, 0xFFu, 0x0Au, 0x20u, 0x00u, 0x01u };
+    CHECK(exec_cmd(253u, PHON_OP_PNP_ID_CFG, bad_vid, sizeof(bad_vid), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_INVALID_ARG,
+          "0x08 rejects 0xFFFF vendor_id");
+
+    /* 3. SET Apple AirPods Max spoof (0x01 / 0x004C / 0x200A / 0x0100) + persist across reboot */
+    uint8_t set_apple[PHON_PNP_CFG_WIRE_BYTES] = {
+        1u, PHON_PNP_SRC_BT_SIG, 0x4Cu, 0x00u, 0x0Au, 0x20u, 0x00u, 0x01u
+    };
+    CHECK(exec_cmd(254u, PHON_OP_PNP_ID_CFG, set_apple, sizeof(set_apple), rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK &&
+          rsp[8] == 1u && rsp[9] == PHON_PNP_SRC_BT_SIG &&
+          phon_wire_rd_le16(&rsp[10]) == 0x004Cu &&
+          phon_wire_rd_le16(&rsp[12]) == 0x200Au &&
+          phon_wire_rd_le16(&rsp[14]) == 0x0100u,
+          "0x08 SET Apple VID/PID spoof succeeds");
+
+    phon_proto_kv_flush_now();
+    phon_bt_pnp_cfg_t clear_ram = { false, PHON_BT_PNP_DEFAULT_SRC, PHON_BT_PNP_DEFAULT_VID,
+                                    PHON_BT_PNP_DEFAULT_PID, PHON_BT_PNP_DEFAULT_VER };
+    CHECK(phon_hal_bt_set_pnp_id(&clear_ram) == PHON_OK, "Reset RAM PnP before restore");
+    phon_proto_restore_saved_pnp_id();
+    CHECK(exec_cmd(255u, PHON_OP_PNP_ID_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[8] == 1u && rsp[9] == PHON_PNP_SRC_BT_SIG &&
+          phon_wire_rd_le16(&rsp[10]) == 0x004Cu &&
+          phon_wire_rd_le16(&rsp[12]) == 0x200Au &&
+          phon_wire_rd_le16(&rsp[14]) == 0x0100u,
+          "0x08 restored persisted PnP spoof from NOR KV");
+
+    /* 4. OTA-busy allows GET (plen==0) and blocks SET (plen==8) */
+    phon_gatt_ota_session_start(4096u);
+    CHECK(exec_cmd(246u, PHON_OP_PNP_ID_CFG, NULL, 0u, rsp, &rlen) == 0 &&
+          rsp[7] == PHON_GATT_STATUS_OK,
+          "0x08 GET allowed while OTA busy");
+    CHECK(exec_cmd(247u, PHON_OP_PNP_ID_CFG, set_apple, sizeof(set_apple), rsp, &rlen) != 0 &&
+          rsp[7] == PHON_GATT_STATUS_ERR_STATE,
+          "0x08 SET blocked while OTA busy");
+    phon_gatt_ota_session_close();
+
+    /* 5. Disable spoof restores factory defaults */
+    uint8_t set_off[PHON_PNP_CFG_WIRE_BYTES] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+    CHECK(exec_cmd(248u, PHON_OP_PNP_ID_CFG, set_off, sizeof(set_off), rsp, &rlen) == 0 &&
+          rsp[8] == 0u && rsp[9] == PHON_BT_PNP_DEFAULT_SRC &&
+          phon_wire_rd_le16(&rsp[10]) == PHON_BT_PNP_DEFAULT_VID &&
+          phon_wire_rd_le16(&rsp[12]) == PHON_BT_PNP_DEFAULT_PID &&
+          phon_wire_rd_le16(&rsp[14]) == PHON_BT_PNP_DEFAULT_VER,
+          "0x08 SET enabled=0 restores default PnP ID");
+}
+
 int main(void)
 {
     test_crc_and_error_framing();
@@ -1371,6 +1448,7 @@ int main(void)
     test_build_info_0x07();
     test_switch_bank_0x37();
     test_read_device_logs_0x38();
+    test_pnp_id_cfg_0x08();
     printf("PASS: test_gatt_proto\n");
     return 0;
 }

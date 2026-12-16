@@ -386,6 +386,38 @@ int phon_hal_bt_set_device_name(const char *utf8_name)
     return PHON_OK;
 }
 
+static phon_bt_pnp_cfg_t g_br28_pnp_cfg = {
+    .enabled          = false,
+    .vendor_id_source = PHON_BT_PNP_DEFAULT_SRC,
+    .vendor_id        = PHON_BT_PNP_DEFAULT_VID,
+    .product_id       = PHON_BT_PNP_DEFAULT_PID,
+    .version          = PHON_BT_PNP_DEFAULT_VER,
+};
+
+void phon_hal_bt_get_pnp_id(phon_bt_pnp_cfg_t *out)
+{
+    if (out != NULL) { *out = g_br28_pnp_cfg; }
+}
+
+int phon_hal_bt_set_pnp_id(const phon_bt_pnp_cfg_t *cfg)
+{
+    if (cfg == NULL) { return PHON_ERR_ARG; }
+    if (cfg->enabled) {
+        if ((cfg->vendor_id_source != 0x01u && cfg->vendor_id_source != 0x02u) ||
+            cfg->vendor_id == 0u || cfg->vendor_id == 0xFFFFu) {
+            return PHON_ERR_ARG;
+        }
+        g_br28_pnp_cfg = *cfg;
+    } else {
+        g_br28_pnp_cfg.enabled          = false;
+        g_br28_pnp_cfg.vendor_id_source = PHON_BT_PNP_DEFAULT_SRC;
+        g_br28_pnp_cfg.vendor_id        = PHON_BT_PNP_DEFAULT_VID;
+        g_br28_pnp_cfg.product_id       = PHON_BT_PNP_DEFAULT_PID;
+        g_br28_pnp_cfg.version          = PHON_BT_PNP_DEFAULT_VER;
+    }
+    return PHON_OK;
+}
+
 /* ==========================================================================
  * USB CDC-ACM / Custom HID
  * ========================================================================== */

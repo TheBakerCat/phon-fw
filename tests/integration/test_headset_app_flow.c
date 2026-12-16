@@ -503,6 +503,36 @@ int main(void)
           fm_st.tx_dbm == -4 && fm_st.rot_min == 30u,
           "Find-My periodic wake & burst_s survived persist round-trip");
 
+    /* 13. USB CLI pnp presets / custom / off + boot KV restore */
+    char cli_out[256];
+    CHECK(phon_usb_console_handle_command("pnp", cli_out, sizeof(cli_out)) == PHON_OK &&
+          strstr(cli_out, "spoof=off") != NULL,
+          "USB CLI 'pnp' defaults to spoof=off");
+    CHECK(phon_usb_console_handle_command("pnp apple", cli_out, sizeof(cli_out)) == PHON_OK &&
+          strstr(cli_out, "spoof=on src=0x01 vid=0x004c pid=0x200a ver=0x0100") != NULL,
+          "USB CLI 'pnp apple' applies AirPods Max VID/PID");
+    phon_proto_kv_flush_now();
+    CHECK(phon_usb_console_handle_command("pnp sony", cli_out, sizeof(cli_out)) == PHON_OK &&
+          strstr(cli_out, "spoof=on src=0x02 vid=0x054c pid=0x0e63 ver=0x0100") != NULL,
+          "USB CLI 'pnp sony' applies Sony WH-1000XM5 VID/PID");
+    CHECK(phon_usb_console_handle_command("pnp 0x01 0x004c 0x2014 0x0102", cli_out, sizeof(cli_out)) == PHON_OK &&
+          strstr(cli_out, "spoof=on src=0x01 vid=0x004c pid=0x2014 ver=0x0102") != NULL,
+          "USB CLI custom 'pnp <src> <vid> <pid> [ver]' applies custom ID");
+    CHECK(phon_usb_console_handle_command("pnp bad", cli_out, sizeof(cli_out)) == PHON_ERR_ARG,
+          "USB CLI rejects malformed 'pnp bad'");
+    phon_proto_kv_flush_now();
+    CHECK(phon_usb_console_handle_command("pnp off", cli_out, sizeof(cli_out)) == PHON_OK &&
+          strstr(cli_out, "spoof=off") != NULL,
+          "USB CLI 'pnp off' disables spoof in RAM");
+    /* Re-boot app without flushing 'off' -> KV restores custom 0x004C:0x2014 before BT init */
+    CHECK(phon_app_init() == 0, "Reboot app for PnP KV restore check");
+    phon_bt_pnp_cfg_t restored_pnp;
+    phon_hal_bt_get_pnp_id(&restored_pnp);
+    CHECK(restored_pnp.enabled && restored_pnp.vendor_id_source == 0x01u &&
+          restored_pnp.vendor_id == 0x004Cu && restored_pnp.product_id == 0x2014u &&
+          restored_pnp.version == 0x0102u,
+          "phon_app_init restored saved PnP VID/PID spoof from NOR KV");
+
     printf("PASS: test_headset_app_flow\n");
     return 0;
 }

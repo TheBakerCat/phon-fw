@@ -80,6 +80,7 @@ static uint16_t crc16_xmodem_update(uint16_t crc, const uint8_t *data, size_t le
 #define PHON_KV_KEY_CUE_CFG      0x0008u
 #define PHON_KV_KEY_BT_MODE      0x0009u
 #define PHON_KV_KEY_DEVICE_NAME  0x000Au
+#define PHON_KV_KEY_PNP_CFG      0x000Bu
 #define PHON_KV_DIRTY_PEQ        (1u << 0)
 #define PHON_KV_DIRTY_PSYCHO     (1u << 1)
 #define PHON_KV_DIRTY_PERIPH     (1u << 2)
@@ -89,6 +90,7 @@ static uint16_t crc16_xmodem_update(uint16_t crc, const uint8_t *data, size_t le
 #define PHON_KV_DIRTY_CUE        (1u << 6)
 #define PHON_KV_DIRTY_BT_MODE    (1u << 7)
 #define PHON_KV_DIRTY_DEV_NAME   (1u << 8)
+#define PHON_KV_DIRTY_PNP_CFG    (1u << 9)
 #define PHON_KV_DEBOUNCE_MS      1500u
 #define PHON_KV_SAVE_URGENT_MS   100u
 
@@ -147,6 +149,11 @@ void phon_proto_kv_mark_device_name_dirty(void)
     kv_mark_dirty(PHON_KV_DIRTY_DEV_NAME, true);
 }
 
+void phon_proto_kv_mark_pnp_dirty(void)
+{
+    kv_mark_dirty(PHON_KV_DIRTY_PNP_CFG, true);
+}
+
 static bool kv_ensure_mounted(void);
 
 void phon_proto_restore_saved_device_name(void)
@@ -160,6 +167,25 @@ void phon_proto_restore_saved_device_name(void)
         len >= 1u && len <= PHON_DEVICE_NAME_MAX_BYTES) {
         name_buf[len] = '\0';
         (void)phon_hal_bt_set_device_name(name_buf);
+    }
+}
+
+void phon_proto_restore_saved_pnp_id(void)
+{
+    if (!kv_ensure_mounted()) {
+        return;
+    }
+    uint8_t buf[PHON_PNP_CFG_WIRE_BYTES];
+    size_t len = 0u;
+    if (phon_kv_get(&g_kv, PHON_KV_KEY_PNP_CFG, buf, sizeof(buf), &len) == PHON_KV_OK &&
+        len == sizeof(buf) && buf[0] <= 1u) {
+        phon_bt_pnp_cfg_t cfg;
+        cfg.enabled          = (buf[0] != 0u);
+        cfg.vendor_id_source = buf[1];
+        cfg.vendor_id        = phon_wire_rd_le16(&buf[2]);
+        cfg.product_id       = phon_wire_rd_le16(&buf[4]);
+        cfg.version          = phon_wire_rd_le16(&buf[6]);
+        (void)phon_hal_bt_set_pnp_id(&cfg);
     }
 }
 
@@ -1425,8 +1451,9 @@ void phon_proto_restore_saved_configs(void)
         g_saved_bt_mode = bt_mode_byte;
         g_saved_bt_mode_valid = true;
     }
-    /* 8. Load saved persistent Bluetooth device name */
+    /* 8. Load saved persistent Bluetooth device name & optional PnP VID/PID spoof */
     phon_proto_restore_saved_device_name();
+    phon_proto_restore_saved_pnp_id();
 }
 
 static bool kv_flush_one_dirty(void)
@@ -1493,6 +1520,17 @@ static bool kv_flush_one_dirty(void)
         if (n >= 1u && n <= PHON_DEVICE_NAME_MAX_BYTES) {
             (void)phon_kv_put(&g_kv, PHON_KV_KEY_DEVICE_NAME, name, n);
         }
+    } else if ((mask & PHON_KV_DIRTY_PNP_CFG) != 0u) {
+        phon_bt_pnp_cfg_t pnp;
+        phon_hal_bt_get_pnp_id(&pnp);
+        uint8_t snap[PHON_PNP_CFG_WIRE_BYTES];
+        snap[0] = pnp.enabled ? 1u : 0u;
+        snap[1] = pnp.vendor_id_source;
+        phon_wire_wr_le16(&snap[2], pnp.vendor_id);
+        phon_wire_wr_le16(&snap[4], pnp.product_id);
+        phon_wire_wr_le16(&snap[6], pnp.version);
+        g_kv_dirty_mask &= ~PHON_KV_DIRTY_PNP_CFG;
+        (void)phon_kv_put(&g_kv, PHON_KV_KEY_PNP_CFG, snap, sizeof(snap));
     } else {
         return false;
     }

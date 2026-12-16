@@ -43,7 +43,7 @@ a2dp_sdp_record_item
 arp_ct_sdp_record_item
 arp_ta_sdp_record_item
 hfp_sdp_record_item
-sdp_pnp_service_data
+g_phon_sdp_pnp_record
 sdp_a2dp_service_data
 sdp_avctp_ct_service_data
 sdp_avctp_ta_service_data

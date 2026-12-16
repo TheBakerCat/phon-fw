@@ -200,7 +200,21 @@ const struct phon_btif_item_abi btif_table[] = {
 };
 
 typedef struct { void *offset_item; uint32_t service_record_handle; uint8_t *service_record; } phon_sdp_item_t;
-extern const uint8_t sdp_pnp_service_data[];
+/* Mutable 57-byte Classic SDP PnP (Device ID 0x1200) record in RAM so optional
+ * VID/PID spoofing (e.g., macOS CoreAudio AAC 48 kHz whitelist) can update
+ * VendorIDSource/VID/PID/Version before btstack_init() and across reconnects. */
+uint8_t g_phon_sdp_pnp_record[57] = {
+    0x36u, 0x00u, 0x34u,                                                 /* DE seq, len 52 */
+    0x09u, 0x00u, 0x00u, 0x0Au, 0x00u, 0x01u, 0x00u, 0x0Au,             /* RecordHandle 0x0001000A */
+    0x09u, 0x00u, 0x01u, 0x36u, 0x00u, 0x03u, 0x19u, 0x12u, 0x00u,      /* ServiceClassID PnP 0x1200 */
+    0x09u, 0x02u, 0x00u, 0x09u, 0x01u, 0x03u,                            /* SpecID 0x0103 (v1.3) */
+    0x09u, 0x02u, 0x01u, 0x09u, 0x05u, 0xD6u,                            /* VendorID [30..31] BE */
+    0x09u, 0x02u, 0x02u, 0x09u, 0x00u, 0x0Au,                            /* ProductID [36..37] BE */
+    0x09u, 0x02u, 0x03u, 0x09u, 0x02u, 0x40u,                            /* Version [42..43] BE */
+    0x09u, 0x02u, 0x04u, 0x28u, 0x01u,                                   /* PrimaryRecord = true */
+    0x09u, 0x02u, 0x05u, 0x09u, 0x00u, 0x01u,                            /* VendorIDSource [53..54] BE */
+    0x00u, 0x00u                                                         /* Trailer */
+};
 extern const uint8_t sdp_a2dp_service_data[];
 extern const uint8_t sdp_avctp_ct_service_data[];
 extern const uint8_t sdp_avctp_ta_service_data[];
@@ -209,7 +223,7 @@ extern const uint8_t sdp_hfp_service_data[];
 #define PHON_SDP_REG(nm, hdl, sym) \
     const phon_sdp_item_t nm __attribute__((section(".sdp_record_item"), used)) = { NULL, (hdl), (uint8_t *)(uintptr_t)(sym) }
 
-PHON_SDP_REG(pnp_sdp_record_item,    0x0001000AU, sdp_pnp_service_data);
+PHON_SDP_REG(pnp_sdp_record_item,    0x0001000AU, g_phon_sdp_pnp_record);
 PHON_SDP_REG(a2dp_sdp_record_item,   0x00010001U, sdp_a2dp_service_data);
 PHON_SDP_REG(arp_ct_sdp_record_item, 0x00010002U, sdp_avctp_ct_service_data);
 PHON_SDP_REG(arp_ta_sdp_record_item, 0x00010005U, sdp_avctp_ta_service_data);

@@ -202,6 +202,23 @@ int phon_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint1
 const char *phon_hal_bt_get_device_name(void);
 int phon_hal_bt_set_device_name(const char *utf8_name);
 
+/* Optional Bluetooth SDP PnP (0x1200) / DIS (0x2A50) VID/PID spoof (OFF by default). */
+#define PHON_BT_PNP_DEFAULT_SRC  0x01u
+#define PHON_BT_PNP_DEFAULT_VID  0x05D6u
+#define PHON_BT_PNP_DEFAULT_PID  0x000Au
+#define PHON_BT_PNP_DEFAULT_VER  0x0240u
+
+typedef struct {
+    bool     enabled;
+    uint8_t  vendor_id_source; /* 0x01 = Bluetooth SIG, 0x02 = USB-IF */
+    uint16_t vendor_id;
+    uint16_t product_id;
+    uint16_t version;
+} phon_bt_pnp_cfg_t;
+
+void phon_hal_bt_get_pnp_id(phon_bt_pnp_cfg_t *out);
+int  phon_hal_bt_set_pnp_id(const phon_bt_pnp_cfg_t *cfg);
+
 /* D1: Dual-Mode Multipoint (1T2) */
 int     phon_hal_bt_multipoint_set_enabled(bool enabled);
 int     phon_hal_bt_multipoint_set_policy(phon_bt_multipoint_policy_t policy);

@@ -178,7 +178,9 @@ int phon_app_init(void)
     }
 
     phon_gatt_router_reset();
+    phon_usb_console_set_pnp_save_cb(phon_proto_kv_mark_pnp_dirty);
     phon_proto_restore_saved_device_name();
+    phon_proto_restore_saved_pnp_id();
     int bt_rc = phon_bt_audio_mgr_init(phon_gatt_handle_packet, phon_gatt_handle_ota_stream);
     if (bt_rc != 0) {
         phon_log("[APP] bt_audio_mgr_init warn=%d\n", bt_rc);

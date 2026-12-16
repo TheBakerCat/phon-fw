@@ -25,6 +25,7 @@
 #include "phon/hal/gpio.h"
 #include "phon/hal/adc.h"
 #include "phon/hal/audio_hw.h"
+#include "phon/hal/bt_radio.h"
 #include "phon/hal/flash.h"
 #include "phon/hal/pm.h"
 #include "phon/hal/sram.h"
@@ -46,6 +47,13 @@ static struct {
     uint16_t crc;
     phon_h1000_hdr_t header;
 } g_status;
+
+static void (*g_pnp_save_cb)(void) = NULL;
+
+void phon_usb_console_set_pnp_save_cb(void (*cb)(void))
+{
+    g_pnp_save_cb = cb;
+}
 
 void phon_usb_console_status_cancel(void)
 {
@@ -128,7 +136,7 @@ int phon_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t
         (void)snprintf(resp_buf, resp_max,
             "S40 USB-C CLI: help | status | a2dp | a2dp diag | a2dp dac | ldac diag | lea diag | anc diag | anc smart | anc hum | anc fit | ble diag | sram | sram stacks\n"
             "PEQ: peq diag | peq selftest [64] | peq worker [on|off]\n"
-            "Device: dfu | rollback | crash [all|clear] | pwr | hw1_probe [ms|status] | led <red|white|both|off|auto> | dump_maskrom | key | led_probe [pin] | "
+            "Device: dfu | rollback | crash [all|clear] | pwr | pnp [off|apple|sony|<src> <vid> <pid> [ver]] | hw1_probe [ms|status] | led <red|white|both|off|auto> | dump_maskrom | key | led_probe [pin] | "
             "tone <1..16|all> | cue_volume [0..100]\n"
             "Profiling: audio profile <start|stop> | peq bench <bands> | peq profile <bands> | "
             "peq clock | peq dac <first|event> | ldac profile | a2dp trace [index] | a2dp waits <index>\n"
@@ -137,7 +145,7 @@ int phon_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t
         (void)snprintf(resp_buf, resp_max,
             "S40 USB-C CLI: help | status | a2dp | a2dp diag | a2dp dac | ldac diag | lea diag | anc diag | anc smart | anc hum | anc fit | ble diag | sram | sram stacks\n"
             "PEQ: peq diag | peq selftest [64] | peq worker [on|off]\n"
-            "Device: dfu | rollback | crash [all|clear] | pwr | hw1_probe [ms|status] | led <red|white|both|off|auto> | dump_maskrom | key | led_probe [pin] | "
+            "Device: dfu | rollback | crash [all|clear] | pwr | pnp [off|apple|sony|<src> <vid> <pid> [ver]] | hw1_probe [ms|status] | led <red|white|both|off|auto> | dump_maskrom | key | led_probe [pin] | "
             "tone <1..16|all> | cue_volume [0..100]\n");
 #endif
         return PHON_OK;
@@ -617,6 +625,91 @@ int phon_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t
         }
         (void)snprintf(resp_buf, resp_max, "ERR: usage led <red|white|both|off|auto>\n");
         return PHON_ERR_ARG;
+    }
+    if (strncmp(buf, "pnp", 3u) == 0 && (buf[3] == '\0' || isspace((unsigned char)buf[3]))) {
+        const char *arg = &buf[3];
+        while (*arg != '\0' && isspace((unsigned char)*arg)) { arg++; }
+        if (*arg != '\0') {
+            phon_bt_pnp_cfg_t cfg;
+            memset(&cfg, 0, sizeof(cfg));
+            if (strcmp(arg, "off") == 0) {
+                cfg.enabled          = false;
+                cfg.vendor_id_source = PHON_BT_PNP_DEFAULT_SRC;
+                cfg.vendor_id        = PHON_BT_PNP_DEFAULT_VID;
+                cfg.product_id       = PHON_BT_PNP_DEFAULT_PID;
+                cfg.version          = PHON_BT_PNP_DEFAULT_VER;
+            } else if (strcmp(arg, "apple") == 0) {
+                cfg.enabled          = true;
+                cfg.vendor_id_source = 0x01u; /* Bluetooth SIG */
+                cfg.vendor_id        = 0x004Cu;
+                cfg.product_id       = 0x200Au; /* AirPods Max */
+                cfg.version          = 0x0100u;
+            } else if (strcmp(arg, "sony") == 0) {
+                cfg.enabled          = true;
+                cfg.vendor_id_source = 0x02u; /* USB-IF */
+                cfg.vendor_id        = 0x054Cu;
+                cfg.product_id       = 0x0E63u; /* WH-1000XM5 */
+                cfg.version          = 0x0100u;
+            } else {
+                char *p1 = NULL, *p2 = NULL, *p3 = NULL, *p4 = NULL;
+                unsigned long src = strtoul(arg, &p1, 0);
+                if (p1 == arg || !isspace((unsigned char)*p1)) {
+                    (void)snprintf(resp_buf, resp_max,
+                        "ERR: usage pnp [off | apple | sony | <src 1|2> <vid> <pid> [ver]]\n");
+                    return PHON_ERR_ARG;
+                }
+                unsigned long vid = strtoul(p1, &p2, 0);
+                if (p2 == p1 || !isspace((unsigned char)*p2)) {
+                    (void)snprintf(resp_buf, resp_max,
+                        "ERR: usage pnp [off | apple | sony | <src 1|2> <vid> <pid> [ver]]\n");
+                    return PHON_ERR_ARG;
+                }
+                unsigned long pid = strtoul(p2, &p3, 0);
+                if (p3 == p2) {
+                    (void)snprintf(resp_buf, resp_max,
+                        "ERR: usage pnp [off | apple | sony | <src 1|2> <vid> <pid> [ver]]\n");
+                    return PHON_ERR_ARG;
+                }
+                while (*p3 != '\0' && isspace((unsigned char)*p3)) { p3++; }
+                unsigned long ver = 0x0100ul;
+                if (*p3 != '\0') {
+                    ver = strtoul(p3, &p4, 0);
+                    if (p4 == p3 || *p4 != '\0') {
+                        (void)snprintf(resp_buf, resp_max,
+                            "ERR: usage pnp [off | apple | sony | <src 1|2> <vid> <pid> [ver]]\n");
+                        return PHON_ERR_ARG;
+                    }
+                }
+                if ((src != 1ul && src != 2ul) || vid == 0ul || vid >= 0xFFFFul ||
+                    pid > 0xFFFFul || ver > 0xFFFFul) {
+                    (void)snprintf(resp_buf, resp_max, "ERR: invalid pnp values\n");
+                    return PHON_ERR_ARG;
+                }
+                cfg.enabled          = true;
+                cfg.vendor_id_source = (uint8_t)src;
+                cfg.vendor_id        = (uint16_t)vid;
+                cfg.product_id       = (uint16_t)pid;
+                cfg.version          = (uint16_t)ver;
+            }
+            int prc = phon_hal_bt_set_pnp_id(&cfg);
+            if (prc != PHON_OK) {
+                (void)snprintf(resp_buf, resp_max, "ERR: set_pnp_id rc=%d\n", prc);
+                return prc;
+            }
+            if (g_pnp_save_cb != NULL) {
+                g_pnp_save_cb();
+            }
+        }
+        phon_bt_pnp_cfg_t cur;
+        phon_hal_bt_get_pnp_id(&cur);
+        (void)snprintf(resp_buf, resp_max,
+            "PNP spoof=%s src=0x%02x vid=0x%04x pid=0x%04x ver=0x%04x (re-pair host to refresh SDP cache)\n",
+            cur.enabled ? "on" : "off",
+            (unsigned)cur.vendor_id_source,
+            (unsigned)cur.vendor_id,
+            (unsigned)cur.product_id,
+            (unsigned)cur.version);
+        return PHON_OK;
     }
     if (strncmp(buf, "hw1_probe", 9u) == 0 && (buf[9] == '\0' || isspace((unsigned char)buf[9]))) {
         static phon_hw1_probe_result_t s_cli_hw1;

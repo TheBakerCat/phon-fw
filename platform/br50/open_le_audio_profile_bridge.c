@@ -85,6 +85,12 @@ typedef void (*phon_iso_rx_cb_t)(uint8_t packet_type, uint16_t channel,
                                  uint8_t *packet, uint16_t size);
 static phon_iso_rx_cb_t g_unicast_iso_rx_cb;
 
+static bool                g_lea_pnp_override;
+static uint8_t             g_lea_pnp_src = 0x01u;
+static uint16_t            g_lea_pnp_vid;
+static uint16_t            g_lea_pnp_pid;
+static uint16_t            g_lea_pnp_ver;
+
 void phon_open_lea_register_iso_rx_cb(phon_iso_rx_cb_t cb)
 {
     g_unicast_iso_rx_cb = cb;
@@ -502,11 +508,31 @@ static void phon_ensure_srv_initialized(void)
     if (!g_srv_initialized) {
         phon_lea_server_init(&g_lea_srv, &cbs, NULL);
         phon_lea_server_set_fw_version(&g_lea_srv, fw);
+        if (g_lea_pnp_override) {
+            phon_lea_server_set_pnp_id(&g_lea_srv, true, g_lea_pnp_src,
+                                       g_lea_pnp_vid, g_lea_pnp_pid, g_lea_pnp_ver);
+        }
         phon_lea_server_set_sirk(&g_lea_srv, sirk, true);
         phon_lea_server_set_volume(&g_lea_srv, 0u, 0x80u, 0u);
         phon_lea_server_set_pacs_locations(&g_lea_srv, 0x00000003u, 0x00000001u);
         phon_sync_all_ase_abi_locked();
         g_srv_initialized = true;
+    }
+    spin_unlock(&g_lea_bridge_lock);
+}
+
+void phon_open_lea_set_pnp_id(bool enabled, uint8_t vendor_id_source,
+                              uint16_t vendor_id, uint16_t product_id, uint16_t version)
+{
+    spin_lock(&g_lea_bridge_lock);
+    g_lea_pnp_override = enabled;
+    g_lea_pnp_src      = vendor_id_source;
+    g_lea_pnp_vid      = vendor_id;
+    g_lea_pnp_pid      = product_id;
+    g_lea_pnp_ver      = version;
+    if (g_srv_initialized) {
+        phon_lea_server_set_pnp_id(&g_lea_srv, enabled, vendor_id_source,
+                                   vendor_id, product_id, version);
     }
     spin_unlock(&g_lea_bridge_lock);
 }

@@ -451,9 +451,10 @@ static uint16_t lea_serialize_attr(const phon_lea_server_t *srv,
         return 1u;
     case PHON_LEA_HDL_DIS_PNP_ID: {
         static const uint8_t k_pnp[7] = {0x01u, 0xE0u, 0x00u, 0x40u, 0x00u, 0x01u, 0x00u};
-        if (cap < sizeof(k_pnp)) { return 0u; }
-        memcpy(out, k_pnp, sizeof(k_pnp));
-        return (uint16_t)sizeof(k_pnp);
+        const uint8_t *src = srv->pnp_override ? srv->pnp_id : k_pnp;
+        if (cap < 7u) { return 0u; }
+        memcpy(out, src, 7u);
+        return 7u;
     }
 
     /* PACS */
@@ -1186,6 +1187,24 @@ void phon_lea_server_set_fw_version(phon_lea_server_t *srv, const char *fw_rev)
     }
     srv->fw_rev[len] = '\0';
     srv->fw_rev_len = (uint8_t)len;
+}
+
+void phon_lea_server_set_pnp_id(phon_lea_server_t *srv, bool enabled,
+                                uint8_t vendor_id_source, uint16_t vendor_id,
+                                uint16_t product_id, uint16_t version)
+{
+    if (srv == NULL) {
+        return;
+    }
+    srv->pnp_override = enabled;
+    if (enabled) {
+        srv->pnp_id[0] = vendor_id_source;
+        phon_le16_write(&srv->pnp_id[1], vendor_id);
+        phon_le16_write(&srv->pnp_id[3], product_id);
+        phon_le16_write(&srv->pnp_id[5], version);
+    } else {
+        memset(srv->pnp_id, 0, sizeof(srv->pnp_id));
+    }
 }
 
 void phon_lea_server_set_sirk(phon_lea_server_t *srv,

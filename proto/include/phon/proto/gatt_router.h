@@ -87,6 +87,8 @@ typedef struct {
 void phon_proto_register_audio_fx_ops(const phon_audio_fx_ops_t *ops);
 void phon_proto_restore_saved_configs(void);
 void phon_proto_restore_saved_device_name(void);
+void phon_proto_restore_saved_pnp_id(void);
+void phon_proto_kv_mark_pnp_dirty(void);
 bool phon_proto_get_saved_bt_mode(uint8_t *out_mode);
 /* Async debounced NOR KV flush — MUST run from app_core (never BLE ATT ISR/callback). */
 void phon_proto_kv_request_urgent_flush(void);

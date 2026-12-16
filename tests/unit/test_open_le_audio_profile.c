@@ -790,6 +790,16 @@ static void test_vcs_mics_bass_and_misc(void)
     phon_lea_server_set_fw_version(&srv, "1.2.3");
     CHECK(phon_lea_server_att_read(&srv, con, PHON_LEA_HDL_DIS_FW_REV, 0u, buf, sizeof(buf)) == 5u &&
           memcmp(buf, "1.2.3", 5u) == 0, "DIS FW revision");
+    phon_lea_server_set_pnp_id(&srv, true, 0x01u, 0x004Cu, 0x200Au, 0x0100u);
+    CHECK(phon_lea_server_att_read(&srv, con, PHON_LEA_HDL_DIS_PNP_ID, 0u, buf, sizeof(buf)) == 7u &&
+          buf[0] == 0x01u && phon_le16_read(&buf[1]) == 0x004Cu &&
+          phon_le16_read(&buf[3]) == 0x200Au && phon_le16_read(&buf[5]) == 0x0100u,
+          "DIS PnP ID override applied (7B LE)");
+    phon_lea_server_set_pnp_id(&srv, false, 0u, 0u, 0u, 0u);
+    CHECK(phon_lea_server_att_read(&srv, con, PHON_LEA_HDL_DIS_PNP_ID, 0u, buf, sizeof(buf)) == 7u &&
+          buf[0] == 0x01u && phon_le16_read(&buf[1]) == 0x00E0u &&
+          phon_le16_read(&buf[3]) == 0x0040u && phon_le16_read(&buf[5]) == 0x0001u,
+          "DIS PnP ID reset restores default 0x00E0:0x0040");
     CHECK(phon_lea_server_att_read(&srv, con, PHON_LEA_HDL_TMAS_ROLE, 0u, buf, sizeof(buf)) == 2u &&
           phon_le16_read(buf) == 0x002Au, "TMAP Role == 0x002A");
     CHECK(phon_lea_server_att_read(&srv, con, PHON_LEA_HDL_GAP_APPEARANCE, 0u, buf, sizeof(buf)) == 2u &&

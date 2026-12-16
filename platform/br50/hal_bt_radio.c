@@ -1398,3 +1398,59 @@ int phon_hal_bt_set_device_name(const char *utf8_name)
     phon_br50_lea_refresh_device_name();
     return PHON_OK;
 }
+
+extern uint8_t g_phon_sdp_pnp_record[57];
+extern void phon_open_lea_set_pnp_id(bool enabled, uint8_t vendor_id_source,
+                                     uint16_t vendor_id, uint16_t product_id,
+                                     uint16_t version) __attribute__((weak));
+
+static phon_bt_pnp_cfg_t g_phon_pnp_cfg = {
+    .enabled          = false,
+    .vendor_id_source = PHON_BT_PNP_DEFAULT_SRC,
+    .vendor_id        = PHON_BT_PNP_DEFAULT_VID,
+    .product_id       = PHON_BT_PNP_DEFAULT_PID,
+    .version          = PHON_BT_PNP_DEFAULT_VER,
+};
+
+void phon_hal_bt_get_pnp_id(phon_bt_pnp_cfg_t *out)
+{
+    if (out != NULL) {
+        *out = g_phon_pnp_cfg;
+    }
+}
+
+int phon_hal_bt_set_pnp_id(const phon_bt_pnp_cfg_t *cfg)
+{
+    if (cfg == NULL) { return PHON_ERR_ARG; }
+    phon_bt_pnp_cfg_t next;
+    if (cfg->enabled) {
+        if ((cfg->vendor_id_source != 0x01u && cfg->vendor_id_source != 0x02u) ||
+            cfg->vendor_id == 0u || cfg->vendor_id == 0xFFFFu) {
+            return PHON_ERR_ARG;
+        }
+        next = *cfg;
+    } else {
+        next.enabled          = false;
+        next.vendor_id_source = PHON_BT_PNP_DEFAULT_SRC;
+        next.vendor_id        = PHON_BT_PNP_DEFAULT_VID;
+        next.product_id       = PHON_BT_PNP_DEFAULT_PID;
+        next.version          = PHON_BT_PNP_DEFAULT_VER;
+    }
+    g_phon_pnp_cfg = next;
+
+    /* Patch Classic SDP Device ID (0x1200) record bytes (big-endian uint16 DEs). */
+    g_phon_sdp_pnp_record[30] = (uint8_t)(next.vendor_id >> 8);
+    g_phon_sdp_pnp_record[31] = (uint8_t)(next.vendor_id & 0xFFu);
+    g_phon_sdp_pnp_record[36] = (uint8_t)(next.product_id >> 8);
+    g_phon_sdp_pnp_record[37] = (uint8_t)(next.product_id & 0xFFu);
+    g_phon_sdp_pnp_record[42] = (uint8_t)(next.version >> 8);
+    g_phon_sdp_pnp_record[43] = (uint8_t)(next.version & 0xFFu);
+    g_phon_sdp_pnp_record[53] = 0x00u;
+    g_phon_sdp_pnp_record[54] = next.vendor_id_source;
+
+    if (phon_open_lea_set_pnp_id != NULL) {
+        phon_open_lea_set_pnp_id(next.enabled, next.vendor_id_source,
+                                 next.vendor_id, next.product_id, next.version);
+    }
+    return PHON_OK;
+}

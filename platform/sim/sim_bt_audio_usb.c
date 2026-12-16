@@ -104,6 +104,9 @@ void phon_sim_bt_audio_usb_reset(void)
     const phon_board_descriptor_t *bd = phon_board_descriptor();
     const char *def_name = (bd != NULL && bd->bt_name_classic != NULL) ? bd->bt_name_classic : PHON_BLE_NAME_CLASSIC;
     strncpy(g_io.dev_name, def_name, sizeof(g_io.dev_name) - 1u);
+    phon_bt_pnp_cfg_t def_pnp = { false, PHON_BT_PNP_DEFAULT_SRC, PHON_BT_PNP_DEFAULT_VID,
+                                  PHON_BT_PNP_DEFAULT_PID, PHON_BT_PNP_DEFAULT_VER };
+    (void)phon_hal_bt_set_pnp_id(&def_pnp);
     phon_sim_smart_anc_reset();
 }
 
@@ -593,6 +596,38 @@ int phon_hal_bt_set_device_name(const char *utf8_name)
     }
     memcpy(g_io.dev_name, utf8_name, n);
     g_io.dev_name[n] = '\0';
+    return PHON_OK;
+}
+
+static phon_bt_pnp_cfg_t g_sim_pnp_cfg = {
+    .enabled          = false,
+    .vendor_id_source = PHON_BT_PNP_DEFAULT_SRC,
+    .vendor_id        = PHON_BT_PNP_DEFAULT_VID,
+    .product_id       = PHON_BT_PNP_DEFAULT_PID,
+    .version          = PHON_BT_PNP_DEFAULT_VER,
+};
+
+void phon_hal_bt_get_pnp_id(phon_bt_pnp_cfg_t *out)
+{
+    if (out != NULL) { *out = g_sim_pnp_cfg; }
+}
+
+int phon_hal_bt_set_pnp_id(const phon_bt_pnp_cfg_t *cfg)
+{
+    if (cfg == NULL) { return PHON_ERR_ARG; }
+    if (cfg->enabled) {
+        if ((cfg->vendor_id_source != 0x01u && cfg->vendor_id_source != 0x02u) ||
+            cfg->vendor_id == 0u || cfg->vendor_id == 0xFFFFu) {
+            return PHON_ERR_ARG;
+        }
+        g_sim_pnp_cfg = *cfg;
+    } else {
+        g_sim_pnp_cfg.enabled          = false;
+        g_sim_pnp_cfg.vendor_id_source = PHON_BT_PNP_DEFAULT_SRC;
+        g_sim_pnp_cfg.vendor_id        = PHON_BT_PNP_DEFAULT_VID;
+        g_sim_pnp_cfg.product_id       = PHON_BT_PNP_DEFAULT_PID;
+        g_sim_pnp_cfg.version          = PHON_BT_PNP_DEFAULT_VER;
+    }
     return PHON_OK;
 }
 

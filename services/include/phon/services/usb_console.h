@@ -31,6 +31,7 @@ uint32_t phon_log_read_snapshot(uint32_t offset, char *out_buf, uint32_t max_len
 int phon_usb_console_handle_command(const char *cmd_line, char *resp_buf, size_t resp_max);
 void phon_usb_console_status_poll(void);
 void phon_usb_console_status_cancel(void);
+void phon_usb_console_set_pnp_save_cb(void (*cb)(void));
 void phon_usb_console_rx_bytes(const uint8_t *data, size_t len);
 int phon_usb_custom_hid_rx(const uint8_t *report, size_t len, uint8_t *tx_resp, size_t tx_max);
 

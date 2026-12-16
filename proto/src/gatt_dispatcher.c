@@ -297,6 +297,37 @@ static phon_gatt_status_t op_get_build_info(const uint8_t *p, uint16_t plen,
     return PHON_GATT_STATUS_OK;
 }
 
+static phon_gatt_status_t op_pnp_id_cfg(const uint8_t *p, uint16_t plen,
+                                        uint8_t *r, uint16_t *rl)
+{
+    if (plen == PHON_PNP_CFG_WIRE_BYTES) {
+        if (p[0] > 1u) {
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
+        }
+        phon_bt_pnp_cfg_t cfg;
+        cfg.enabled          = (p[0] != 0u);
+        cfg.vendor_id_source = p[1];
+        cfg.vendor_id        = phon_wire_rd_le16(&p[2]);
+        cfg.product_id       = phon_wire_rd_le16(&p[4]);
+        cfg.version          = phon_wire_rd_le16(&p[6]);
+        if (phon_hal_bt_set_pnp_id(&cfg) != PHON_OK) {
+            return PHON_GATT_STATUS_ERR_INVALID_ARG;
+        }
+        phon_proto_kv_mark_pnp_dirty();
+    } else if (plen != 0u) {
+        return PHON_GATT_STATUS_ERR_INVALID_ARG;
+    }
+
+    phon_bt_pnp_cfg_t cur;
+    phon_hal_bt_get_pnp_id(&cur);
+    r[(*rl)++] = cur.enabled ? 1u : 0u;
+    r[(*rl)++] = cur.vendor_id_source;
+    phon_wire_wr_le16(&r[*rl], cur.vendor_id);  *rl += 2u;
+    phon_wire_wr_le16(&r[*rl], cur.product_id); *rl += 2u;
+    phon_wire_wr_le16(&r[*rl], cur.version);    *rl += 2u;
+    return PHON_GATT_STATUS_OK;
+}
+
 static const struct { uint8_t op; phon_op_fn_t fn; } k_ops[] = {
     { PHON_OP_GET_DEVICE_STATE,       op_get_state        },
     { PHON_OP_SET_ANC_MODE,           op_set_anc          },
@@ -305,6 +336,7 @@ static const struct { uint8_t op; phon_op_fn_t fn; } k_ops[] = {
     { PHON_OP_GET_CAPABILITIES,       op_get_capabilities },
     { PHON_OP_DEVICE_NAME,            op_device_name      },
     { PHON_OP_GET_BUILD_INFO,         op_get_build_info   },
+    { PHON_OP_PNP_ID_CFG,             op_pnp_id_cfg       },
     { PHON_OP_PEQ_SET_PREAMP,         phon_op_peq_preamp           },
     { PHON_OP_PEQ_SET_BANDS_BATCH,    phon_op_peq_batch            },
     { PHON_OP_PEQ_COMMIT,             phon_op_peq_commit           },
@@ -354,6 +386,7 @@ static bool gatt_op_allowed_while_ota_busy(const phon_gatt_parsed_frame_t *req)
     case PHON_OP_GET_CUE_CONFIG:
         return true;
     case PHON_OP_DEVICE_NAME:
+    case PHON_OP_PNP_ID_CFG:
         return req->payload_len == 0u;
     case PHON_OP_AURACAST_CONTROL:
         return sub == (uint8_t)PHON_AURACAST_ACT_GET_SOURCES;
