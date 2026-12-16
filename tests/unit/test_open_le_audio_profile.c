@@ -516,14 +516,17 @@ static void test_ascs_full_lifecycle_and_cis_reuse(void)
           nbuf[0] == 0x01u && nbuf[1] == 3u && nbuf[3] == 0u && nbuf[6] == 0u && nbuf[9] == 0u,
           "ASE CP response popped FIRST before ASE state notifications");
     CHECK(phon_lea_server_pop_notification(&srv, con, &nhdl, nbuf, sizeof(nbuf), &nlen) &&
-          nhdl == PHON_LEA_HDL_ASCS_SINK_ASE1 && nbuf[0] == 1u && nbuf[1] == PHON_LEA_ASE_STATE_CODEC_CFG,
-          "ASE 1 state CodecCfg popped 2nd");
+          nhdl == PHON_LEA_HDL_ASCS_SINK_ASE1 && nbuf[0] == 1u && nbuf[1] == PHON_LEA_ASE_STATE_CODEC_CFG &&
+          nbuf[4] == 5u && nbuf[5] == 100u && nbuf[6] == 0u,
+          "ASE 1 state CodecCfg popped 2nd (48 kHz media pref RTN=5 MaxLat=100ms)");
     CHECK(phon_lea_server_pop_notification(&srv, con, &nhdl, nbuf, sizeof(nbuf), &nlen) &&
-          nhdl == PHON_LEA_HDL_ASCS_SINK_ASE2 && nbuf[0] == 2u && nbuf[1] == PHON_LEA_ASE_STATE_CODEC_CFG,
-          "ASE 2 state CodecCfg popped 3rd");
+          nhdl == PHON_LEA_HDL_ASCS_SINK_ASE2 && nbuf[0] == 2u && nbuf[1] == PHON_LEA_ASE_STATE_CODEC_CFG &&
+          nbuf[4] == 5u && nbuf[5] == 100u && nbuf[6] == 0u,
+          "ASE 2 state CodecCfg popped 3rd (48 kHz media pref RTN=5 MaxLat=100ms)");
     CHECK(phon_lea_server_pop_notification(&srv, con, &nhdl, nbuf, sizeof(nbuf), &nlen) &&
-          nhdl == PHON_LEA_HDL_ASCS_SRC_ASE && nbuf[0] == 3u && nbuf[1] == PHON_LEA_ASE_STATE_CODEC_CFG,
-          "ASE 3 state CodecCfg popped 4th");
+          nhdl == PHON_LEA_HDL_ASCS_SRC_ASE && nbuf[0] == 3u && nbuf[1] == PHON_LEA_ASE_STATE_CODEC_CFG &&
+          nbuf[4] == 5u && nbuf[5] == 100u && nbuf[6] == 0u,
+          "ASE 3 state CodecCfg popped 4th (32 kHz media pref RTN=5 MaxLat=100ms)");
     CHECK(!phon_lea_server_pop_notification(&srv, con, &nhdl, nbuf, sizeof(nbuf), &nlen),
           "Notification queue empty after drain");
 

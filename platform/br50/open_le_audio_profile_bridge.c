@@ -502,7 +502,7 @@ static void phon_ensure_srv_initialized(void)
         phon_lea_server_init(&g_lea_srv, &cbs, NULL);
         phon_lea_server_set_fw_version(&g_lea_srv, fw);
         phon_lea_server_set_sirk(&g_lea_srv, sirk, true);
-        phon_lea_server_set_volume(&g_lea_srv, 0u, 0xB4u, 0u);
+        phon_lea_server_set_volume(&g_lea_srv, 0u, 0x80u, 0u);
         phon_lea_server_set_pacs_locations(&g_lea_srv, 0x00000003u, 0x00000001u);
         phon_sync_all_ase_abi_locked();
         g_srv_initialized = true;

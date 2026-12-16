@@ -17,6 +17,7 @@
 #include "phon/hal/types.h"
 #include <string.h>
 #include "app_config.h"
+#include "btstack/le/ble_api.h"
 #include "app_ble_spp_api.h"
 #include "btctrler/ble/hci_ll.h"
 #include "jlstream.h"
@@ -93,8 +94,19 @@ static uint8_t       g_lea_enabled_ase_cnt = 0u;
 static uint32_t g_lea_req_rate = 48000u, g_lea_req_br = 96000u;
 static uint16_t g_lea_req_octets = 120u;
 static uint8_t  g_lea_req_dms = 100u, g_lea_req_ch = 2u;
-static uint8_t           g_lea_vol_raw = 0xB4u; /* Matches vcs_server initial 180/255 */
+static uint8_t           g_lea_vol_raw = 0x80u; /* Matches vcs_server initial 128/255 (50%) */
 static bool              g_lea_vol_muted = false;
+static volatile bool     g_lea_vol_sync_req = false;
+static volatile bool     g_lea_vol_opening = false;
+static struct conn_update_param_t g_lea_conn_param = {
+    .interval_min = 24u,  /* 30.0 ms (avoids 10/20 ms Dual-CIS beat collisions) */
+    .interval_max = 32u,  /* 40.0 ms */
+    .latency      = 0u,
+    .timeout      = 600u, /* 6000 ms supervision timeout (matches SDK table[0]) */
+};
+static u16               g_lea_conn_param_hdl = 0u;
+static bool              g_lea_conn_param_sent = false;
+static uint32_t          g_lea_conn_param_due_ms = 0u;
 static volatile uint16_t g_lea_disconn_pending_hdl;
 static uint32_t          g_lea_disconn_deadline_ms;
 static volatile uint8_t  g_lea_acl_evt_req; /* 1=connected, 2=disconnected */
@@ -560,7 +572,21 @@ void le_audio_profile_event_to_user(u16 type, u8 *data, u16 len)
     if (type == PHON_LEA_VCS_SERVER_VOLUME_STATE) {
         g_lea_vol_raw   = data[2];
         g_lea_vol_muted = (len >= 5u && data[4] != 0u);
-        phon_br50_lea_sync_vcs_volume(g_lea_vol_raw, g_lea_vol_muted);
+        phon_br50_lea_set_vcs_volume_state(g_lea_vol_raw, g_lea_vol_muted);
+        g_lea_vol_sync_req = true;
+    }
+}
+
+bool phon_br50_lea_uses_vcs_volume(void)
+{
+    return g_lea_vol_opening || g_sinks[0].active;
+}
+
+static void lea_stream_callback(void *context, int event)
+{
+    const bool is_bis = (context != NULL);
+    if (!is_bis && event == STREAM_EVENT_START) {
+        g_lea_vol_sync_req = true;
     }
 }
 
@@ -1150,7 +1176,16 @@ int phon_br50_lea_open_sink_stream(bool is_bis, uint32_t sample_rate_hz,
     jlstream_set_scene(st, STREAM_SCENE_LE_AUDIO);
     jlstream_node_ioctl(st, NODE_UUID_SOURCE, NODE_IOC_SET_BTADDR, (int)(uintptr_t)s);
     jlstream_ioctl(st, NODE_IOC_SET_CHANNEL, (s->nch >= 2u) ? AUDIO_CH_LR : AUDIO_CH_MIX);
-    if (jlstream_start(st) != 0) {
+    jlstream_set_callback(st, (void *)(uintptr_t)(is_bis ? 1u : 0u), lea_stream_callback);
+    if (!is_bis) {
+        phon_br50_lea_set_vcs_volume_state(g_lea_vol_raw, g_lea_vol_muted);
+        g_lea_vol_opening = true;
+    }
+    const int start_rc = jlstream_start(st);
+    if (!is_bis) {
+        g_lea_vol_opening = false;
+    }
+    if (start_rc != 0) {
         jlstream_release(st);
         phon_br50_lea_close_sink_stream(is_bis);
         return -11;
@@ -1160,7 +1195,7 @@ int phon_br50_lea_open_sink_stream(bool is_bis, uint32_t sample_rate_hz,
     s->active = true;
     spin_unlock(&s->lock);
     if (!is_bis) {
-        phon_br50_lea_sync_vcs_volume(g_lea_vol_raw, g_lea_vol_muted);
+        g_lea_vol_sync_req = true;
     }
     return PHON_OK;
 }
@@ -1445,6 +1480,23 @@ void phon_br50_lea_poll(void)
         }
     }
     const uint32_t now_ms = phon_hal_uptime_ms();
+    if (g_lea_vol_sync_req) {
+        g_lea_vol_sync_req = false;
+        phon_br50_lea_sync_vcs_volume(g_lea_vol_raw, g_lea_vol_muted);
+    }
+    const u16 lea_hdl = g_lea_con_handle;
+    if (lea_hdl != g_lea_conn_param_hdl) {
+        g_lea_conn_param_hdl = lea_hdl;
+        g_lea_conn_param_sent = false;
+        g_lea_conn_param_due_ms = (lea_hdl != 0u) ? (now_ms + 1200u) : 0u;
+    }
+    if (lea_hdl != 0u && !g_lea_conn_param_sent &&
+        (int32_t)(now_ms - g_lea_conn_param_due_ms) >= 0) {
+        g_lea_conn_param_sent = true;
+        const int cprc = ble_op_conn_param_request(lea_hdl, &g_lea_conn_param);
+        phon_log("[PHON:LEA conn_param con=0x%04x 30-40ms to=6000ms rc=%d]\n",
+                 (unsigned)lea_hdl, cprc);
+    }
     if (g_lea_pacs_notify_req && (int32_t)(now_ms - g_lea_pacs_notify_due_ms) >= 0) {
         g_lea_pacs_notify_req = false;
         if (g_cis_en && g_lea_con_handle != 0u) {
@@ -1596,9 +1648,11 @@ bool phon_hal_bt_lea_diag(char *out, size_t max)
 {
     if (out == NULL || max == 0u) { return false; }
     const phon_lea_sink_ctx_t *s0 = &g_sinks[0];
+    int lea_lvl = 0, media_lvl = 0, vol_rc = 0;
+    phon_br50_lea_get_volume_diag(&lea_lvl, &media_lvl, &vol_rc);
     (void)snprintf(out, max,
         "LEA en=%u gatt=%u unicast=%u con=0x%04x active=%u started=%u stream=%u cis=0x%04x/0x%04x\n"
-        "LEA cfg sr=%u dms=%u ch=%u br=%u ring=%u open=%u(rc=%d) ase=%u/%u\n"
+        "LEA cfg sr=%u dms=%u ch=%u br=%u ring=%u open=%u(rc=%d) ase=%u/%u vol=%u/255(%d/16,m=%d,mute=%u,rc=%d)\n"
         "LEA cis req=%u(acl=%04x,cis=%04x,cig=%u,id=%u) est=%u(%04x,st=%02x) dp=%u dis=%u(%04x,r=%02x) acl_dis=%u(%04x,r=%02x)\n"
         "LEA iso rx=%u drop_st=%u drop_psf=%u plc=%u/%u last=%04x/%u/pb%u push=%u/%u plug=%u/%u wrap=%u/%u(in=%u,ld=%u)\n",
         (unsigned)g_cis_en, (unsigned)g_lea_gatt_ready, (unsigned)g_unicast_ready,
@@ -1608,6 +1662,7 @@ bool phon_hal_bt_lea_diag(char *out, size_t max)
         (unsigned)s0->bit_rate, (unsigned)s0->count,
         (unsigned)g_lea_diag.open_n, (int)g_lea_diag.last_open_rc,
         (unsigned)g_lea_diag.ase_codec_n, (unsigned)g_lea_diag.ase_enable_n,
+        (unsigned)g_lea_vol_raw, lea_lvl, media_lvl, (unsigned)g_lea_vol_muted, vol_rc,
         (unsigned)g_lea_diag.cis_req_n, (unsigned)g_lea_diag.last_cis_req_acl,
         (unsigned)g_lea_diag.last_cis_req_cis, (unsigned)g_lea_diag.last_cis_req_cig,
         (unsigned)g_lea_diag.last_cis_req_id, (unsigned)g_lea_diag.cis_est_n,

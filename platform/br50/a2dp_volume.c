@@ -19,10 +19,12 @@
 #define PHON_HFP_VOLUME_MAX 15
 
 extern void phon_log(const char *fmt, ...);
+extern bool phon_br50_lea_uses_vcs_volume(void) __attribute__((weak));
 
 static volatile int g_media_volume = PHON_MEDIA_VOLUME_MAX;
 static volatile int g_media_max_volume = PHON_MEDIA_VOLUME_MAX;
-static volatile int g_lea_volume = PHON_MEDIA_VOLUME_MAX;
+static volatile int g_lea_volume = 8; /* Matches initial VCS 0x80 (50%) */
+static volatile int g_lea_vol_last_rc = 0;
 static volatile int g_call_volume = 8;
 static volatile uint32_t g_media_duck_pct = 0u;
 static volatile uint32_t g_pcm_peak_q15 = 0u;
@@ -31,6 +33,9 @@ static volatile uint32_t g_pcm_peak_ms = 0u;
 s16 app_audio_get_volume(u8 state)
 {
     if (state == APP_AUDIO_STATE_CALL) { return (s16)g_call_volume; }
+    if (phon_br50_lea_uses_vcs_volume != NULL && phon_br50_lea_uses_vcs_volume()) {
+        return (s16)g_lea_volume;
+    }
     return (s16)g_media_volume;
 }
 
@@ -66,7 +71,7 @@ void app_audio_change_volume(u8 state, s16 volume)
     phon_br50_fx_notify_volume_pct(phon_br50_a2dp_get_volume_pct());
 }
 
-static void set_node_volume_level(const char *node, s16 level, bool apply_duck)
+static int set_node_volume_level(const char *node, s16 level, bool apply_duck)
 {
     if (apply_duck && level > 0) {
         uint32_t duck = g_media_duck_pct;
@@ -77,7 +82,7 @@ static void set_node_volume_level(const char *node, s16 level, bool apply_duck)
     memset(&cfg, 0, sizeof(cfg));
     cfg.bypass = VOLUME_NODE_CMD_SET_VOL;
     cfg.cur_vol = level;
-    (void)jlstream_set_node_param(NODE_UUID_VOLUME_CTRLER, node, &cfg, sizeof(cfg));
+    return jlstream_set_node_param(NODE_UUID_VOLUME_CTRLER, node, &cfg, sizeof(cfg));
 }
 
 static void sync_node_volume(const char *node, u8 state)
@@ -141,9 +146,7 @@ void phon_br50_media_sync_node_volume(const char *node, int vol_pct)
     phon_br50_fx_notify_volume_pct(phon_br50_a2dp_get_volume_pct());
 }
 
-/* Isolated LE Audio VCS volume sync: maps raw VCS 0..255 (and mute) identically
- * to Classic AVRCP 0..127 -> 0..cap without mutating Classic A2DP g_media_volume. */
-void phon_br50_lea_sync_vcs_volume(uint8_t vcs_vol, bool muted)
+static s16 lea_vcs_to_level(uint8_t vcs_vol, bool muted)
 {
     const int cap = g_media_max_volume;
     s16 lvl = 0;
@@ -152,10 +155,33 @@ void phon_br50_lea_sync_vcs_volume(uint8_t vcs_vol, bool muted)
         if (lvl < 1) { lvl = 1; }
         if (lvl > cap) { lvl = (s16)cap; }
     }
+    return lvl;
+}
+
+void phon_br50_lea_set_vcs_volume_state(uint8_t vcs_vol, bool muted)
+{
+    g_lea_volume = lea_vcs_to_level(vcs_vol, muted);
+}
+
+/* Isolated LE Audio VCS volume sync: maps raw VCS 0..255 (and mute) identically
+ * to Classic AVRCP 0..127 -> 0..cap without mutating Classic A2DP g_media_volume. */
+void phon_br50_lea_sync_vcs_volume(uint8_t vcs_vol, bool muted)
+{
+    const s16 lvl = lea_vcs_to_level(vcs_vol, muted);
     g_lea_volume = lvl;
-    set_node_volume_level("Vol_LEAudio", lvl, true);
+    const int rc = set_node_volume_level("Vol_LEAudio", lvl, true);
+    g_lea_vol_last_rc = rc;
     const uint8_t vol_pct = muted ? 0u : (uint8_t)(((int)vcs_vol * 100 + 127) / 255);
     phon_br50_fx_notify_volume_pct(vol_pct);
+    phon_log("[PHON:LEA volume=%u/255 lvl=%d/%d mute=%u rc=%d]\n",
+             (unsigned)vcs_vol, (int)lvl, g_media_max_volume, (unsigned)muted, rc);
+}
+
+void phon_br50_lea_get_volume_diag(int *out_lea_lvl, int *out_media_lvl, int *out_last_rc)
+{
+    if (out_lea_lvl != NULL)   { *out_lea_lvl   = g_lea_volume; }
+    if (out_media_lvl != NULL) { *out_media_lvl = g_media_volume; }
+    if (out_last_rc != NULL)   { *out_last_rc   = g_lea_vol_last_rc; }
 }
 
 void phon_br50_lea_sync_volume_pct(int vol_pct)

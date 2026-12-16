@@ -254,14 +254,25 @@ static uint16_t lea_serialize_ase(const phon_lea_ase_t *ase, uint8_t *out, uint1
         if (cap < need) {
             return 0u;
         }
+        /* Match BT-SIG BAP Table 5.2 High Reliability media (RTN=5, 75/100 ms) vs
+         * low-latency conversational voice (16/8 kHz: RTN=2, 10 ms). */
+        const bool is_voice = (ase->sample_rate_hz == 16000u ||
+                               ase->sample_rate_hz == 8000u ||
+                               ase->target_latency == 0x01u);
+        const uint8_t  pref_rtn = is_voice ? 2u : 5u;
+        const uint16_t pref_lat = is_voice ? 10u : ((ase->frame_dms == 75u) ? 75u : 100u);
+        const uint32_t pd_min   = is_voice ? 0u : 10000u;
+        const uint32_t pd_max   = 40000u;
+        const uint32_t pref_pd_min = is_voice ? 5300u : 10000u;
+        const uint32_t pref_pd_max = is_voice ? 5300u : 40000u;
         out[2] = 0x00u;                              /* Framing: unframed supported */
         out[3] = 0x02u;                              /* Preferred PHY: 2M */
-        out[4] = 0x02u;                              /* Preferred RTN: 2 */
-        phon_le16_write(&out[5], 20u);               /* Preferred Max Transport Latency */
-        lea_le24_write(&out[7], 10000u);             /* Pres Delay Min */
-        lea_le24_write(&out[10], 40000u);            /* Pres Delay Max */
-        lea_le24_write(&out[13], 20000u);            /* Pref Pres Delay Min */
-        lea_le24_write(&out[16], 40000u);            /* Pref Pres Delay Max */
+        out[4] = pref_rtn;                           /* Preferred RTN */
+        phon_le16_write(&out[5], pref_lat);          /* Preferred Max Transport Latency */
+        lea_le24_write(&out[7], pd_min);             /* Pres Delay Min */
+        lea_le24_write(&out[10], pd_max);            /* Pres Delay Max */
+        lea_le24_write(&out[13], pref_pd_min);       /* Pref Pres Delay Min */
+        lea_le24_write(&out[16], pref_pd_max);       /* Pref Pres Delay Max */
         memcpy(&out[19], ase->codec_id, 5u);
         out[24] = ase->codec_cfg_len;
         if (ase->codec_cfg_len > 0u) {
