@@ -563,7 +563,7 @@ int resfile_seek(RESFILE *fp, u32 offset, u32 fromwhere)
         sf->fptr += offset;
         break;
     case RESFILE_SEEK_END:
-        sf->fptr = sf->head.len - offset;
+        sf->fptr = (offset >= sf->head.len) ? 0u : (sf->head.len - offset);
         break;
     default:
         return RESFILE_ERR_OPS_NO_SUPPORT;

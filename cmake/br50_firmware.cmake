@@ -686,6 +686,7 @@ add_custom_command(
         ${PHON_SBC_MSBC_BRIDGE_OBJ}
         ${PHON_FS_BRIDGE_OBJ}
         ${PHON_VM_CFG_BRIDGE_OBJ}
+        ${PHON_AAC_BRIDGE_OBJ}
         ${PHON_LC3_BRIDGE_OBJ}
         ${PHON_MEDIA_DSP_BRIDGE_OBJ}
         ${PHON_MEDIA_CODECS_BRIDGE_OBJ}

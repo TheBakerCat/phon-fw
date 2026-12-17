@@ -223,7 +223,7 @@ int jlstream_read_node_data_by_cfg_index(u16 uuid, u8 subid, char cfg_index,
     }
     if (node_name != NULL) {
         const size_t n = strlen(tmp);
-        memcpy(node_name, tmp, n);
+        memcpy(node_name, tmp, (n < PHON_STREAM_BIN_NAME_BYTES) ? (n + 1u) : PHON_STREAM_BIN_NAME_BYTES);
     }
     if (data == NULL) {
         return (int)PHON_STREAM_BIN_NAME_BYTES;
@@ -245,7 +245,7 @@ int jlstream_read_node_info_data(u16 uuid, u8 subid, char *node_name, struct cfg
     }
     if (node_name != NULL) {
         const size_t n = strlen(tmp);
-        memcpy(node_name, tmp, n);
+        memcpy(node_name, tmp, (n < PHON_STREAM_BIN_NAME_BYTES) ? (n + 1u) : PHON_STREAM_BIN_NAME_BYTES);
     }
     return (jlstream_read_form_node_info_base(0, tmp, 0, info) == 0) ? 1 : 0;
 }
