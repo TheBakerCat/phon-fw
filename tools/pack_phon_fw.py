@@ -478,6 +478,17 @@ def build_plain_bank(
 
     bank = bytearray(ah_hdr + area_body)
     for name, payload, attr, res, idx in tail_specs:
+        if name == "stream.bin":
+            # Align config.dat start and h1000.el to 4-byte boundaries with 0..3 erased 0xFF
+            # tail bytes; stock update_s40_1030.ufw already lands on mod4==0 (0 pad bytes).
+            rem = (len(bank) + 0x20 + len(payload)) % 4
+            if rem != 0:
+                payload = payload + (b"\xff" * (4 - rem))
+        elif name == "config.dat":
+            assert len(bank) % 4 == 0, f"config.dat start bank+0x{len(bank):06x} not 4-byte aligned"
+            rem = (len(bank) + 0x20 + len(payload)) % 4
+            if rem != 0:
+                payload = payload + (b"\xff" * (4 - rem))
         dcrc = crc16_xmodem(payload) if payload else 0x0000
         thdr = _build_jlfs_hdr(
             dcrc=dcrc,
@@ -741,6 +752,9 @@ def verify_ufw_container(ufw: bytes, expected_preserve_ancif: bool | None = None
         inline_map = parse_inline_jlfs_chain(bank_full, ap_addr + ap_len, h_el)
         for req_name in ("tone_en", "ALIGN_DIR", "cfg_tool.bin", "p11_code.bin", "stream.bin", "config.dat"):
             assert req_name in inline_map, f"{fname} missing inline JLFS file {req_name}"
+        assert h_el % 4 == 0, f"{fname} h1000.el 0x{h_el:06x} is not 4-byte aligned"
+        cfg_off = h_el - 0x20 - len(inline_map["config.dat"])
+        assert cfg_off % 4 == 0, f"{fname} config.dat offset 0x{cfg_off:06x} is not 4-byte aligned"
 
         re_raw = bytearray(raw)
         re_raw[0x00:0x20] = jl_crypt(rh, 0xFFFF)
@@ -758,6 +772,7 @@ def verify_ufw_container(ufw: bytes, expected_preserve_ancif: bool | None = None
     return {
         "ufw_bytes": len(ufw),
         "bank_el": bank_el,
+        "config_dat_off": cfg_off,
         "p11_bytes": p11_bytes,
         "chip_key": chip_key,
     }

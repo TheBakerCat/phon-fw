@@ -1,6 +1,7 @@
 /* Phon BLE advertising, multi-handle D2/D3 beacons, and controller link diagnostics. */
 #include "ble_advertising.h"
 #include "gfps_gatt.h"
+#include "lea_audio.h"
 #include "phon/proto/gatt_wire.h"
 #include "phon/proto/beacon_wire.h"
 
@@ -74,6 +75,7 @@ static void *g_fm_google_hdl;
 static bool g_ble_primary_dirty;
 static bool g_ble_aux_dirty;
 static bool g_fp_legacy_adv_active;
+static bool g_prev_lea_conn_for_adv;
 static uint32_t g_ble_cfg_seq;
 static uint32_t g_last_fp_retry_ms;
 
@@ -579,7 +581,13 @@ void phon_br50_ble_reconcile_adv_poll(void *primary_hdl, bool primary_connected,
         return;
     }
 
+    const bool lea_conn = phon_br50_lea_is_connected();
+
     phon_br50_ble_state_lock();
+    if (lea_conn != g_prev_lea_conn_for_adv) {
+        g_prev_lea_conn_for_adv = lea_conn;
+        g_ble_primary_dirty = true;
+    }
     if (bt_get_total_connect_dev != NULL) {
         const bool live_classic = (bt_get_total_connect_dev() > 0u);
         if (live_classic != g_classic_connected) {
@@ -595,7 +603,8 @@ void phon_br50_ble_reconcile_adv_poll(void *primary_hdl, bool primary_connected,
         ++g_ble_cfg_seq;
         g_ble_primary_dirty = true;
     }
-    if (primary_connected && phon_ble_eval_gfps_locked(NULL) != PHON_GFPS_ADV_NONE) {
+    if (primary_connected && !lea_conn &&
+        phon_ble_eval_gfps_locked(NULL) != PHON_GFPS_ADV_NONE) {
         void *cur_fp = phon_br50_ble_peek_fp_gatt_hdl();
         const bool fp_idle = (cur_fp == NULL) ||
                              (app_ble_get_hdl_con_handle(cur_fp) == 0u &&
@@ -635,7 +644,12 @@ void phon_br50_ble_reconcile_adv_poll(void *primary_hdl, bool primary_connected,
         return;
     }
 
-    /* primary_hdl IS connected to Phon app -> ll_adv.c.o is free for secondary GFP GATT handle! */
+    /* primary_hdl IS connected to Phon app -> ll_adv.c.o is free for secondary GFP GATT handle,
+     * unless LE Audio is also connected (suppress secondary GFP adv to avoid 3rd ACL contention). */
+    if (lea_conn) {
+        phon_br50_ble_stop_fp_legacy_adv();
+        return;
+    }
     uint8_t fp_adv[31];
     uint8_t fp_len = 0u;
     uint8_t fp_mac[6];

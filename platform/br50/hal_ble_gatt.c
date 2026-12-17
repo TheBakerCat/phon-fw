@@ -15,6 +15,7 @@
 #include "phon/proto/gatt_wire.h"
 #include "phon/hal/types.h"
 #include "phon/hal/bt_radio.h"
+#include "phon/hal/pm.h"
 #include "app_config.h"
 #include "ble_advertising.h"
 #include "gfps_gatt.h"
@@ -33,8 +34,21 @@
 #define PHON_ATT_HDL_EVT_VAL 0x0011u
 #define PHON_ATT_HDL_EVT_CCC 0x0012u
 #define PHON_ATT_HDL_OTA_VAL 0x0014u
-#define PHON_ATT_LEA_BASE    0x1000u
-#define PHON_ADV_RETRY_MS    100u
+#define PHON_ATT_LEA_BASE       0x1000u
+#define PHON_ADV_RETRY_MS       100u
+#define PHON_BLE_TX_QUEUE_CAP   8u
+#define PHON_BLE_TX_DRAIN_BURST 4u
+#define PHON_BLE_HYDRATION_MS   5000u
+#define PHON_BLE_CMD_ACTIVE_MS  1500u
+#define PHON_BLE_CONN_PARAM_MS  3500u
+
+typedef struct {
+    void    *hdl;
+    uint16_t att_handle;
+    uint16_t len;
+    uint32_t seq;
+    uint8_t  data[512];
+} phon_ble_tx_slot_t;
 
 extern void le_device_db_init(void);
 extern void le_audio_sm_setup_init(io_capability_t io_type, u8 auth_req,
@@ -43,7 +57,12 @@ extern void phon_br50_lea_notify_battery_1pct(uint8_t pct);
 extern void phon_br50_bt_notify_hfp_battery(void);
 
 static bool g_ble_state_ready;
+static bool g_gatt_locks_ready;
 static bool g_prev_primary_conn;
+static bool g_primary_conn_active;
+static bool g_has_cmd_activity;
+static OS_MUTEX g_cmd_staging_lock;
+static OS_MUTEX g_ble_tx_send_lock;
 static void *g_ble_hdl;
 static void *g_fp_gatt_hdl;
 static const char *g_ble_stage = "pending";
@@ -57,12 +76,14 @@ static phon_hal_gatt_ota_cb_t g_ota_cb;
 static phon_hal_bat_pct_cb_t  g_bat_cb;
 static uint8_t  g_last_rsp[512], g_last_evt[256];
 static uint8_t  g_cmd_rsp_staging[512];
-static uint8_t  g_poll_rsp_copy[512], g_poll_evt_copy[256];
-static void    *g_pending_rsp_hdl;
-static bool     g_pending_rsp_notify;
-static bool     g_pending_evt_notify;
+static uint8_t  g_poll_tx_copy[512];
+static phon_ble_tx_slot_t g_tx_queue[PHON_BLE_TX_QUEUE_CAP];
+static uint8_t  g_tx_head, g_tx_count;
+static uint32_t g_tx_seq_gen;
 static bool     g_conn_param_req_sent;
 static uint32_t g_conn_established_ms;
+static uint32_t g_conn_window_start_ms;
+static uint32_t g_last_cmd_ms;
 static struct conn_update_param_t g_phon_ble_conn_param = {
     .interval_min = 12u,  /* 15.0 ms */
     .interval_max = 24u,  /* 30.0 ms */
@@ -108,6 +129,179 @@ static const uint8_t k_phon_att_profile_db[] = {
     0x0D,0x00,0x02,0x00,0x2C,0x00,0x26,0x2A,'1','.','0','.','0',
     0x00,0x00
 };
+
+static void phon_ble_tx_copy_slot(phon_ble_tx_slot_t *dst, const phon_ble_tx_slot_t *src)
+{
+    dst->hdl        = src->hdl;
+    dst->att_handle = src->att_handle;
+    dst->len        = src->len;
+    dst->seq        = src->seq;
+    memcpy(dst->data, src->data, src->len);
+}
+
+/* Caller holds phon_br50_ble_state_lock(). */
+static bool phon_ble_tx_enqueue_locked(void *hdl, uint16_t att_handle,
+                                       const uint8_t *data, uint16_t len)
+{
+    if (hdl == NULL || data == NULL || len == 0u || len > sizeof(g_tx_queue[0].data)) {
+        return false;
+    }
+    if (g_tx_count >= PHON_BLE_TX_QUEUE_CAP) {
+        /* Prefer evicting oldest telemetry so command responses are preserved. */
+        uint8_t evict_pos = PHON_BLE_TX_QUEUE_CAP;
+        for (uint8_t i = 0u; i < g_tx_count; ++i) {
+            const uint8_t idx = (uint8_t)((g_tx_head + i) % PHON_BLE_TX_QUEUE_CAP);
+            if (g_tx_queue[idx].att_handle == PHON_ATT_HDL_EVT_VAL) {
+                evict_pos = i;
+                break;
+            }
+        }
+        if (evict_pos == PHON_BLE_TX_QUEUE_CAP) {
+            if (att_handle == PHON_ATT_HDL_EVT_VAL) {
+                return false;
+            }
+            evict_pos = 0u;
+        }
+        for (uint8_t i = evict_pos; (uint8_t)(i + 1u) < g_tx_count; ++i) {
+            const uint8_t dst = (uint8_t)((g_tx_head + i) % PHON_BLE_TX_QUEUE_CAP);
+            const uint8_t src = (uint8_t)((g_tx_head + i + 1u) % PHON_BLE_TX_QUEUE_CAP);
+            phon_ble_tx_copy_slot(&g_tx_queue[dst], &g_tx_queue[src]);
+        }
+        --g_tx_count;
+    }
+    const uint8_t tail = (uint8_t)((g_tx_head + g_tx_count) % PHON_BLE_TX_QUEUE_CAP);
+    phon_ble_tx_slot_t *slot = &g_tx_queue[tail];
+    slot->hdl        = hdl;
+    slot->att_handle = att_handle;
+    slot->len        = len;
+    slot->seq        = ++g_tx_seq_gen;
+    memcpy(slot->data, data, len);
+    ++g_tx_count;
+    return true;
+}
+
+/* Caller holds phon_br50_ble_state_lock(). */
+static void phon_ble_tx_pop_head_locked(void)
+{
+    if (g_tx_count == 0u) {
+        return;
+    }
+    g_tx_head = (uint8_t)((g_tx_head + 1u) % PHON_BLE_TX_QUEUE_CAP);
+    --g_tx_count;
+    if (g_tx_count == 0u) {
+        g_tx_head = 0u;
+    }
+}
+
+/* Caller holds phon_br50_ble_state_lock(). */
+static void phon_ble_tx_drop_hdl_locked(void *hdl)
+{
+    if (hdl == NULL || g_tx_count == 0u) {
+        return;
+    }
+    uint8_t w = 0u;
+    for (uint8_t i = 0u; i < g_tx_count; ++i) {
+        const uint8_t src = (uint8_t)((g_tx_head + i) % PHON_BLE_TX_QUEUE_CAP);
+        if (g_tx_queue[src].hdl != hdl) {
+            const uint8_t dst = (uint8_t)((g_tx_head + w) % PHON_BLE_TX_QUEUE_CAP);
+            if (dst != src) {
+                phon_ble_tx_copy_slot(&g_tx_queue[dst], &g_tx_queue[src]);
+            }
+            ++w;
+        }
+    }
+    g_tx_count = w;
+    if (g_tx_count == 0u) {
+        g_tx_head = 0u;
+    }
+}
+
+static int phon_ble_send_or_enqueue(void *hdl, uint16_t att_handle,
+                                    uint8_t *data, uint16_t len)
+{
+    if (hdl == NULL || data == NULL || len == 0u || len > sizeof(g_tx_queue[0].data)) {
+        return PHON_ERR_ARG;
+    }
+    (void)os_mutex_pend(&g_ble_tx_send_lock, 0);
+    phon_br50_ble_state_lock();
+    if (app_ble_get_hdl_con_handle(hdl) == 0u) {
+        phon_br50_ble_state_unlock();
+        (void)os_mutex_post(&g_ble_tx_send_lock);
+        return PHON_ERR_STATE;
+    }
+    if (g_tx_count > 0u) {
+        const bool queued = phon_ble_tx_enqueue_locked(hdl, att_handle, data, len);
+        phon_br50_ble_state_unlock();
+        (void)os_mutex_post(&g_ble_tx_send_lock);
+        return queued ? PHON_ERR_IO : PHON_ERR_BUSY;
+    }
+    phon_br50_ble_state_unlock();
+
+    const int nrc = app_ble_att_send_data(hdl, att_handle, data, len, ATT_OP_NOTIFY);
+    if (nrc == BLE_CMD_RET_SUCESS) {
+        (void)os_mutex_post(&g_ble_tx_send_lock);
+        return PHON_OK;
+    }
+
+    phon_br50_ble_state_lock();
+    if (app_ble_get_hdl_con_handle(hdl) != 0u) {
+        (void)phon_ble_tx_enqueue_locked(hdl, att_handle, data, len);
+    }
+    phon_br50_ble_state_unlock();
+    (void)os_mutex_post(&g_ble_tx_send_lock);
+    return PHON_ERR_IO;
+}
+
+static void phon_ble_drain_tx_fifo(void)
+{
+    (void)os_mutex_pend(&g_ble_tx_send_lock, 0);
+    unsigned attempts = 0u;
+    for (unsigned iter = 0u; iter < PHON_BLE_TX_QUEUE_CAP && attempts < PHON_BLE_TX_DRAIN_BURST; ++iter) {
+        void *tx_hdl = NULL;
+        uint16_t tx_att = 0u;
+        uint16_t tx_len = 0u;
+        uint32_t tx_seq = 0u;
+        bool drop_stale = false;
+
+        phon_br50_ble_state_lock();
+        if (g_tx_count == 0u) {
+            phon_br50_ble_state_unlock();
+            break;
+        }
+        const phon_ble_tx_slot_t *head = &g_tx_queue[g_tx_head];
+        const bool hdl_conn = (head->hdl != NULL && app_ble_get_hdl_con_handle(head->hdl) != 0u);
+        const bool ccc_ok = (head->att_handle == PHON_ATT_HDL_CMD_VAL)
+                                ? ((g_ccc_cmd & 0x0001u) != 0u)
+                                : ((head->att_handle == PHON_ATT_HDL_EVT_VAL)
+                                       ? ((g_ccc_evt & 0x0001u) != 0u)
+                                       : true);
+        if (!hdl_conn || !ccc_ok) {
+            phon_ble_tx_pop_head_locked();
+            drop_stale = true;
+        } else {
+            tx_hdl = head->hdl;
+            tx_att = head->att_handle;
+            tx_len = head->len;
+            tx_seq = head->seq;
+            memcpy(g_poll_tx_copy, head->data, tx_len);
+        }
+        phon_br50_ble_state_unlock();
+
+        if (drop_stale) {
+            continue;
+        }
+        ++attempts;
+        if (app_ble_att_send_data(tx_hdl, tx_att, g_poll_tx_copy, tx_len, ATT_OP_NOTIFY) != BLE_CMD_RET_SUCESS) {
+            break; /* Keep unsent head in FIFO order until next poll. */
+        }
+        phon_br50_ble_state_lock();
+        if (g_tx_count > 0u && g_tx_queue[g_tx_head].seq == tx_seq) {
+            phon_ble_tx_pop_head_locked();
+        }
+        phon_br50_ble_state_unlock();
+    }
+    (void)os_mutex_post(&g_ble_tx_send_lock);
+}
 
 #ifndef PHON_BUILD_STR
 #define PHON_BUILD_STR "dev"
@@ -220,8 +414,18 @@ static int phon_att_write_cb(void *hdl, uint16_t con_handle, uint16_t att_handle
     } else if (att_handle == PHON_ATT_HDL_EVT_CCC && len >= 2u) {
         phon_br50_ble_state_lock(); g_ccc_evt = (uint16_t)(buf[0] | ((uint16_t)buf[1] << 8u)); phon_br50_ble_state_unlock();
     } else if (att_handle == PHON_ATT_HDL_CMD_VAL && g_cmd_cb != NULL) {
+        (void)os_mutex_pend(&g_cmd_staging_lock, 0);
+        const uint32_t now_cmd_ms = phon_hal_uptime_ms();
         phon_br50_ble_state_lock();
         ++g_command_count;
+        if (hdl == g_ble_hdl) {
+            if (!g_primary_conn_active) {
+                g_primary_conn_active = true;
+                g_conn_window_start_ms = now_cmd_ms;
+            }
+            g_last_cmd_ms = now_cmd_ms;
+            g_has_cmd_activity = true;
+        }
         phon_br50_ble_state_unlock();
         uint16_t tx_len = (uint16_t)sizeof(g_cmd_rsp_staging);
         g_cmd_rsp_staging[0] = 0u;
@@ -232,22 +436,14 @@ static int phon_att_write_cb(void *hdl, uint16_t con_handle, uint16_t att_handle
             phon_br50_ble_state_lock();
             memcpy(g_last_rsp, g_cmd_rsp_staging, tx_len);
             g_last_rsp_n = tx_len;
-            g_pending_rsp_hdl = hdl;
-            g_pending_rsp_notify = false;
             const bool send_notify = (hdl != NULL && (g_ccc_cmd & 0x0001u) != 0u);
             phon_br50_ble_state_unlock();
             if (send_notify) {
-                const int nrc = app_ble_att_send_data(hdl, PHON_ATT_HDL_CMD_VAL, g_cmd_rsp_staging, tx_len, ATT_OP_NOTIFY);
-                if (nrc != BLE_CMD_RET_SUCESS) {
-                    phon_br50_ble_state_lock();
-                    if (g_last_rsp_n == tx_len) {
-                        g_pending_rsp_hdl = hdl;
-                        g_pending_rsp_notify = true;
-                    }
-                    phon_br50_ble_state_unlock();
-                }
+                (void)phon_ble_send_or_enqueue(hdl, PHON_ATT_HDL_CMD_VAL,
+                                               g_cmd_rsp_staging, tx_len);
             }
         }
+        (void)os_mutex_post(&g_cmd_staging_lock);
     } else if (att_handle == PHON_ATT_HDL_OTA_VAL && g_ota_cb != NULL) { (void)g_ota_cb(buf, len); }
     return 0;
 }
@@ -275,11 +471,11 @@ static void phon_ble_hci_cb(void *hdl, uint8_t pkt_type, uint16_t ch, uint8_t *p
     if (hdl == g_ble_hdl) {
         g_ccc_bas = 0u; g_ccc_cmd = 0u; g_ccc_evt = 0u; g_last_rsp_n = 0u;
         g_bat_notified_pct = 0xFFu;
-        g_pending_rsp_notify = false; g_pending_evt_notify = false; g_pending_rsp_hdl = NULL;
+        g_primary_conn_active = false;
+        g_has_cmd_activity = false;
         ++g_restart_requests;
-    } else if (hdl == g_pending_rsp_hdl) {
-        g_pending_rsp_notify = false; g_pending_rsp_hdl = NULL;
     }
+    phon_ble_tx_drop_hdl_locked(hdl);
     phon_br50_ble_state_unlock();
     phon_br50_ble_mark_adv_dirty();
 }
@@ -348,57 +544,31 @@ void phon_br50_ble_poll(uint32_t now_ms)
         g_prev_primary_conn = primary_conn;
         g_conn_param_req_sent = false;
         g_conn_established_ms = now_ms;
+        phon_br50_ble_state_lock();
+        g_primary_conn_active = primary_conn;
+        g_conn_window_start_ms = now_ms;
+        if (!primary_conn) {
+            g_has_cmd_activity = false;
+        }
+        phon_br50_ble_state_unlock();
         phon_br50_ble_mark_adv_dirty();
     }
-    if (primary_conn && !g_conn_param_req_sent && (uint32_t)(now_ms - g_conn_established_ms) >= 1500u) {
+    if (primary_conn && !g_conn_param_req_sent &&
+        (uint32_t)(now_ms - g_conn_established_ms) >= PHON_BLE_CONN_PARAM_MS) {
         g_conn_param_req_sent = true;
         (void)ble_op_conn_param_request(con_handle, &g_phon_ble_conn_param);
     }
 
-    /* Flush any command/telemetry notifications deferred by BLE TX buffer contention under A2DP/CIS. */
-    {
-        void *rsp_hdl = NULL;
-        uint16_t rsp_len = 0u;
-        void *evt_hdl = NULL;
-        uint16_t evt_len = 0u;
-
-        phon_br50_ble_state_lock();
-        if (g_pending_rsp_notify && g_pending_rsp_hdl != NULL &&
-            g_last_rsp_n >= 10u && g_last_rsp_n <= sizeof(g_last_rsp) &&
-            (g_ccc_cmd & 0x0001u) != 0u) {
-            rsp_hdl = g_pending_rsp_hdl;
-            rsp_len = g_last_rsp_n;
-            memcpy(g_poll_rsp_copy, g_last_rsp, rsp_len);
-        } else {
-            g_pending_rsp_notify = false;
-        }
-        if (g_pending_evt_notify && primary_conn &&
-            g_last_evt_n >= 10u && g_last_evt_n <= sizeof(g_last_evt) &&
-            (g_ccc_evt & 0x0001u) != 0u) {
-            evt_hdl = hdl;
-            evt_len = g_last_evt_n;
-            memcpy(g_poll_evt_copy, g_last_evt, evt_len);
-        } else if (!primary_conn) {
-            g_pending_evt_notify = false;
-        }
-        phon_br50_ble_state_unlock();
-
-        if (rsp_hdl != NULL) {
-            if (app_ble_get_hdl_con_handle(rsp_hdl) == 0u ||
-                app_ble_att_send_data(rsp_hdl, PHON_ATT_HDL_CMD_VAL, g_poll_rsp_copy, rsp_len, ATT_OP_NOTIFY) == BLE_CMD_RET_SUCESS) {
-                phon_br50_ble_state_lock();
-                g_pending_rsp_notify = false;
-                phon_br50_ble_state_unlock();
-            }
-        }
-        if (evt_hdl != NULL) {
-            if (app_ble_att_send_data(evt_hdl, PHON_ATT_HDL_EVT_VAL, g_poll_evt_copy, evt_len, ATT_OP_NOTIFY) == BLE_CMD_RET_SUCESS) {
-                phon_br50_ble_state_lock();
-                g_pending_evt_notify = false;
-                phon_br50_ble_state_unlock();
-            }
-        }
+    phon_br50_ble_state_lock();
+    if (g_has_cmd_activity &&
+        (uint32_t)(now_ms - g_last_cmd_ms) >= PHON_BLE_CMD_ACTIVE_MS &&
+        (uint32_t)(g_last_cmd_ms - now_ms) >= 1000u) {
+        g_has_cmd_activity = false;
     }
+    phon_br50_ble_state_unlock();
+
+    /* Drain command/telemetry TX FIFO in strict order under A2DP/LDAC/LE Audio contention. */
+    phon_ble_drain_tx_fifo();
 
     if (!primary_conn && request != g_completed_restart &&
         now_ms - g_last_restart_ms >= PHON_ADV_RETRY_MS) {
@@ -412,6 +582,29 @@ void phon_br50_ble_poll(uint32_t now_ms)
     phon_br50_ble_reconcile_adv_poll(hdl, primary_conn, now_ms);
 }
 
+bool phon_br50_ble_has_pending_notify(void)
+{
+    if (!g_ble_state_ready) { return false; }
+    phon_br50_ble_state_lock();
+    const bool pending = (g_tx_count > 0u);
+    phon_br50_ble_state_unlock();
+    return pending;
+}
+
+bool phon_br50_ble_is_hydration_window(uint32_t now_ms)
+{
+    if (!g_ble_state_ready) { return false; }
+    phon_br50_ble_state_lock();
+    const bool conn_window = g_primary_conn_active &&
+                             (((uint32_t)(g_conn_window_start_ms - now_ms) < 1000u) ||
+                              ((uint32_t)(now_ms - g_conn_window_start_ms) < PHON_BLE_HYDRATION_MS));
+    const bool cmd_window = g_primary_conn_active && g_has_cmd_activity &&
+                            (((uint32_t)(g_last_cmd_ms - now_ms) < 1000u) ||
+                             ((uint32_t)(now_ms - g_last_cmd_ms) < PHON_BLE_CMD_ACTIVE_MS));
+    phon_br50_ble_state_unlock();
+    return conn_window || cmd_window;
+}
+
 const uint8_t *phon_br50_ble_get_att_db(void)
 {
     return k_phon_att_profile_db;
@@ -420,7 +613,13 @@ const uint8_t *phon_br50_ble_get_att_db(void)
 void phon_br50_ble_bind_callbacks(phon_hal_gatt_cmd_cb_t cmd_cb,
                                  phon_hal_gatt_ota_cb_t ota_cb, phon_hal_bat_pct_cb_t bat_cb)
 {
-    if (!g_ble_state_ready) { g_ble_state_ready = phon_br50_ble_state_init() == 0; }
+    if (!g_gatt_locks_ready) {
+        g_gatt_locks_ready = (os_mutex_create(&g_cmd_staging_lock) == 0) &&
+                             (os_mutex_create(&g_ble_tx_send_lock) == 0);
+    }
+    if (!g_ble_state_ready) {
+        g_ble_state_ready = g_gatt_locks_ready && (phon_br50_ble_state_init() == 0);
+    }
     g_cmd_cb = cmd_cb; g_ota_cb = ota_cb; g_bat_cb = bat_cb;
 }
 
@@ -530,15 +729,8 @@ int phon_hal_gatt_notify_telemetry(uint8_t evt_id, const uint8_t *payload, uint1
     }
     pkt[7u + plen] = (uint8_t)(crc & 0xFFu); pkt[8u + plen] = (uint8_t)((crc >> 8u) & 0xFFu);
     memcpy(g_last_evt, pkt, pkt_n); g_last_evt_n = pkt_n;
-    g_pending_evt_notify = false;
     void *hdl = (g_ble_state_ready && (g_ccc_evt & 0x0001u) != 0u) ? g_ble_hdl : NULL;
     phon_br50_ble_state_unlock();
     if (hdl == NULL) { return PHON_ERR_STATE; }
-    if (app_ble_att_send_data(hdl, PHON_ATT_HDL_EVT_VAL, pkt, pkt_n, ATT_OP_NOTIFY) == BLE_CMD_RET_SUCESS) {
-        return PHON_OK;
-    }
-    phon_br50_ble_state_lock();
-    g_pending_evt_notify = true;
-    phon_br50_ble_state_unlock();
-    return PHON_ERR_IO;
+    return phon_ble_send_or_enqueue(hdl, PHON_ATT_HDL_EVT_VAL, pkt, pkt_n);
 }

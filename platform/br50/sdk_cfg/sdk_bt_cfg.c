@@ -166,7 +166,7 @@ const int CONFIG_BTSTACK_LE_AUDIO_ENABLE                = 1;
 const int config_le_sm_support_enable                   = 1;
 const int config_le_sm_sub_sc_enable                    = 1;
 const int config_le_sm_sub_sc_bridge_edr_enable         = 0; /* Disable CTKD so Classic A2DP stays isolated from BLE GATT */
-const int config_le_hci_connection_num                  = 2;
+const int config_le_hci_connection_num                  = 3;
 const int config_le_gatt_server_num                     = 6; /* Primary GATT + Swift Pair + Fast Pair + Find My Apple/Google + spare */
 const int config_le_gatt_client_num                     = 1;
 

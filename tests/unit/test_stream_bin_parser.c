@@ -116,6 +116,25 @@ static void test_golden_phon_s40_stream_bin(void)
     assert(phon_stream_bin_find_bit_width(&r, 0x99AAu, &bw) == 1 && bw == 1u);
     assert(phon_stream_bin_find_bit_width(&r, 0xBA11u, &bw) == 1 && bw == 0u);
 
+    /* Trailing 1..3 0xFF JLFS alignment bytes must remain 100% transparent */
+    uint8_t *padded = (uint8_t *)malloc((size_t)fsz + 3u);
+    assert(padded != NULL);
+    memcpy(padded, buf, (size_t)fsz);
+    memset(padded + fsz, 0xFF, 3u);
+    for (size_t pad = 1u; pad <= 3u; ++pad) {
+        mem_ctx_t pctx = { padded, (size_t)fsz + pad };
+        phon_stream_bin_reader_t pr = { mem_read_at, &pctx, (uint32_t)((size_t)fsz + pad) };
+        assert(phon_stream_bin_is_plaintext(&pr));
+        for (size_t i = 0u; i < 7u; ++i) {
+            uint32_t off = 0u, len = 0u;
+            assert(phon_stream_bin_find_chunk(&pr, req_chunks[i], &off, &len));
+        }
+        uint32_t miss_off = 0u, miss_len = 0u;
+        assert(!phon_stream_bin_find_chunk(&pr, 99u, &miss_off, &miss_len));
+        assert(phon_stream_bin_find_pipeline(&pr, 0xD96Fu, &eoff, &elen) && elen >= 16u);
+    }
+    free(padded);
+
     /* Reject encrypted 0x534A ('JS') header */
     buf[0] = 'J';
     buf[1] = 'S';

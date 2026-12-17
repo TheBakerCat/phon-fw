@@ -12,6 +12,8 @@ void phon_br50_ble_state_unlock(void);
 int phon_br50_ble_configure_advertising(void *handle);
 int phon_br50_ble_enable_advertising(void *handle);
 int phon_br50_ble_update_beacon(uint8_t battery_pct, uint8_t flags);
+bool phon_br50_ble_has_pending_notify(void);
+bool phon_br50_ble_is_hydration_window(uint32_t now_ms);
 /* Caller holds the BLE state lock. */
 void phon_br50_ble_controller_diag(phon_ble_diag_t *out);
 

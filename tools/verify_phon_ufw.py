@@ -80,6 +80,13 @@ def main(argv: list[str] | None = None) -> int:
     ufw_bytes = ufw_path.read_bytes()
     sha256_hex = hashlib.sha256(ufw_bytes).hexdigest()
     stats = pack.verify_ufw_container(ufw_bytes)
+    if stats["bank_el"] % 4 != 0 or stats["config_dat_off"] % 4 != 0:
+        print(
+            f"ERROR: unaligned inline JLFS layout (bank_el=0x{stats['bank_el']:06x}, "
+            f"config_dat_off=0x{stats['config_dat_off']:06x})",
+            file=sys.stderr,
+        )
+        return 1
     if args.chip_key is not None and stats["chip_key"] != args.chip_key:
         print(
             f"ERROR: chip_key mismatch (expected 0x{args.chip_key:04x}, got 0x{stats['chip_key']:04x})",
@@ -88,8 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(
         f"UFW OK: file={ufw_path.name} bytes={stats['ufw_bytes']} "
-        f"bank_el=0x{stats['bank_el']:06x} p11_bytes={stats['p11_bytes']} "
-        f"chip_key=0x{stats['chip_key']:04x} sha256={sha256_hex}"
+        f"bank_el=0x{stats['bank_el']:06x} config_dat_off=0x{stats['config_dat_off']:06x} "
+        f"p11_bytes={stats['p11_bytes']} chip_key=0x{stats['chip_key']:04x} sha256={sha256_hex}"
     )
 
     ota_path = Path(args.ota) if args.ota else ufw_path.with_suffix(".phonota")

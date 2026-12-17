@@ -97,6 +97,8 @@ class TestPackAndStream(unittest.TestCase):
         ufw_bytes = pack.build_ufw_container(self.tmpl, f1, f2, preserve_ancif=True)
         stats = pack.verify_ufw_container(ufw_bytes, expected_preserve_ancif=True)
         self.assertEqual(stats["bank_el"], len(plain_bank))
+        self.assertEqual(stats["bank_el"] % 4, 0)
+        self.assertEqual(stats["config_dat_off"] % 4, 0)
 
         sdk_p11 = pack.find_default_sdk_p11_bin()
         if sdk_p11 is not None:

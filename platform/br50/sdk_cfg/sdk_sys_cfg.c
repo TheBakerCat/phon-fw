@@ -56,6 +56,8 @@ extern bool phon_br50_usb_is_active(void);
 extern void phon_br50_bt_poll_hci_status(void (*log_line)(const char *, ...));
 extern void phon_br50_bt_poll_sniff(uint32_t now_ms, bool busy);
 extern void phon_br50_ble_poll(uint32_t now_ms);
+extern bool phon_br50_ble_has_pending_notify(void);
+extern bool phon_br50_ble_is_hydration_window(uint32_t now_ms);
 extern void phon_br50_audio_poll_diag(void (*log_line)(const char *, ...));
 extern void phon_br50_audio_set_boot_cue_muted(bool muted);
 extern bool phon_br50_cue_is_active(void);
@@ -422,6 +424,8 @@ static void phon_app_core_task(void *priv)
                                phon_br50_anc_is_transitioning() ||
                                phon_br50_fx_has_pending_job() ||
                                ota_active ||
+                               phon_br50_ble_has_pending_notify() ||
+                               phon_br50_ble_is_hydration_window(now_ms) ||
                                phon_br50_usb_is_active() ||
                                phon_hw1_probe_is_running() ||
                                (phon_adkey_read_mask() != 0u) ||
