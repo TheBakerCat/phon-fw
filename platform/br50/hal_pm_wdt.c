@@ -594,7 +594,7 @@ static void phon_br50_led_apply_ch(phon_br50_led_pwm_ch_t *ch, uint16_t q10k)
     if (q10k >= PHON_HAL_LED_PWM_MAX) {
         phon_br50_led_stop_pwm(ch);
         ch->duty = PHON_HAL_LED_PWM_MAX;
-        phon_hal_gpio_configure(ch->hal_pin, PHON_GPIO_OUT_HIGH_2MA4);
+        phon_hal_gpio_configure(ch->hal_pin, PHON_GPIO_OUT_HIGH);
         return;
     }
     const u32 pwm_ticks = ((u32)PHON_LED_PWM_PRD * (u32)q10k + 5000u) / 10000u;
@@ -610,9 +610,9 @@ static void phon_br50_led_apply_ch(phon_br50_led_pwm_ch_t *ch, uint16_t q10k)
         ch->reg->PRD = PHON_LED_PWM_PRD;
         ch->reg->PWM = pwm_ticks;
         ch->reg->CON = PHON_LED_TIMER_CON_STD12M | PHON_LED_TIMER_CON_PWM_EN;
+        /* Configure GPIO output (DIR=0, DIE=1, PU/PD=0, 8 mA) before routing OCH PWM. */
+        phon_hal_gpio_configure(ch->hal_pin, PHON_GPIO_OUT_LOW);
         (void)gpio_och_sel_output_signal(ch->hal_pin, ch->och_sig);
-        gpio_set_mode(ch->port, ch->pin_mask, PORT_OUTPUT_LOW);
-        gpio_set_drive_strength(ch->port, ch->pin_mask, PORT_DRIVE_STRENGT_2p4mA);
         ch->reg->CNT = 0u;
         ch->reg->CON = PHON_LED_TIMER_CON_PCLR | PHON_LED_TIMER_CON_STD12M |
                        PHON_LED_TIMER_CON_PWM_EN | PHON_LED_TIMER_CON_RUN;

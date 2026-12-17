@@ -594,9 +594,10 @@ void phon_led_mgr_tick(uint32_t now_ms)
         break;
     }
     case PHON_LED_PAT_CONNECTED: {
-        /* Calm subtle 80 ms white breath pulse every 5.0 s in STANDARD mode. */
+        /* Calm subtle 180 ms white breath pulse every 5.0 s in STANDARD mode
+         * (wide enough to stay visible across 50/150 ms light-idle ticks). */
         uint32_t ph = elapsed % 5000u;
-        uint16_t env = led_soft_pulse_env(ph, 80u, 25u, 45u);
+        uint16_t env = led_soft_pulse_env(ph, 180u, 45u, 75u);
         if (env > 0u) {
             pick_level_prefer_white(env, &red_l, &white_l);
         }

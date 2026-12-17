@@ -32,6 +32,7 @@
 #include "phon/services/audio_router.h"
 #include "phon/services/bt_audio_mgr.h"
 #include "phon/services/ecosystem.h"
+#include "phon/services/led_mgr.h"
 #include "phon/services/smart_sleep.h"
 
 #ifdef PHON_OTA_HAS_TRUSTED_KEY
@@ -315,6 +316,12 @@ static void phon_app_core_task(void *priv)
     }
     (void)phon_app_init();
     phon_br50_fx_init();
+    {
+        phon_led_cfg_t lcfg;
+        phon_led_mgr_get_cfg(&lcfg);
+        phon_log("[LED] cfg mode=%u bri=%u mask=0x%x\n",
+                 (unsigned)lcfg.mode, (unsigned)lcfg.brightness_pct, (unsigned)lcfg.color_mask);
+    }
     if (silent_crash_boot) {
         phon_br50_audio_set_boot_cue_muted(false);
     }

@@ -229,16 +229,16 @@ static void test_led_standard_connected_pulse_vs_minimal_stealth_and_findmy(void
 
     bool red = false, white = false;
 
-    /* 1. STANDARD (2) when connected on battery: 80 ms White pulse every 5000 ms */
+    /* 1. STANDARD (2) when connected on battery: 180 ms White pulse every 5000 ms */
     const phon_led_cfg_t std = { PHON_LED_MODE_STANDARD, 100u, PHON_LED_COLOR_BOTH };
     CHECK_TRUE(phon_led_mgr_restore_cfg(&std) == 0, "configure STANDARD");
     phon_led_mgr_tick(1000u); /* pat_start_ms = 1000, elapsed = 0 -> ON */
     phon_sim_led_get_raw(&red, &white);
-    CHECK_TRUE(!red && white, "STANDARD connected pulse ON White at 0..79 ms");
+    CHECK_TRUE(!red && white, "STANDARD connected pulse ON White at 0..179 ms");
 
-    phon_led_mgr_tick(1100u); /* elapsed = 100 ms -> OFF */
+    phon_led_mgr_tick(1200u); /* elapsed = 200 ms -> OFF */
     phon_sim_led_get_raw(&red, &white);
-    CHECK_TRUE(!red && !white, "STANDARD connected pulse OFF at 100 ms");
+    CHECK_TRUE(!red && !white, "STANDARD connected pulse OFF at 200 ms");
 
     phon_led_mgr_tick(5900u); /* elapsed = 4900 ms -> still OFF */
     phon_sim_led_get_raw(&red, &white);

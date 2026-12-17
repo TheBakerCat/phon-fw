@@ -250,7 +250,7 @@ static int mixer_adapter_ioctl(struct stream_iport *iport, int cmd, int arg)
                         jlstream_free_frame(tc->cur_frame);
                         tc->cur_frame = NULL;
                     }
-                    return 1;
+                    return 0;
                 }
             }
         }
@@ -309,7 +309,10 @@ static int mixer_adapter_ioctl(struct stream_iport *iport, int cmd, int arg)
                 ch->cur_frame = NULL;
             }
             mixer_set_main_port(node, iport, false);
-            return 1;
+            /* Always return 0 so jlstream continues propagating NODE_IOC_STOP/SUSPEND
+             * downstream to DAC2 (otherwise audio_dac_channel_close() is skipped and
+             * dac_fifo.head keeps a dangling entry after jlstream_release()). */
+            return 0;
         }
         return 0;
 

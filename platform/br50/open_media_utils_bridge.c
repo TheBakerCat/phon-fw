@@ -999,16 +999,27 @@ void *arch_free(void *ptr)
     return ptr;
 }
 
+extern const int DMA_MALLOC_USED_VMEM_ENABLE;
+extern u8 vmem_is_undefrag(const void *ptr);
+
+__attribute__((section(".memory.text.cache.L1")))
 int memory_in_phy(const void *mem)
 {
     const uintptr_t addr = (uintptr_t)mem;
-    return (addr >= 0x00100000u && addr < 0x00160000u) ? 1 : 0;
+    if (addr >= 0x00100000u && addr <= 0x00160000u) {
+        return 1;
+    }
+    if (DMA_MALLOC_USED_VMEM_ENABLE != 0) {
+        return (vmem_is_undefrag(mem) != 0u) ? 1 : 0;
+    }
+    return 0;
 }
 
+__attribute__((section(".memory.text.cache.L1")))
 int memory_in_vtl(const void *mem)
 {
     const uintptr_t addr = (uintptr_t)mem;
-    return (addr >= 0x00400000u && addr < 0x00800000u) ? 1 : 0;
+    return (addr >= 0x00400000u && addr <= 0x00800000u) ? 1 : 0;
 }
 
 /* -------------------------------------------------------------------------

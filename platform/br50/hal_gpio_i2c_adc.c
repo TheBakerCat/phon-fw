@@ -64,14 +64,16 @@ void phon_hal_gpio_configure(uint8_t pin, phon_gpio_mode_t mode)
         break;
     case PHON_GPIO_OUT_LOW:
     case PHON_GPIO_OUT_HIGH:
-        port->PU0 &= ~mask; port->PD0 &= ~mask;
+        port->PU0 &= ~mask; port->PU1 &= ~mask;
+        port->PD0 &= ~mask; port->PD1 &= ~mask;
         port->HD0 |= mask; port->HD1 &= ~mask;
         if (mode == PHON_GPIO_OUT_HIGH) { port->OUT |= mask; } else { port->OUT &= ~mask; }
         port->DIR &= ~mask; port->DIE |= mask;
         break;
     case PHON_GPIO_OUT_LOW_2MA4:
     case PHON_GPIO_OUT_HIGH_2MA4:
-        port->PU0 &= ~mask; port->PD0 &= ~mask;
+        port->PU0 &= ~mask; port->PU1 &= ~mask;
+        port->PD0 &= ~mask; port->PD1 &= ~mask;
         port->HD0 &= ~mask; port->HD1 &= ~mask; /* Lowest 2.4 mA drive current for LED probing */
         if (mode == PHON_GPIO_OUT_HIGH_2MA4) { port->OUT |= mask; } else { port->OUT &= ~mask; }
         port->DIR &= ~mask; port->DIE |= mask;
