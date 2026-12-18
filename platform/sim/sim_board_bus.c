@@ -5,6 +5,7 @@
 
 #include "phon/sim/sim_harness.h"
 #include "phon/board/descriptor.h"
+#include "phon/hal/os.h"
 
 #include <string.h>
 
@@ -463,3 +464,31 @@ void phon_sim_icm_trigger_wom(uint8_t int_status2_bits) { g_bus.icm_b0[0x3B] = (
 uint8_t phon_sim_icm_peek_reg(uint8_t reg) { return g_bus.icm_b0[reg]; }
 uint8_t phon_sim_icm_peek_mreg1(uint8_t maddr) { return g_bus.icm_m1[maddr]; }
 bool phon_sim_icm_is_vdd_powered(void) { return g_bus.icm_vdd_on; }
+
+int phon_hal_os_spawn_task(const char *name, phon_hal_task_fn_t fn, void *priv,
+                           const phon_hal_task_cfg_t *cfg)
+{
+    (void)name;
+    (void)fn;
+    (void)priv;
+    (void)cfg;
+    return PHON_OK;
+}
+
+void phon_hal_os_sleep_ms(uint32_t ms)
+{
+    phon_hal_delay_ms(ms);
+}
+
+void phon_hal_os_yield(void) {}
+uint32_t phon_hal_os_core_id(void) { return 0u; }
+
+static uint32_t g_sim_clk_mhz = 192u;
+int phon_hal_pm_set_sys_clk_mhz(uint32_t mhz)
+{
+    if (mhz < 24u || mhz > 240u) { return PHON_ERR_ARG; }
+    g_sim_clk_mhz = mhz;
+    return PHON_OK;
+}
+uint32_t phon_hal_pm_get_sys_clk_mhz(void) { return g_sim_clk_mhz; }
+uint32_t phon_hal_mem_free_bytes(void) { return 340u * 1024u; }

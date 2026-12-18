@@ -16,11 +16,15 @@
 #include "phon/hal/pm.h"
 #include "phon/hal/audio_hw.h"
 #include "phon/hal/usb.h"
+#if !PHON_APP_DOOM
 #include "phon/services/smart_sleep.h"
+#endif
 
 #include "app_config.h"
+#if PHON_ENABLE_BT
 #include "a2dp_player.h"
 #include "hfp_audio.h"
+#endif
 #include "clock_manager.h"
 #include "system/includes.h"
 #include "asm/power_interface.h"
@@ -29,10 +33,12 @@
 #include "media/includes.h"
 #include "media/audio_general.h"
 #include "audio_dac.h"
+#if PHON_ENABLE_ANC || PHON_ENABLE_AUDIO_CODECS
 #include "audio_adc.h"
+#include "effects/audio_eq.h"
+#endif
 #include "asm/audio_common.h"
 #include "asm/lpower_mem.h"
-#include "effects/audio_eq.h"
 
 #define PHON_JL_EQ_MAX_BANDS       64u
 #define PHON_A2DP_RENDER_RATE_HZ    48000u
@@ -57,7 +63,11 @@ static struct dac_platform_data g_phon_dac_pdata = {
     .l_ana_gain      = 3u,
     .r_ana_gain      = 3u,
     .dcc_level       = 14u,
+#if PHON_APP_DOOM
+    .bit_width       = DATA_BIT_WIDE_16BIT,
+#else
     .bit_width       = DATA_BIT_WIDE_24BIT,
+#endif
     .fade_en         = 1u,
     .fade_points     = 4u,
     .fade_volume     = 1u,
@@ -66,8 +76,13 @@ static struct dac_platform_data g_phon_dac_pdata = {
     .mute_delay_time = 20u,
     .mute_delay_isel = 1u,
     .fast_close      = 0u,
+#if PHON_APP_DOOM
+    .dma_buf_time_ms = 60u,
+    .max_sample_rate = 24000u,
+#else
     .dma_buf_time_ms = 80u,
     .max_sample_rate = 96000u,
+#endif
 };
 
 static bool g_dac_ready = false;
@@ -115,6 +130,7 @@ static struct {
     bool open;
 } g_cue;
 
+#if !PHON_APP_DOOM
 static void phon_cue_worker_task(void *priv)
 {
     (void)priv;
@@ -131,9 +147,14 @@ static void phon_cue_worker_task(void *priv)
         }
     }
 }
+#endif
 
 bool phon_hal_audio_dispatch_async_cue(uint8_t cue_id)
 {
+#if PHON_APP_DOOM
+    (void)cue_id;
+    return false;
+#else
     if (g_boot_cue_muted || g_dac_shutting_down) { return true; }
     if (!g_cue_worker_ready || cue_id == 0u) { return false; }
     spin_lock(&g_cue_q_lock);
@@ -141,6 +162,7 @@ bool phon_hal_audio_dispatch_async_cue(uint8_t cue_id)
     spin_unlock(&g_cue_q_lock);
     os_sem_post(&g_cue_worker_sem);
     return true;
+#endif
 }
 
 void phon_br50_audio_poll_diag(void (*log_line)(const char *, ...))
@@ -174,8 +196,12 @@ int phon_hal_audio_init_diff_dac(void)
     phon_br50_media_cfg_anchor();
     JL_WL_AUD->CON0 = 1u;
     audio_general_init();
+#if PHON_ENABLE_AUDIO_CODECS
     (void)audio_eq_lib_init();
+#endif
+#if PHON_ENABLE_ANC || PHON_ENABLE_AUDIO_CODECS
     audio_adc_init(&adc_hdl, &adc_private_param);
+#endif
 
     audio_common_param_t common_param;
     memset(&common_param, 0, sizeof(common_param));
@@ -218,11 +244,18 @@ int phon_hal_audio_init_diff_dac(void)
     audio_common_anc_clock_open();
     audio_common_dac_cic_update();
     if (os_mutex_create(&g_dac_lock) != 0) { return PHON_ERR_IO; }
+#if !PHON_APP_DOOM
     if (!g_cue_worker_ready && os_sem_create(&g_cue_worker_sem, 0) == 0) {
         if (task_create(phon_cue_worker_task, NULL, "phon_cue") == 0) {
             g_cue_worker_ready = true;
         }
     }
+#else
+    (void)g_cue_worker_sem;
+    (void)g_cue_q_lock;
+    (void)g_cue_pending_id;
+    (void)g_cue_worker_ready;
+#endif
     struct audio_dac_trim dac_trim = {0, 0, 0};
     if (syscfg_read(CFG_DAC_TRIM_INFO, &dac_trim, sizeof(dac_trim)) != (int)sizeof(dac_trim)) {
         const s16 fallback = (JL_SYSTEM->CHIP_VER >= 0xA3u && JL_SYSTEM->CHIP_VER < 0xACu) ? -850 : 0;
@@ -230,7 +263,11 @@ int phon_hal_audio_init_diff_dac(void)
         dac_trim.right = fallback;
     }
     (void)audio_dac_set_trim_value(&dac_hdl, &dac_trim);
+#if PHON_APP_DOOM
+    (void)audio_dac_set_sample_rate(&dac_hdl, 22050);
+#else
     (void)audio_dac_set_sample_rate(&dac_hdl, PHON_A2DP_RENDER_RATE_HZ);
+#endif
     (void)audio_dac_set_analog_vol(&dac_hdl, 3u);
     (void)audio_dac_set_digital_vol(&dac_hdl, 16384u);
     (void)audio_dac_set_volume(&dac_hdl, 1u);
@@ -279,10 +316,17 @@ static int cue_open_channel(uint32_t sr_hz)
     if (g_cue.dac_rate < 8000 || g_cue.dac_rate > 96000) { return PHON_ERR_STATE; }
     /* Follow SDK audio_cvp_demo.c: new_channel -> set_attr -> channel_start (no premature dac_start) */
     if (audio_dac_new_channel(&dac_hdl, &g_cue.ch) != 0) { return PHON_ERR_IO; }
+#if PHON_APP_DOOM
+    struct audio_dac_channel_attr attr = { .write_mode = WRITE_MODE_BLOCK, .delay_time = 40u, .protect_time = 8u };
+    audio_dac_channel_set_attr(&g_cue.ch, &attr);
+    audio_dac_channel_start(&g_cue.ch);
+    (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 512);
+#else
     struct audio_dac_channel_attr attr = { .write_mode = WRITE_MODE_BLOCK, .delay_time = 80u, .protect_time = 8u };
     audio_dac_channel_set_attr(&g_cue.ch, &attr);
     audio_dac_channel_start(&g_cue.ch);
     (void)audio_dac_channel_fill_slience_frames(&g_cue.ch, 1440);
+#endif
     (void)audio_dac_set_protect_time(&dac_hdl, 8);
     g_cue.trace.src_rate = sr_hz;
     g_cue.trace.dac_rate = (unsigned)g_cue.dac_rate;
@@ -527,19 +571,38 @@ int phon_br50_audio_shutdown(void)
     return closed ? PHON_OK : PHON_ERR_IO;
 }
 
+void phon_hal_audio_set_volume_pct(uint8_t pct)
+{
+    if (!g_dac_ready) { return; }
+    if (pct > 100u) { pct = 100u; }
+    const u16 dvol = (u16)(((u32)pct * 16384u) / 100u);
+    (void)audio_dac_set_digital_vol(&dac_hdl, dvol);
+}
+
+#if PHON_ENABLE_AUDIO_CODECS
 extern uint32_t phon_br50_peq_live_rate(void);
 extern bool phon_br50_uac_is_active(void);
+#endif
+#if PHON_ENABLE_BT
 extern bool phon_br50_lea_is_enabled(void);
 extern bool phon_br50_lea_is_cis_streaming(void);
 extern bool phon_br50_lea_is_bis_streaming(void);
+#endif
 
 uint32_t phon_hal_eq_output_rate(void)
 {
+#if PHON_ENABLE_AUDIO_CODECS
     return phon_br50_peq_live_rate();
+#else
+    return g_dac_ready ? (uint32_t)audio_dac_get_sample_rate(&dac_hdl) : 0u;
+#endif
 }
 
 static u8 phon_audio_lp_idle_query(void)
 {
+#if PHON_APP_DOOM
+    return (!g_dac_ready && !g_cue_active) ? 1u : 0u;
+#else
     if (!g_dac_ready ||
         g_cue_active ||
         audio_dac_is_working(&dac_hdl) != 0u ||
@@ -555,6 +618,7 @@ static u8 phon_audio_lp_idle_query(void)
         return 0u;
     }
     return 1u;
+#endif
 }
 
 static enum LOW_POWER_LEVEL phon_audio_lp_level_query(void)

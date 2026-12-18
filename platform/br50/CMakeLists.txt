@@ -21,16 +21,21 @@ if(NOT DEFINED JIELI_SDK_ROOT OR "${JIELI_SDK_ROOT}" STREQUAL "")
     endif()
 endif()
 
-# Read-only JieLi USB SIE / UAC 1.0 / CDC-ACM / Custom-HID device drivers
-add_library(phon_br50_sdk_usb OBJECT
+# Read-only JieLi USB SIE / CDC-ACM (and optional UAC 1.0 / Custom-HID) device drivers
+set(_PHON_BR50_SDK_USB_SOURCES
     "${JIELI_SDK_ROOT}/apps/common/device/usb/usb_config.c"
     "${JIELI_SDK_ROOT}/apps/common/device/usb/usb_epbuf_manager.c"
     "${JIELI_SDK_ROOT}/apps/common/device/usb/device/usb_device.c"
-    "${JIELI_SDK_ROOT}/apps/common/device/usb/device/uac1.c"
-    "${JIELI_SDK_ROOT}/apps/common/device/usb/device/uac_stream.c"
     "${JIELI_SDK_ROOT}/apps/common/device/usb/device/cdc.c"
-    "${JIELI_SDK_ROOT}/apps/common/device/usb/device/custom_hid.c"
 )
+if(PHON_ENABLE_AUDIO_CODECS)
+    list(APPEND _PHON_BR50_SDK_USB_SOURCES
+        "${JIELI_SDK_ROOT}/apps/common/device/usb/device/uac1.c"
+        "${JIELI_SDK_ROOT}/apps/common/device/usb/device/uac_stream.c"
+        "${JIELI_SDK_ROOT}/apps/common/device/usb/device/custom_hid.c"
+    )
+endif()
+add_library(phon_br50_sdk_usb OBJECT ${_PHON_BR50_SDK_USB_SOURCES})
 
 target_include_directories(phon_br50_sdk_usb PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -101,40 +106,52 @@ add_library(phon_platform_br50 STATIC
     sdk_cfg/sdk_sys_cfg.c
     sdk_cfg/sdk_log_tags.c
     sdk_cfg/sdk_media_cfg.c
-    sdk_cfg/sdk_bt_cfg.c
     p11/p11_wom_isr.c
     p11/p11_loader.c
     hal_gpio_i2c_adc.c
     hal_pm_wdt.c
     hal_flash_sfc.c
     hal_usb_composite.c
-    uac_player.c
     hal_audio_hw.c
-    peq_selftest.c
-    peq_engine.c
-    peq_node.c
-    audio_fx_chain.c
-    open_limiter_plc_bridge.c
-    anc_backend.c
-    anc_dma_drc.c
-    anc_overlay.c
-    anc_resfile_diag.c
     hal_sram.c
-    a2dp_player.c
-    a2dp_format.c
-    a2dp_flow.c
-    peq_worker.c
-    a2dp_volume.c
-    hfp_audio.c
-    hfp_mic.c
-    hal_bt_radio.c
-    hal_ble_gatt.c
-    ble_advertising.c
-    lea_unicast.c
-    lea_mic.c
-    lea_auracast.c
     $<TARGET_OBJECTS:phon_br50_sdk_usb>
 )
+if(PHON_ENABLE_BT)
+    target_sources(phon_platform_br50 PRIVATE
+        sdk_cfg/sdk_bt_cfg.c
+        a2dp_player.c
+        a2dp_format.c
+        a2dp_flow.c
+        a2dp_volume.c
+        hfp_audio.c
+        hfp_mic.c
+        hal_bt_radio.c
+        hal_ble_gatt.c
+        ble_advertising.c
+        lea_unicast.c
+        lea_mic.c
+        lea_auracast.c
+    )
+endif()
+if(PHON_ENABLE_AUDIO_CODECS)
+    target_sources(phon_platform_br50 PRIVATE
+        uac_player.c
+        peq_selftest.c
+        peq_engine.c
+        peq_node.c
+        peq_worker.c
+        audio_fx_chain.c
+        open_limiter_plc_bridge.c
+    )
+endif()
+if(PHON_ENABLE_ANC)
+    target_sources(phon_platform_br50 PRIVATE
+        anc_backend.c
+        anc_dma_drc.c
+        anc_overlay.c
+        anc_resfile_diag.c
+    )
+endif()
 target_link_libraries(phon_platform_br50 PRIVATE
     phon_board
 )
@@ -164,4 +181,8 @@ target_include_directories(phon_platform_br50 PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../proto/include"
 )
 
-target_link_libraries(phon_platform_br50 PUBLIC phon_hal PRIVATE phon_dsp phon_common_util)
+if(PHON_APP_DOOM)
+    target_link_libraries(phon_platform_br50 PUBLIC phon_hal PRIVATE phon_common_util)
+else()
+    target_link_libraries(phon_platform_br50 PUBLIC phon_hal PRIVATE phon_dsp phon_common_util)
+endif()

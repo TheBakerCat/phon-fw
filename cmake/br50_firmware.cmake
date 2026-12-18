@@ -67,9 +67,9 @@ set(PHON_BR50_DEFINES
     -DCONFIG_NEW_ECC_ENABLE
     -DCONFIG_EFFECT_CORE_V2_ENABLE
     -DEXPORT_CONFIG_USB_ENABLE=1
-    -DEXPORT_LE_AUDIO_SUPPORT=1
-    -DEXPORT_PLATFORM_ANC_ENABLE=1
-    -DEXPORT_PLATFORM_ICSD_ENABLE=1
+    -DEXPORT_LE_AUDIO_SUPPORT=$<IF:$<BOOL:${PHON_ENABLE_BT}>,1,0>
+    -DEXPORT_PLATFORM_ANC_ENABLE=$<IF:$<BOOL:${PHON_ENABLE_ANC}>,1,0>
+    -DEXPORT_PLATFORM_ICSD_ENABLE=$<IF:$<BOOL:${PHON_ENABLE_ANC}>,1,0>
     -DEXPORT_PLATFORM_HW_MATH_VERSION=2
     -DVFS_ENABLE=1
     -DFS_VERSION=0x020001
@@ -83,7 +83,7 @@ set(PHON_BR50_DEFINES
     -DTCFG_THIRD_PARTY_PROTOCOLS_ENABLE=0
     -DTCFG_BT_SUPPORT_SPP=0
     -DTCFG_USER_TWS_ENABLE=0
-    -DTCFG_USER_BLE_ENABLE=1
+    -DTCFG_USER_BLE_ENABLE=$<IF:$<BOOL:${PHON_ENABLE_BT}>,1,0>
     -DANC_DUT_MIC_CMP_GAIN_ENABLE=0
 )
 
@@ -175,23 +175,31 @@ set(PHON_SDK_GLUE_SOURCES
     "${JIELI_SDK_ROOT}/cpu/br50/charge/charge.c"
     "${JIELI_SDK_ROOT}/cpu/br50/charge/charge_config.c"
     "${JIELI_SDK_ROOT}/cpu/config/lib_power_config.c"
-    "${JIELI_SDK_ROOT}/audio/cpu/br50/audio_accelerator/hw_fft.c"
-    "${JIELI_SDK_ROOT}/audio/common/audio_dvol.c"
-    "${JIELI_SDK_ROOT}/audio/common/audio_plc.c"
-    "${JIELI_SDK_ROOT}/audio/framework/nodes/plc_node.c"
-    "${JIELI_SDK_ROOT}/audio/framework/nodes/volume_node.c"
-    "${PHON_A2DP_SOURCE}"
-    "${JIELI_SDK_ROOT}/audio/framework/plugs/source/a2dp_streamctrl.c"
-    "${JIELI_SDK_ROOT}/audio/framework/plugs/source/pc_spk_file.c"
-    "${JIELI_SDK_ROOT}/audio/framework/plugs/source/esco_file.c"
-    "${JIELI_SDK_ROOT}/audio/framework/nodes/esco_tx_node.c"
-    "${JIELI_SDK_ROOT}/apps/common/bt_common/bt_fre_offset_storage.c"
     "${JIELI_SDK_ROOT}/apps/common/clock_manager/clock_manager.c"
     "${JIELI_SDK_ROOT}/apps/common/debug/debug.c"
     "${JIELI_SDK_ROOT}/apps/common/debug/debug_lite.c"
     "${JIELI_SDK_ROOT}/apps/earphone/log_config/lib_driver_config.c"
     "${JIELI_SDK_ROOT}/apps/earphone/sdk_version.z.S"
 )
+if(PHON_ENABLE_BT)
+    list(APPEND PHON_SDK_GLUE_SOURCES
+        "${JIELI_SDK_ROOT}/apps/common/bt_common/bt_fre_offset_storage.c"
+    )
+endif()
+if(PHON_ENABLE_AUDIO_CODECS)
+    list(APPEND PHON_SDK_GLUE_SOURCES
+        "${JIELI_SDK_ROOT}/audio/cpu/br50/audio_accelerator/hw_fft.c"
+        "${JIELI_SDK_ROOT}/audio/common/audio_dvol.c"
+        "${JIELI_SDK_ROOT}/audio/common/audio_plc.c"
+        "${JIELI_SDK_ROOT}/audio/framework/nodes/plc_node.c"
+        "${JIELI_SDK_ROOT}/audio/framework/nodes/volume_node.c"
+        "${PHON_A2DP_SOURCE}"
+        "${JIELI_SDK_ROOT}/audio/framework/plugs/source/a2dp_streamctrl.c"
+        "${JIELI_SDK_ROOT}/audio/framework/plugs/source/pc_spk_file.c"
+        "${JIELI_SDK_ROOT}/audio/framework/plugs/source/esco_file.c"
+        "${JIELI_SDK_ROOT}/audio/framework/nodes/esco_tx_node.c"
+    )
+endif()
 
 add_library(phon_sdk_glue OBJECT ${PHON_SDK_GLUE_SOURCES})
 target_include_directories(phon_sdk_glue SYSTEM PRIVATE ${PHON_BR50_SDK_INCLUDES})
@@ -309,19 +317,27 @@ option(PHON_OPEN_AUDIO_GRAPH "Enable opt-in Phon audio graph scaffolding alongsi
 set(PHON_PRUNED_SDK_LIBS
     "${JIELI_SDK_ROOT}/cpu/br50/liba/cpu.a"
     "${JIELI_SDK_ROOT}/cpu/br50/liba/system.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a"
-    "${JIELI_SDK_ROOT}/cpu/br50/liba/btstack.a"
-    ${PHON_LE_AUDIO_PROFILE_SDK_LIB}
-    ${PHON_LC3_SDK_LIB}
-    ${PHON_LDAC_SDK_LIB}
-    ${PHON_AAC_EXT_SDK_LIB}
-    ${PHON_SBC_MSBC_SDK_LIB}
-    ${PHON_JL_CODEC_COMMON_SDK_LIB}
     "${JIELI_SDK_ROOT}/cpu/br50/liba/media.a"
     ${PHON_VM_SDK_LIB}
     ${PHON_FS_SDK_LIB}
     ${PHON_CFG_TOOL_SDK_LIB}
 )
+if(PHON_ENABLE_BT)
+    list(APPEND PHON_PRUNED_SDK_LIBS
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a"
+        "${JIELI_SDK_ROOT}/cpu/br50/liba/btstack.a"
+        ${PHON_LE_AUDIO_PROFILE_SDK_LIB}
+    )
+endif()
+if(PHON_ENABLE_AUDIO_CODECS)
+    list(APPEND PHON_PRUNED_SDK_LIBS
+        ${PHON_LC3_SDK_LIB}
+        ${PHON_LDAC_SDK_LIB}
+        ${PHON_AAC_EXT_SDK_LIB}
+        ${PHON_SBC_MSBC_SDK_LIB}
+        ${PHON_JL_CODEC_COMMON_SDK_LIB}
+    )
+endif()
 
 if(NOT DEFINED PHON_BOARD_ARTIFACT_PREFIX OR "${PHON_BOARD_ARTIFACT_PREFIX}" STREQUAL "")
     set(PHON_BOARD_ARTIFACT_PREFIX "phon_${PHON_BOARD}")
@@ -344,7 +360,10 @@ set(PHON_OUT_OTA  "${CMAKE_CURRENT_BINARY_DIR}/${PHON_BOARD_ARTIFACT_PREFIX}.pho
 set(PHON_SFC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/phon_vm_sfc.o")
 set(PHON_LEA_ISO_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/phon_lea_iso.o")
 set(PHON_AUDIO_PATCH_MODE lean)
-set(PHON_GRAPH_MEMBERS jlstream jlstream_multi_thread)
+set(PHON_GRAPH_MEMBERS "")
+if(PHON_ENABLE_AUDIO_CODECS)
+    set(PHON_GRAPH_MEMBERS jlstream jlstream_multi_thread)
+endif()
 set(PHON_OPTIONAL_AUDIO_OBJECTS "")
 if(PHON_AUDIO_TRACE)
     set(PHON_AUDIO_PATCH_MODE trace)
@@ -370,7 +389,7 @@ foreach(_member IN LISTS PHON_GRAPH_MEMBERS)
     )
 endforeach()
 
-if(PHON_OPEN_LE_AUDIO_PROFILE)
+if(PHON_ENABLE_BT AND PHON_OPEN_LE_AUDIO_PROFILE)
     target_sources(phon_platform_br50 PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_le_audio_profile_bridge.c"
     )
@@ -378,11 +397,11 @@ endif()
 
 option(PHON_LDAC_BENCH "Disable the SDK LDAC demo timeout for development" ON)
 set(PHON_LDAC_OBJECT "")
-if(PHON_OPEN_LDAC_DEC)
+if(PHON_ENABLE_AUDIO_CODECS AND PHON_OPEN_LDAC_DEC)
     target_sources(phon_platform_br50 PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_ldac_bridge.c"
     )
-elseif(PHON_LDAC_BENCH)
+elseif(PHON_ENABLE_AUDIO_CODECS AND PHON_LDAC_BENCH)
     set(PHON_LDAC_ARCHIVE "${JIELI_SDK_ROOT}/cpu/br50/liba/lib_ldac_dec.a")
     set(PHON_LDAC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/phon_ldac_tst_${PHON_AUDIO_PATCH_MODE}.o")
     add_custom_command(
@@ -429,16 +448,20 @@ add_custom_command(
     VERBATIM
 )
 
-add_custom_command(
-    OUTPUT "${PHON_LEA_ISO_OBJECT}"
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_br50_lea_iso.py"
-            "${PI32V2_TOOLCHAIN_DIR}/bin/ar" "${CMAKE_C_COMPILER}"
-            "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a" "${PHON_LEA_ISO_OBJECT}"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_br50_lea_iso.py"
-            "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a"
-    COMMENT "Preparing the br50 btctrler hci_controller object with CIS ISO length fix hook"
-    VERBATIM
-)
+set(PHON_LEA_ISO_OBJECT "")
+if(PHON_ENABLE_BT)
+    set(PHON_LEA_ISO_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/phon_lea_iso.o")
+    add_custom_command(
+        OUTPUT "${PHON_LEA_ISO_OBJECT}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_br50_lea_iso.py"
+                "${PI32V2_TOOLCHAIN_DIR}/bin/ar" "${CMAKE_C_COMPILER}"
+                "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a" "${PHON_LEA_ISO_OBJECT}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_br50_lea_iso.py"
+                "${JIELI_SDK_ROOT}/cpu/br50/liba/btctrler.a"
+        COMMENT "Preparing the br50 btctrler hci_controller object with CIS ISO length fix hook"
+        VERBATIM
+    )
+endif()
 
 # Build -I arg list for the preprocessor invocations
 set(PHON_INC_ARGS "")
@@ -451,16 +474,24 @@ foreach(_pkg platform/hal platform/common_util platform/br50 boards "boards/${PH
     list(APPEND PHON_INC_ARGS "-I${CMAKE_CURRENT_SOURCE_DIR}/${_pkg}/include")
 endforeach()
 
-target_sources(phon_platform_br50 PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/gfps_gatt.c"
-)
+if(PHON_ENABLE_BT)
+    target_sources(phon_platform_br50 PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/gfps_gatt.c"
+    )
+endif()
 
 # 1. Preprocess platform/br50/ld/phon_used_list.c & platform/br50/ld/phon_sdk_ld.c into build-br50/
+set(_PHON_LD_DEFINES
+    -DPHON_APP_DOOM=${PHON_APP_DOOM}
+    -DPHON_ENABLE_BT=$<IF:$<BOOL:${PHON_ENABLE_BT}>,1,0>
+    -DPHON_ENABLE_AUDIO_CODECS=$<IF:$<BOOL:${PHON_ENABLE_AUDIO_CODECS}>,1,0>
+    -DPHON_ENABLE_ANC=$<IF:$<BOOL:${PHON_ENABLE_ANC}>,1,0>
+)
 add_custom_command(
     OUTPUT "${PHON_GEN_USED}" "${PHON_GEN_LD}"
-    COMMAND "${CMAKE_C_COMPILER}" -target pi32v2 -mcpu=r3 ${PHON_BR50_DEFINES} ${PHON_INC_ARGS}
+    COMMAND "${CMAKE_C_COMPILER}" -target pi32v2 -mcpu=r3 ${PHON_BR50_DEFINES} ${_PHON_LD_DEFINES} ${PHON_INC_ARGS}
             -D__LD__ -E -P "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/ld/phon_used_list.c" -o "${PHON_GEN_USED}"
-    COMMAND "${CMAKE_C_COMPILER}" -target pi32v2 -mcpu=r3 ${PHON_BR50_DEFINES} ${PHON_INC_ARGS}
+    COMMAND "${CMAKE_C_COMPILER}" -target pi32v2 -mcpu=r3 ${PHON_BR50_DEFINES} ${_PHON_LD_DEFINES} ${PHON_INC_ARGS}
             -D__LD__ -E -P "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/ld/phon_sdk_ld.c" -o "${PHON_GEN_LD}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/ld/phon_used_list.c"
             "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/ld/phon_sdk_ld.c"
@@ -512,7 +543,7 @@ target_include_directories(phon_open_printf_bridge PRIVATE
 target_compile_definitions(phon_open_printf_bridge PRIVATE ${PHON_BR50_DEFINES})
 
 set(PHON_SBC_MSBC_BRIDGE_OBJ "")
-if(PHON_OPEN_SBC_MSBC)
+if(PHON_ENABLE_AUDIO_CODECS AND PHON_OPEN_SBC_MSBC)
     add_library(phon_open_sbc_msbc_bridge OBJECT
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_sbc_msbc_bridge.c"
     )
@@ -551,7 +582,7 @@ if(PHON_OPEN_VM_CFG)
 endif()
 
 set(PHON_AAC_BRIDGE_OBJ "")
-if(PHON_OPEN_AAC_EXT)
+if(PHON_ENABLE_AUDIO_CODECS AND PHON_OPEN_AAC_EXT)
     add_library(phon_open_aac_bridge OBJECT
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_aac_bridge.c"
     )
@@ -561,7 +592,7 @@ if(PHON_OPEN_AAC_EXT)
 endif()
 
 set(PHON_LC3_BRIDGE_OBJ "")
-if(PHON_OPEN_LC3_DEC)
+if(PHON_ENABLE_AUDIO_CODECS AND PHON_OPEN_LC3_DEC)
     list(APPEND PHON_BR50_DEFINES PHON_OPEN_LC3_DEC=1)
     target_compile_definitions(phon_sdk_glue PRIVATE PHON_OPEN_LC3_DEC=1)
     add_library(phon_open_lc3_bridge OBJECT
@@ -576,7 +607,7 @@ if(PHON_OPEN_LC3_DEC)
 endif()
 
 set(PHON_MEDIA_DSP_BRIDGE_OBJ "")
-if(PHON_OPEN_MEDIA_DSP)
+if(PHON_ENABLE_AUDIO_CODECS AND PHON_OPEN_MEDIA_DSP)
     add_library(phon_open_media_dsp_bridge OBJECT
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_dsp_bridge.c"
     )
@@ -589,7 +620,7 @@ if(PHON_OPEN_MEDIA_DSP)
 endif()
 
 set(PHON_MEDIA_CODECS_BRIDGE_OBJ "")
-if(PHON_OPEN_MEDIA_CODECS)
+if(PHON_ENABLE_AUDIO_CODECS AND PHON_OPEN_MEDIA_CODECS)
     add_library(phon_open_media_codecs_bridge OBJECT
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_codecs_bridge.c"
     )
@@ -602,7 +633,7 @@ if(PHON_OPEN_MEDIA_CODECS)
 endif()
 
 set(PHON_MEDIA_UTILS_BRIDGE_OBJ "")
-if(PHON_OPEN_MEDIA_UTILS)
+if(PHON_ENABLE_AUDIO_CODECS AND PHON_OPEN_MEDIA_UTILS)
     add_library(phon_open_media_utils_bridge OBJECT
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_utils_bridge.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/platform/br50/open_media_mixer_bridge.c"
@@ -615,6 +646,37 @@ if(PHON_OPEN_MEDIA_UTILS)
     target_include_directories(phon_open_media_utils_bridge SYSTEM PRIVATE ${PHON_BR50_SDK_INCLUDES})
     target_compile_definitions(phon_open_media_utils_bridge PRIVATE ${PHON_BR50_DEFINES})
     set(PHON_MEDIA_UTILS_BRIDGE_OBJ "$<TARGET_OBJECTS:phon_open_media_utils_bridge>")
+endif()
+
+set(_PHON_APP_LINK_LIBS "")
+set(_PHON_APP_LINK_DEPS "")
+if(PHON_APP_DOOM)
+    set(_PHON_APP_LINK_LIBS
+        $<TARGET_LINKER_FILE:phon_doom_app>
+        $<TARGET_LINKER_FILE:phon_doom_engine>
+        $<TARGET_LINKER_FILE:phon_services_boot>
+        $<TARGET_LINKER_FILE:phon_drivers>
+        $<TARGET_LINKER_FILE:phon_bsp>
+        $<TARGET_LINKER_FILE:${PHON_BOARD_TARGET}>
+        $<TARGET_LINKER_FILE:phon_common_util>
+    )
+    set(_PHON_APP_LINK_DEPS
+        phon_doom_app phon_doom_engine phon_services_boot phon_drivers phon_bsp ${PHON_BOARD_TARGET} phon_common_util phon_platform_br50
+    )
+else()
+    set(_PHON_APP_LINK_LIBS
+        $<TARGET_LINKER_FILE:phon_app>
+        $<TARGET_LINKER_FILE:phon_fw_proto>
+        $<TARGET_LINKER_FILE:phon_services>
+        $<TARGET_LINKER_FILE:phon_dsp>
+        $<TARGET_LINKER_FILE:phon_drivers>
+        $<TARGET_LINKER_FILE:phon_bsp>
+        $<TARGET_LINKER_FILE:${PHON_BOARD_TARGET}>
+        $<TARGET_LINKER_FILE:phon_common_util>
+    )
+    set(_PHON_APP_LINK_DEPS
+        phon_app phon_fw_proto phon_services phon_dsp phon_drivers phon_bsp ${PHON_BOARD_TARGET} phon_common_util phon_platform_br50
+    )
 endif()
 
 add_custom_command(
@@ -635,7 +697,7 @@ add_custom_command(
             ${PHON_MEDIA_CODECS_BRIDGE_OBJ}
             ${PHON_MEDIA_UTILS_BRIDGE_OBJ}
             "${PHON_SFC_OBJECT}"
-            "${PHON_LEA_ISO_OBJECT}"
+            ${PHON_LEA_ISO_OBJECT}
             ${PHON_OPTIONAL_AUDIO_OBJECTS}
             ${PHON_GRAPH_OBJECTS}
             ${PHON_LDAC_OBJECT}
@@ -660,14 +722,7 @@ add_custom_command(
             --wrap=exception_analyze
             --start-group
             ${_PHON_BR50_BACKEND_INPUT}
-            $<TARGET_LINKER_FILE:phon_app>
-            $<TARGET_LINKER_FILE:phon_fw_proto>
-            $<TARGET_LINKER_FILE:phon_services>
-            $<TARGET_LINKER_FILE:phon_dsp>
-            $<TARGET_LINKER_FILE:phon_drivers>
-            $<TARGET_LINKER_FILE:phon_bsp>
-            $<TARGET_LINKER_FILE:${PHON_BOARD_TARGET}>
-            $<TARGET_LINKER_FILE:phon_common_util>
+            ${_PHON_APP_LINK_LIBS}
             ${PHON_PRUNED_SDK_LIBS}
             --end-group
             -T "${PHON_GEN_LD}"
@@ -691,8 +746,8 @@ add_custom_command(
         ${PHON_MEDIA_DSP_BRIDGE_OBJ}
         ${PHON_MEDIA_CODECS_BRIDGE_OBJ}
         ${PHON_MEDIA_UTILS_BRIDGE_OBJ}
-        phon_app phon_fw_proto phon_services phon_dsp phon_drivers phon_bsp ${PHON_BOARD_TARGET} phon_common_util phon_platform_br50
-        "${PHON_GEN_USED}" "${PHON_GEN_LD}" "${PHON_SFC_OBJECT}" "${PHON_LEA_ISO_OBJECT}"
+        ${_PHON_APP_LINK_DEPS}
+        "${PHON_GEN_USED}" "${PHON_GEN_LD}" "${PHON_SFC_OBJECT}" ${PHON_LEA_ISO_OBJECT}
         ${PHON_OPTIONAL_AUDIO_OBJECTS} ${PHON_GRAPH_OBJECTS} ${PHON_LDAC_OBJECT}
     COMMAND_EXPAND_LISTS
     COMMENT "Linking JL7083F6 (br50 / pi32v2 r3 +fprev1) phon-fw-jl708n.elf"
@@ -753,6 +808,10 @@ if(DEFINED PHON_FW_VERSION AND NOT "${PHON_FW_VERSION}" STREQUAL "")
 elseif(DEFINED ENV{PHON_FW_VERSION} AND NOT "$ENV{PHON_FW_VERSION}" STREQUAL "")
     set(PHON_PACK_FW_VERSION "$ENV{PHON_FW_VERSION}")
 endif()
+set(PHON_PACK_EXTRA_ARGS "")
+if(PHON_APP STREQUAL "doom")
+    list(APPEND PHON_PACK_EXTRA_ARGS --omit-tone --omit-stream)
+endif()
 set(PHON_LZ4_PACKET_SRC "${JIELI_SDK_ROOT}/cpu/br50/tools/lz4_packet")
 set(PHON_LZ4_PACKET_BIN "${CMAKE_CURRENT_BINARY_DIR}/lz4_packet")
 add_custom_command(
@@ -789,6 +848,7 @@ add_custom_command(
             --output-dir "${CMAKE_CURRENT_BINARY_DIR}"
             --output-ufw "${PHON_OUT_UFW}"
             --output-ota "${PHON_OUT_OTA}"
+            ${PHON_PACK_EXTRA_ARGS}
             ${PHON_OTA_SIGNING_ARGS}
     DEPENDS "${PHON_OUT_ELF}"
             "${JIELI_SDK_ROOT}/cpu/br50/tools/p11_code.bin"

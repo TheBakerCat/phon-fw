@@ -19,10 +19,13 @@ PHON_OTA_KEY_FILE ?= $(firstword $(wildcard $(WS_DIR)/_archive/ota-keys/ota-test
 DOCKER_IMAGE ?= phon-pi32v2-builder:latest
 
 HOST_BUILD_DIR ?= build-host
+HOST_DOOM_BUILD_DIR ?= build-host-doom
 BR50_BUILD_DIR ?= build-br50
+BR50_DOOM_BUILD_DIR ?= build-br50-doom
 BR28_BUILD_DIR ?= build-br28
 Q32S_WORK_DIR ?= $(WS_DIR)/.agent-tmp/p11_q32s_build
 PHON_BOARD ?= phon_s40
+PHON_APP ?= headset
 ifeq ($(origin PHON_BOARD),file)
 BR28_BOARD ?= generic_br28
 else
@@ -31,7 +34,7 @@ endif
 LDAC_BENCH ?= ON
 AUDIO_TRACE ?= OFF
 
-.PHONY: all test check stream toolchain q32s-wom fw fw-br28 pack clean
+.PHONY: all test test-doom check stream toolchain q32s-wom fw fw-doom fw-br28 pack clean
 
 all: test
 
@@ -39,6 +42,11 @@ test check:
 	cmake -S "$(FW_DIR)" -B "$(FW_DIR)/$(HOST_BUILD_DIR)" -GNinja -DPHON_BOARD="$(PHON_BOARD)"
 	cmake --build "$(FW_DIR)/$(HOST_BUILD_DIR)"
 	ctest --test-dir "$(FW_DIR)/$(HOST_BUILD_DIR)" --output-on-failure --parallel 4
+
+test-doom:
+	cmake -S "$(FW_DIR)" -B "$(FW_DIR)/$(HOST_DOOM_BUILD_DIR)" -GNinja -DPHON_BOARD="$(PHON_BOARD)" -DPHON_APP=doom
+	cmake --build "$(FW_DIR)/$(HOST_DOOM_BUILD_DIR)"
+	ctest --test-dir "$(FW_DIR)/$(HOST_DOOM_BUILD_DIR)" --output-on-failure -V
 
 stream:
 	python3 "$(FW_DIR)/tools/compile_stream_bin.py" --board "$(PHON_BOARD)" --verify
@@ -76,6 +84,7 @@ fw:
 		JIELI_BR50_SDK_DIR="$(JIELI_BR50_SDK_DIR)" \
 		cmake -S "$(FW_DIR)" -B "$(FW_DIR)/$(BR50_BUILD_DIR)" -GNinja \
 			-DPHON_BOARD="$(PHON_BOARD)" \
+			-DPHON_APP="$(PHON_APP)" \
 			-DPHON_TARGET_BR50=ON \
 			-DPHON_LDAC_BENCH="$(LDAC_BENCH)" \
 			-DPHON_AUDIO_TRACE="$(AUDIO_TRACE)" \
@@ -112,6 +121,7 @@ fw:
 			"$(DOCKER_IMAGE)" \
 			bash -c "cmake -S . -B $(BR50_BUILD_DIR) -GNinja \
 				-DPHON_BOARD=$(PHON_BOARD) \
+				-DPHON_APP=$(PHON_APP) \
 				-DPHON_TARGET_BR50=ON \
 				-DPHON_LDAC_BENCH=$(LDAC_BENCH) \
 				-DPHON_AUDIO_TRACE=$(AUDIO_TRACE) \
@@ -120,6 +130,9 @@ fw:
 				cmake --build $(BR50_BUILD_DIR)"; \
 	fi
 	@python3 "$(FW_DIR)/tools/verify_phon_ufw.py" --board "$(PHON_BOARD)" "$(FW_DIR)/$(BR50_BUILD_DIR)/$(PHON_BOARD).ufw"
+
+fw-doom:
+	@$(MAKE) -C "$(FW_DIR)" fw PHON_APP=doom BR50_BUILD_DIR="$(BR50_DOOM_BUILD_DIR)" LDAC_BENCH=OFF AUDIO_TRACE=OFF
 
 fw-br28:
 	@bash "$(FW_DIR)/tools/setup_toolchain.sh" --check >/dev/null || bash "$(FW_DIR)/tools/setup_toolchain.sh"

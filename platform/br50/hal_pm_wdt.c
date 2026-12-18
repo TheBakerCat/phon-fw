@@ -12,13 +12,19 @@
 #include "phon/hal/types.h"
 #include "phon/hal/gpio.h"
 #include "phon/hal/led.h"
+#include "phon/hal/os.h"
 #include "phon/hal/pm.h"
 
 #include "app_config.h"
+#if PHON_ENABLE_ANC
 #include "anc_backend.h"
+#endif
+#if PHON_ENABLE_BT
 #include "a2dp_player.h"
+#endif
 #include "system/includes.h"
 #include "clock.h"
+#include "clock_manager.h"
 #include "asm/gptimer_hw.h"
 #include "asm/gpio_hw.h"
 #include "asm/power_interface.h"
@@ -223,6 +229,12 @@ void phon_hal_pm_reboot_system(void)
     if (phon_proto_kv_flush_now != NULL && !cpu_in_irq()) {
         phon_proto_kv_flush_now();
     }
+    phon_hal_led_all_off();
+#if PHON_APP_DOOM
+    phon_br50_usb_shutdown();
+    local_irq_disable();
+    system_reset(UPDATE_FLAG);
+#endif
     cpu_reset();
 }
 
@@ -284,7 +296,9 @@ static void phon_br50_wait_pb01_release(void)
 void phon_hal_pm_enter_smart_soff(void)
 {
     const phon_board_descriptor_t *bd = phon_board_descriptor();
+#if PHON_ENABLE_ANC
     phon_br50_anc_shutdown();
+#endif
     phon_br50_usb_shutdown();
     phon_br50_p11_set_sf_keep(true);
     (void)power_control(PCONTROL_SF_VDDIO_KEEP, VDDIO_KEEP_TYPE_PG);
@@ -309,7 +323,9 @@ void phon_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
         p33_io_wakeup_enable((u32)bd->pin_adkey, 0);
         p33_io_wakeup_enable((u32)bd->pin_ext_wakeup, 0);
     }
+#if PHON_ENABLE_BT
     phon_hal_bt_prepare_poweroff();
+#endif
     const int rc = phon_br50_audio_shutdown();
     phon_log("[PHON:DAC_OFF rc=%d]\n", rc);
     phon_br50_usb_shutdown();
@@ -339,8 +355,12 @@ void phon_hal_pm_enter_hard_poweroff(uint8_t hold_pin, uint8_t imu_pwr_pin)
 /* ---------------- HW-1 Silicon Diagnostic Ops (br50) ---------------- */
 
 extern bool phon_br50_usb_is_active(void);
+#if PHON_ENABLE_ANC
 extern bool phon_br50_anc_dma_is_active(void);
+#endif
+#if PHON_ENABLE_BT
 extern bool phon_br50_bt_sniff_requested(void);
+#endif
 
 #define PHON_BR50_PMU_DCDC_REG_ADDR    0x00FD0300u
 #define PHON_BR50_M2P_PWR_MODE_ADDR    0x00F21F11u
@@ -385,8 +405,12 @@ static bool phon_br50_hw1_read_power_snap(phon_hw1_power_snap_t *out)
     if (phon_hal_pm_is_vbus_present())    { out->flags |= PHON_HW1_PWR_FLAG_VBUS; }
     if (phon_hal_gpio_read(bd->pin_ext_wakeup)) { out->flags |= PHON_HW1_PWR_FLAG_PC04; }
     if (phon_br50_usb_is_active())        { out->flags |= PHON_HW1_PWR_FLAG_USB_SIE; }
+#if PHON_ENABLE_ANC
     if (phon_br50_anc_dma_is_active())    { out->flags |= PHON_HW1_PWR_FLAG_ANC_DMA; }
+#endif
+#if PHON_ENABLE_BT
     if (phon_br50_bt_sniff_requested())   { out->flags |= PHON_HW1_PWR_FLAG_SNIFF_REQ; }
+#endif
 
     size_t pos = 0u;
     const struct lp_target *p;
@@ -640,4 +664,62 @@ void phon_hal_led_set_raw(bool red_on, bool white_on)
 {
     phon_hal_led_set_pwm(red_on ? PHON_HAL_LED_PWM_MAX : 0u,
                         white_on ? PHON_HAL_LED_PWM_MAX : 0u);
+}
+
+int phon_hal_os_spawn_task(const char *name, phon_hal_task_fn_t fn, void *priv,
+                           const phon_hal_task_cfg_t *cfg)
+{
+    if (name == NULL || fn == NULL) { return PHON_ERR_ARG; }
+    if (cfg == NULL) {
+        return (task_create(fn, priv, name) == 0) ? PHON_OK : PHON_ERR_IO;
+    }
+    const u8 prio = (cfg->priority >= PHON_TASK_PRIO_HIGH) ? 3u
+                  : (cfg->priority == PHON_TASK_PRIO_NORMAL) ? 2u : 1u;
+    const u32 stk = (cfg->stack_words > 0u) ? (u32)cfg->stack_words : 1024u;
+    const int qsz = (cfg->queue_depth > 0u) ? (int)cfg->queue_depth : 64;
+    int rc;
+    if (cfg->core_hint >= 0) {
+        rc = os_task_create_affinity_core(fn, priv, prio, stk, qsz, name, (u8)(cfg->core_hint & 1));
+    } else {
+        rc = os_task_create(fn, priv, prio, stk, qsz, name);
+    }
+    return (rc == 0) ? PHON_OK : PHON_ERR_IO;
+}
+
+void phon_hal_os_sleep_ms(uint32_t ms)
+{
+    if (ms == 0u) {
+        (void)os_time_dly(0);
+        return;
+    }
+    const int ticks = (int)((ms + 9u) / 10u);
+    (void)os_time_dly(ticks > 0 ? ticks : 1);
+}
+
+void phon_hal_os_yield(void)
+{
+    (void)os_time_dly(0);
+}
+
+uint32_t phon_hal_os_core_id(void)
+{
+    return (uint32_t)core_num();
+}
+
+int phon_hal_pm_set_sys_clk_mhz(uint32_t mhz)
+{
+    if (mhz < 24u || mhz > 240u) { return PHON_ERR_ARG; }
+    const uint32_t hz = mhz * 1000000u;
+    clock_alloc("phon_app", hz);
+    return (clk_set_api("sys", hz) == 0) ? PHON_OK : PHON_ERR_IO;
+}
+
+uint32_t phon_hal_pm_get_sys_clk_mhz(void)
+{
+    return (uint32_t)(clk_get("sys") / 1000000u);
+}
+
+uint32_t phon_hal_mem_free_bytes(void)
+{
+    return (uint32_t)memory_get_size(P_MEMORY_UNUSED);
 }

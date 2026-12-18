@@ -43,6 +43,16 @@
 #define TCFG_POWER_WARN_VOLTAGE                 3400
 #define TCFG_BATTERY_CURVE_ENABLE               1
 
+#ifndef PHON_ENABLE_BT
+#define PHON_ENABLE_BT                          1
+#endif
+#ifndef PHON_ENABLE_AUDIO_CODECS
+#define PHON_ENABLE_AUDIO_CODECS                1
+#endif
+#ifndef PHON_ENABLE_ANC
+#define PHON_ENABLE_ANC                         1
+#endif
+
 #define TCFG_THIRD_PARTY_PROTOCOLS_ENABLE       0
 #define THIRD_PARTY_PROTOCOLS_SEL               0
 #define RCSP_MODE                               0
@@ -51,14 +61,14 @@
 #define TCFG_BT_SUPPORT_SPP                     0
 #define TCFG_USER_TWS_ENABLE                    0
 #define CONFIG_TWS_ENABLE                       0
-#define TCFG_USER_BLE_ENABLE                    1
-#define TCFG_USER_EDR_ENABLE                    1
+#define TCFG_USER_BLE_ENABLE                    PHON_ENABLE_BT
+#define TCFG_USER_EDR_ENABLE                    PHON_ENABLE_BT
 
 #define TCFG_AUDIO_DAC_MODE                     1   /* DAC_MODE_DIFF (differential) */
 #define TCFG_AUDIO_SPATIAL_EFFECT_ENABLE        0
 #define TCFG_AUDIO_SOMATOSENSORY_ENABLE         0
 #define ANC_DUT_MIC_CMP_GAIN_ENABLE             0
-#define TCFG_AUDIO_ANC_ENABLE                   1
+#define TCFG_AUDIO_ANC_ENABLE                   PHON_ENABLE_ANC
 #define TCFG_LPADC_ENABLE                       0
 #define TCFG_LP_TOUCH_KEY_ENABLE                0
 
@@ -77,9 +87,9 @@
 #define TCFG_USB_SLAVE_ENABLE                   1
 #define TCFG_USB_CDC_BACKGROUND_RUN             1
 #define TCFG_USB_SLAVE_CDC_ENABLE               1
-#define TCFG_USB_CUSTOM_HID_ENABLE              1
+#define TCFG_USB_CUSTOM_HID_ENABLE              PHON_ENABLE_AUDIO_CODECS
 #define TCFG_USB_SLAVE_HID_ENABLE               0
-#define TCFG_USB_SLAVE_AUDIO_SPK_ENABLE         1
+#define TCFG_USB_SLAVE_AUDIO_SPK_ENABLE         PHON_ENABLE_AUDIO_CODECS
 #define TCFG_USB_SLAVE_AUDIO_MIC_ENABLE         0
 #define TCFG_USB_SLAVE_MSD_ENABLE               0
 #define TCFG_USB_HOST_ENABLE                    0

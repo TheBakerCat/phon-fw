@@ -12,6 +12,7 @@
 #include "phon/hal/i2c.h"
 #include "phon/hal/led.h"
 #include "phon/hal/pm.h"
+#include "phon/hal/os.h"
 #include "phon/hal/sram.h"
 #include "phon/hal/touch.h"
 #include "phon/hal/types.h"
@@ -346,4 +347,26 @@ unsigned phon_hal_sram_get_stacks(phon_sram_stack_t *out, unsigned capacity)
     (void)out;
     (void)capacity;
     return 0u;
+}
+
+int phon_hal_os_spawn_task(const char *name, phon_hal_task_fn_t fn, void *priv,
+                           const phon_hal_task_cfg_t *cfg)
+{
+    (void)name;
+    (void)fn;
+    (void)priv;
+    (void)cfg;
+    return PHON_ERR_NOSUP;
+}
+
+void phon_hal_os_sleep_ms(uint32_t ms) { phon_hal_delay_ms(ms); }
+void phon_hal_os_yield(void) {}
+uint32_t phon_hal_os_core_id(void) { return 0u; }
+int phon_hal_pm_set_sys_clk_mhz(uint32_t mhz) { (void)mhz; return PHON_OK; }
+uint32_t phon_hal_pm_get_sys_clk_mhz(void) { return 160u; }
+uint32_t phon_hal_mem_free_bytes(void)
+{
+    phon_sram_stats_t st;
+    phon_hal_sram_get(&st);
+    return st.physical_free;
 }

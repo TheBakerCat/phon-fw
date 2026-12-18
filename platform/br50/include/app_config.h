@@ -9,17 +9,17 @@
 #define LIB_DEBUG                           0
 #define CONFIG_DEBUG_LIB(x)                 0
 
-#define TCFG_USER_BT_CLASSIC_ENABLE         1
-#define TCFG_APP_BT_EN                      1
+#define TCFG_USER_BT_CLASSIC_ENABLE         PHON_ENABLE_BT
+#define TCFG_APP_BT_EN                      PHON_ENABLE_BT
 #define TCFG_BT_BACKGROUND_ENABLE           0
-#define TCFG_BT_DUAL_CONN_ENABLE            1
+#define TCFG_BT_DUAL_CONN_ENABLE            PHON_ENABLE_BT
 #define TCFG_BT_SUPPORT_CONN_NUM            2
-#define TCFG_BT_SUPPORT_A2DP                1
-#define TCFG_BT_SUPPORT_HFP                 1
-#define TCFG_BT_SUPPORT_AAC                 1
-#define TCFG_BT_SUPPORT_LDAC                1
-#define TCFG_PLC_NODE_ENABLE                1
-#define LE_AUDIO_STREAM_ENABLE              1
+#define TCFG_BT_SUPPORT_A2DP                PHON_ENABLE_BT
+#define TCFG_BT_SUPPORT_HFP                 PHON_ENABLE_BT
+#define TCFG_BT_SUPPORT_AAC                 PHON_ENABLE_AUDIO_CODECS
+#define TCFG_BT_SUPPORT_LDAC                PHON_ENABLE_AUDIO_CODECS
+#define TCFG_PLC_NODE_ENABLE                PHON_ENABLE_AUDIO_CODECS
+#define LE_AUDIO_STREAM_ENABLE              PHON_ENABLE_BT
 
 #ifndef FUSB_MODE
 #define FUSB_MODE                           1

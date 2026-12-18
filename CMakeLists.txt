@@ -16,6 +16,28 @@ option(PHON_TARGET_BR28       "Build for JL701N br28 / pi32v2 silicon"      OFF)
 option(PHON_ENABLE_SANITIZERS "Enable ASan + UBSan in host verification mode" ON)
 option(PHON_AUDIO_TRACE       "Build BR50 audio and RTOS profiling probes" OFF)
 set(PHON_BOARD "phon_s40" CACHE STRING "Target board descriptor under boards/")
+set(PHON_APP   "headset"  CACHE STRING "Firmware application profile: headset | doom")
+option(PHON_ENABLE_BT           "Enable Bluetooth Classic / BLE / LE Audio stack" ON)
+option(PHON_ENABLE_AUDIO_CODECS "Enable BT audio codecs & jlstream audio graph"   ON)
+option(PHON_ENABLE_ANC          "Enable hardware ANC & Smart ANC subsystems"      ON)
+
+if(PHON_APP STREQUAL "doom")
+    set(PHON_APP_DOOM 1)
+    set(PHON_ENABLE_BT OFF CACHE BOOL "" FORCE)
+    set(PHON_ENABLE_AUDIO_CODECS OFF CACHE BOOL "" FORCE)
+    set(PHON_ENABLE_ANC OFF CACHE BOOL "" FORCE)
+elseif(PHON_APP STREQUAL "headset")
+    set(PHON_APP_DOOM 0)
+else()
+    message(FATAL_ERROR "Unknown PHON_APP='${PHON_APP}' (expected 'headset' or 'doom')")
+endif()
+
+add_compile_definitions(
+    PHON_APP_DOOM=${PHON_APP_DOOM}
+    PHON_ENABLE_BT=$<IF:$<BOOL:${PHON_ENABLE_BT}>,1,0>
+    PHON_ENABLE_AUDIO_CODECS=$<IF:$<BOOL:${PHON_ENABLE_AUDIO_CODECS}>,1,0>
+    PHON_ENABLE_ANC=$<IF:$<BOOL:${PHON_ENABLE_ANC}>,1,0>
+)
 
 if(PHON_TARGET_BR50 AND PHON_TARGET_BR28)
     message(FATAL_ERROR "PHON_TARGET_BR50 and PHON_TARGET_BR28 are mutually exclusive")
@@ -27,6 +49,12 @@ endif()
 
 if(PHON_TARGET_BR50 OR PHON_TARGET_BR28)
     set(PHON_TARGET_PI32V2 ON)
+    add_compile_definitions(PHON_TARGET_PI32V2=1)
+    if(PHON_TARGET_BR50)
+        add_compile_definitions(PHON_TARGET_BR50=1)
+    elseif(PHON_TARGET_BR28)
+        add_compile_definitions(PHON_TARGET_BR28=1)
+    endif()
     add_compile_options(-flto)
 else()
     set(PHON_TARGET_PI32V2 OFF)
@@ -213,44 +241,115 @@ add_subdirectory("boards/${PHON_BOARD}")
 add_subdirectory(bsp)
 
 # ---------------------------------------------------------------------------
-# Layer 3 — Core (platform-independent drivers, dsp, services, proto, app)
+# Layer 3 — Core (platform-independent drivers, optional dsp/services/proto, app)
 # ---------------------------------------------------------------------------
 add_subdirectory(drivers)
-add_subdirectory(dsp)
-add_subdirectory(services)
-add_subdirectory(proto)
-add_subdirectory(app)
+if(PHON_APP_DOOM)
+    add_library(phon_services_boot STATIC
+        services/src/tentative_boot.c
+        services/src/crash_store.c
+    )
+    target_include_directories(phon_services_boot PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/services/include"
+    )
+    target_link_libraries(phon_services_boot PUBLIC
+        phon_hal
+        phon_bsp
+        phon_board
+        phon_common_util
+    )
+    target_compile_features(phon_services_boot PUBLIC c_std_11)
 
-add_library(phon_core INTERFACE)
-target_link_libraries(phon_core INTERFACE
-    phon_app
-    phon_fw_proto
-    phon_services
-    phon_dsp
-    phon_drivers
-    phon_common_util
-)
+    add_subdirectory(apps/doom)
 
-# Enforce -Wall -Wextra -Werror (+ ASan/UBSan in Mode A) across all packages
-phon_harden_packages(
-    phon_common_util
-    ${PHON_PLATFORM_BACKEND}
-    "phon_board_${PHON_BOARD}"
-    phon_bsp
-    phon_drivers
-    phon_dsp
-    phon_services
-    phon_fw_proto
-    phon_app
-)
+    add_library(phon_core INTERFACE)
+    target_link_libraries(phon_core INTERFACE
+        phon_doom_app
+        phon_services_boot
+        phon_drivers
+        phon_common_util
+    )
+
+    phon_harden_packages(
+        phon_common_util
+        ${PHON_PLATFORM_BACKEND}
+        "phon_board_${PHON_BOARD}"
+        phon_bsp
+        phon_drivers
+        phon_services_boot
+        phon_doom_app
+    )
+else()
+    add_subdirectory(dsp)
+    add_subdirectory(services)
+    add_subdirectory(proto)
+    add_subdirectory(app)
+
+    add_library(phon_core INTERFACE)
+    target_link_libraries(phon_core INTERFACE
+        phon_app
+        phon_fw_proto
+        phon_services
+        phon_dsp
+        phon_drivers
+        phon_common_util
+    )
+
+    # Enforce -Wall -Wextra -Werror (+ ASan/UBSan in Mode A) across all packages
+    phon_harden_packages(
+        phon_common_util
+        ${PHON_PLATFORM_BACKEND}
+        "phon_board_${PHON_BOARD}"
+        phon_bsp
+        phon_drivers
+        phon_dsp
+        phon_services
+        phon_fw_proto
+        phon_app
+    )
+endif()
 
 # Target pipeline: Host CTest (Mode A), JL708N br50 (Mode B), or JL701N br28 skeleton
 if(PHON_TARGET_BR50)
     include(cmake/br50_firmware.cmake)
 elseif(PHON_TARGET_BR28)
     include(cmake/br28_firmware.cmake)
-else()
+elseif(NOT PHON_APP_DOOM)
     enable_testing()
     phon_add_host_c_test(test_kv_store_stress "${CMAKE_CURRENT_SOURCE_DIR}/platform/common_util/tests/test_kv_store.c")
     add_subdirectory(tests)
+else()
+    enable_testing()
+    add_executable(test_doom_app apps/doom/tests/test_doom_app.c)
+    target_link_libraries(test_doom_app PRIVATE
+        phon_core
+        phon_platform_sim
+        phon_bsp
+        "phon_board_${PHON_BOARD}"
+        m
+    )
+    target_include_directories(test_doom_app PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/doom/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/doom/engine/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/sim/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/services/include"
+    )
+    phon_harden_packages(test_doom_app)
+    add_test(NAME test_doom_app COMMAND test_doom_app)
+
+    add_executable(phon_doom_sim apps/doom/tests/phon_doom_sim.c)
+    target_link_libraries(phon_doom_sim PRIVATE
+        phon_core
+        phon_platform_sim
+        phon_bsp
+        "phon_board_${PHON_BOARD}"
+        m
+    )
+    target_include_directories(phon_doom_sim PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/doom/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/doom/engine/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/platform/sim/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/services/include"
+    )
+    phon_harden_packages(phon_doom_sim)
 endif()

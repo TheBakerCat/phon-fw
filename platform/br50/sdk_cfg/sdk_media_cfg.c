@@ -44,8 +44,12 @@ const int config_audio_cfg_debug_online               = 0;
 const int config_audio_cfg_online_enable              = 0;
 const int config_audio_cvp_ref_ch_recognize_enable    = 0;
 
-/* 24-Bit Audiophile Pipeline & Codec Constants (zero SpatialAudio!) */
+/* 24-Bit Audiophile Pipeline & Codec Constants (16-bit in DOOM to match 16-bit DAC DMA) */
+#if PHON_APP_DOOM
+const int config_media_24bit_enable                   = 0;
+#else
 const int config_media_24bit_enable                   = 1;
+#endif
 /* The JL708N SDK restricts the MaskROM AAC decoder to 16-bit PCM output. */
 #ifdef AAC_DEC_IN_MASK
 const int AAC_DEC_LIB_SUPPORT_24BIT_OUTPUT            = 0;
@@ -217,6 +221,7 @@ __attribute__((weak)) float eq_ln(float x)            { return (x > 0.0f) ? logf
 
 void phon_br50_media_cfg_anchor(void) {}
 
+#if PHON_ENABLE_AUDIO_CODECS
 int jlstream_event_notify(enum stream_event event, int arg)
 {
     if (event == STREAM_EVENT_LOAD_DECODER) {
@@ -236,3 +241,4 @@ int jlstream_event_notify(enum stream_event event, int arg)
     }
     return 0;
 }
+#endif

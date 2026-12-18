@@ -25,8 +25,10 @@
 #include "usb/device/descriptor.h"
 #include "usb/device/cdc.h"
 #include "usb/device/cdc_defs.h"
+#if PHON_ENABLE_AUDIO_CODECS
 #include "usb/device/custom_hid.h"
 #include "uac_player.h"
+#endif
 
 static phon_hal_usb_hid_rx_cb_t g_usb_hid_rx_cb = NULL;
 static bool     g_usb_sie_started  = false;
@@ -40,6 +42,10 @@ static uint32_t g_usb_last_vbus_ms = 0u;
 #define PHON_USB_IDLE_DETACH_MS       4000u
 static u32      g_usb_host_type[USB_MAX_HW_NUM];
 static u8       g_cdc_ep2_dma[16] __attribute__((aligned(8)));
+#define PHON_CDC_RX_RING_MASK 127u
+static uint8_t           g_cdc_rx_ring[PHON_CDC_RX_RING_MASK + 1u];
+static volatile uint32_t g_cdc_rx_head = 0u;
+static volatile uint32_t g_cdc_rx_tail = 0u;
 
 static const u8 k_phon_usb_dev_desc[USB_DT_DEVICE_SIZE] = {
     USB_DT_DEVICE_SIZE, USB_DT_DEVICE, 0x00, 0x02, 0xEF, 0x02, 0x01, EP0_SETUP_LEN,
@@ -166,6 +172,7 @@ void user_setup_filter_install(struct usb_device_t *usb_device)
     usb_set_setup_hook(usb_device, phon_usb_setup_filter);
 }
 
+#if PHON_ENABLE_AUDIO_CODECS
 static void phon_custom_hid_rx_trampoline(void *priv, u8 *buf, u32 len)
 {
     (void)priv;
@@ -173,12 +180,26 @@ static void phon_custom_hid_rx_trampoline(void *priv, u8 *buf, u32 len)
         g_usb_hid_rx_cb(buf, (size_t)len);
     }
 }
+#endif
 
-/* Leave EP1 OUT data available for the app task. */
+/* Drain EP1 OUT directly in USB RX IRQ into a lock-free SPSC ring buffer so
+ * keyboard input has <1 ms latency even under full-bandwidth Core 1 USB TX. */
 static void phon_cdc_rx_wakeup(struct usb_device_t *dev, u32 num)
 {
     (void)dev;
     (void)num;
+    uint8_t pkt[MAXP_SIZE_CDC_BULKOUT];
+    const u32 n = usb_g_bulk_read(0u, CDC_DATA_EP_OUT, pkt, sizeof(pkt), 0u);
+    uint32_t h = g_cdc_rx_head;
+    const uint32_t t = g_cdc_rx_tail;
+    for (u32 i = 0u; i < n; ++i) {
+        if ((h - t) > PHON_CDC_RX_RING_MASK) {
+            break;
+        }
+        g_cdc_rx_ring[h & PHON_CDC_RX_RING_MASK] = pkt[i];
+        h++;
+    }
+    g_cdc_rx_head = h;
 }
 
 /*
@@ -229,13 +250,24 @@ void phon_br50_usb_early_attach(void)
     if (phon_boot_diag_owns_usb_pins()) {
         return;
     }
+    g_cdc_rx_head = 0u;
+    g_cdc_rx_tail = 0u;
     if (!g_usb_sie_started &&
+#if PHON_ENABLE_AUDIO_CODECS
         usb_device_mode(0, SPEAKER_CLASS | CUSTOM_HID_CLASS | CDC_CLASS) == 0) {
         /* usb_device.c assigns class indices in order: SPEAKER(0), CUSTOM_HID(1), CDC(2). */
         usb_add_desc_config(0u, 2u, phon_cdc_acm_desc_config);
         (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
         cdc_set_wakeup_handler(0u, phon_cdc_rx_wakeup);
         custom_hid_set_rx_hook(NULL, phon_custom_hid_rx_trampoline);
+#else
+        usb_device_mode(0, CDC_CLASS) == 0) {
+        /* CDC-only device: class index 0 owns the full 12 Mbps Full-Speed USB SIE. */
+        usb_add_desc_config(0u, 0u, phon_cdc_acm_desc_config);
+        (void)usb_g_ep_config(0u, USB_DIR_IN | 2u, USB_ENDPOINT_XFER_INT, 0u, g_cdc_ep2_dma, 8u);
+        cdc_set_wakeup_handler(0u, phon_cdc_rx_wakeup);
+        (void)g_usb_hid_rx_cb;
+#endif
         g_last_sof_frame  = (uint16_t)usb_read_sofframe(0);
         g_usb_attach_ms   = phon_hal_uptime_ms();
         g_usb_sie_started = true;
@@ -250,7 +282,9 @@ void phon_br50_usb_early_attach(void)
 void phon_br50_usb_shutdown(void)
 {
     if (g_usb_sie_started) {
+#if PHON_ENABLE_AUDIO_CODECS
         phon_br50_uac_on_usb_detach();
+#endif
         g_cdc_configured = false;
         g_cdc_dtr = false;
         (void)usb_device_mode(0, 0);
@@ -315,14 +349,17 @@ bool phon_hal_usb_cdc_is_open(void)
 
 size_t phon_hal_usb_cdc_read(uint8_t *out, size_t max_len)
 {
-    if (!g_cdc_configured || !phon_br50_usb_is_host_online() || out == NULL || max_len == 0u) {
+    if (out == NULL || max_len == 0u) {
         return 0u;
     }
-    /* The SDK cdc_read_data gate requires a GET_LINE_CODING request. */
-    uint8_t packet[MAXP_SIZE_CDC_BULKOUT];
-    size_t count = usb_g_bulk_read(0u, CDC_DATA_EP_OUT, packet, sizeof(packet), 0u);
-    if (count > max_len) { count = max_len; }
-    memcpy(out, packet, count);
+    size_t count = 0u;
+    uint32_t t = g_cdc_rx_tail;
+    const uint32_t h = g_cdc_rx_head;
+    while (count < max_len && t != h) {
+        out[count++] = g_cdc_rx_ring[t & PHON_CDC_RX_RING_MASK];
+        t++;
+    }
+    g_cdc_rx_tail = t;
     return count;
 }
 
@@ -332,11 +369,22 @@ size_t phon_hal_usb_cdc_write(const uint8_t *data, size_t len)
         return 0u;
     }
     size_t sent = 0u;
+    unsigned retries = 0u;
     while (sent < len) {
+        if (!g_cdc_configured || !phon_br50_usb_is_host_online()) { break; }
         size_t count = len - sent;
         if (count > MAXP_SIZE_CDC_BULKIN) { count = MAXP_SIZE_CDC_BULKIN; }
         const u32 written = usb_g_bulk_write(0u, CDC_DATA_EP_IN, data + sent, (u32)count);
-        if (written == 0u) { break; }
+        if (written == 0u) {
+            if (++retries > 300u) { break; }
+            if ((retries & 7u) == 0u) {
+                (void)os_time_dly(0);
+            } else {
+                udelay(150u);
+            }
+            continue;
+        }
+        retries = 0u;
         sent += written;
     }
     if (sent != 0u && sent % MAXP_SIZE_CDC_BULKIN == 0u) {
@@ -347,9 +395,15 @@ size_t phon_hal_usb_cdc_write(const uint8_t *data, size_t len)
 
 int phon_hal_usb_hid_send(const uint8_t *data, size_t len)
 {
+#if PHON_ENABLE_AUDIO_CODECS
     if (!g_usb_sie_started || data == NULL || len == 0u || len > 64u) {
         return PHON_ERR_STATE;
     }
     const u32 sent = custom_hid_tx_data(0, data, (u32)len);
     return (sent > 0u) ? PHON_OK : PHON_ERR_IO;
+#else
+    (void)data;
+    (void)len;
+    return PHON_ERR_STATE;
+#endif
 }

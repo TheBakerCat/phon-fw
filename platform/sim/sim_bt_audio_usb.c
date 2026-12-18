@@ -6,7 +6,9 @@
 #include "phon/proto/gatt_wire.h"
 #include "phon/board/descriptor.h"
 #include "phon/sim/sim_harness.h"
+#if !PHON_APP_DOOM
 #include "phon/dsp/peq_engine.h"
+#endif
 #include "phon/hal/audio_profile.h"
 #include "phon/hal/audio_balance.h"
 #include "phon/hal/graph_trace.h"
@@ -21,7 +23,7 @@ extern size_t phon_sim_smart_anc_push_dma_4ch(const int16_t *lff, const int16_t 
 
 #define SIM_CUE_MAX_FRAMES  24000u
 #define SIM_EQ_MAX_SLOTS    76u
-#define SIM_CDC_BUF_BYTES   4096u
+#define SIM_CDC_BUF_BYTES   65536u
 
 static struct {
     bool                    dac_inited;
@@ -141,6 +143,7 @@ int phon_hal_audio_begin_cue(bool blocking)
 void phon_hal_audio_end_cue(void) {}
 int phon_hal_audio_cue_queued_frames(void) { return -1; }
 bool phon_hal_audio_dispatch_async_cue(uint8_t cue_id) { (void)cue_id; return false; }
+void phon_hal_audio_set_volume_pct(uint8_t pct) { (void)pct; }
 
 int phon_hal_audio_write_cue_pcm(const int16_t *stereo_lr, size_t frames, uint32_t sr_hz, bool blocking)
 {
@@ -258,12 +261,19 @@ int phon_hal_eq_push_slots_lr(const float (*slots_l)[5], const float (*slots_r)[
     if (g_io.eq_unavailable) {
         return PHON_ERR_NOSUP;
     }
+#if PHON_ENABLE_AUDIO_CODECS
     if (phon_peq_pack_slots(NULL, driver_slots_l, driver_count, slots_l, count) > count ||
         phon_peq_pack_slots(NULL, driver_slots_r, driver_count, slots_r, count) > count) {
         return PHON_ERR_ARG;
     }
     (void)phon_peq_pack_slots(g_io.eq_l, driver_slots_l, driver_count, slots_l, count);
     (void)phon_peq_pack_slots(g_io.eq_r, driver_slots_r, driver_count, slots_r, count);
+#else
+    if (count > 0u) {
+        memcpy(g_io.eq_l, slots_l, count * sizeof(g_io.eq_l[0]));
+        memcpy(g_io.eq_r, slots_r, count * sizeof(g_io.eq_r[0]));
+    }
+#endif
     g_io.eq_count    = count;
     g_io.eq_preamp_l = preamp_l_db;
     g_io.eq_preamp_r = preamp_r_db;

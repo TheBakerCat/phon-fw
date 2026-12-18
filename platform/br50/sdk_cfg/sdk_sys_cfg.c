@@ -7,12 +7,27 @@
 #include <stdint.h>
 
 #include "app_config.h"
+#if PHON_ENABLE_BT
 #include "a2dp_player.h"
-#include "anc_backend.h"
-#include "audio_fx_chain.h"
 #include "hfp_audio.h"
 #include "lea_audio.h"
+#include "phon/services/bt_audio_mgr.h"
+#include "phon/services/ecosystem.h"
+#include "phon/proto/gatt_router.h"
+#include "phon/proto/gatt_wire.h"
+#endif
+#if PHON_ENABLE_ANC
+#include "anc_backend.h"
+#endif
+#if PHON_ENABLE_AUDIO_CODECS
+#include "audio_fx_chain.h"
 #include "uac_player.h"
+#include "phon/services/audio_router.h"
+#endif
+#if !PHON_APP_DOOM
+#include "phon/services/led_mgr.h"
+#include "phon/services/smart_sleep.h"
+#endif
 #include "system/includes.h"
 #include "asm/power_interface.h"
 #include "power/power_manage.h"
@@ -26,14 +41,7 @@
 #include "phon/hal/pm.h"
 #include "phon/hal/sram.h"
 #include "phon/hal/usb.h"
-#include "phon/proto/gatt_router.h"
-#include "phon/proto/gatt_wire.h"
 #include "phon/hal/types.h"
-#include "phon/services/audio_router.h"
-#include "phon/services/bt_audio_mgr.h"
-#include "phon/services/ecosystem.h"
-#include "phon/services/led_mgr.h"
-#include "phon/services/smart_sleep.h"
 
 #ifdef PHON_OTA_HAS_TRUSTED_KEY
 #include "phon_ota_trusted_key.h"
@@ -123,6 +131,17 @@ const int CONFIG_UPDATE_BT_LMP_EN                     = 0;
  *   - Core 1 owns Real-Time Audio DSP (jlstream_0..7, phon_mic, phon_peq, phon_cue, a2dp_dec, aec)
  * This isolates LC3/LDAC/PEQ compute from btctrler and app_core so WDT and CIS radio never starve. */
 const struct task_info task_info_table[] = {
+#if PHON_APP_DOOM
+    /* Keep core system services higher priority than dynamic app tasks (prio 1..2)
+     * so USB CDC enumeration, WDT, DAC, and rescue rollback never starve.
+     * App worker tasks (e.g. doom_main/doom_audio/doom_av) are spawned dynamically
+     * via phon_hal_os_spawn_task() without requiring static entries here. */
+    {"app_core",    3, 0, 1536, 512},
+    {"usb_stack",   3, 0,  512, 128},
+    {"dac",         4, 0,  256, 128},
+    {"jlstream",    1, 0,  256,  32},
+    {"pmu_task",    6, 0,  256, 128},
+#else
     {"app_core",    1, 0, 1536, 512},
     {"btctrler",    4, 0,  768, 512},
     {"btencry",     1, 0,  512, 128},
@@ -148,6 +167,7 @@ const struct task_info task_info_table[] = {
     {"afq_common",  2, 1,  512, 128},
     {"usb_stack",   1, 0,  512, 128},
     {"pmu_task",    6, 0,  256, 128},
+#endif
     {NULL,          0, 0,    0,   0}
 };
 
@@ -158,6 +178,7 @@ void phon_br50_sys_cfg_anchor(void)
     phon_br50_log_tags_anchor();
 }
 
+#if !PHON_APP_DOOM
 /* Idle-only HSB clock governor (replaces SDK clock_refurbish which locks idle
  * at 192 MHz due to CPU1 idle==0). NEVER clamps or lowers sys clock while A2DP,
  * HFP, Fit, or ANC DMA are active so adaptive LDAC 990 kbps keeps full 192 MHz! */
@@ -269,7 +290,67 @@ static void phon_br50_kv_flush_poll(uint32_t now_ms)
         }
     }
 }
+#endif /* !PHON_APP_DOOM */
 
+#if !PHON_ENABLE_BT
+/* Minimal platform stubs when Bluetooth radio/controller is disabled at link time. */
+struct phon_btif_item_stub { u16 id; u16 data_len; };
+const struct phon_btif_item_stub btif_table[] = { {0u, 0u} };
+void mvbg_current_trim(void) {}
+void audio_vbg_current_trim(void) {}
+u32  bt_audio_reference_clock_time(u8 network) { (void)network; return 0u; }
+#endif
+
+#if PHON_APP_DOOM
+static void phon_app_core_task(void *priv)
+{
+    (void)priv;
+    phon_boot_diag_stage(4u, "app_core");
+    if (cfg_file_parse != NULL) {
+        cfg_file_parse(0u);
+    }
+    phon_boot_diag_stage(5u, "early_initcall");
+    do_early_initcall();
+
+    power_param.lptmr_flow = 1u;
+    power_param.t1         = 2000u;
+    power_param.t2         = 1000u;
+    power_param.t3         = 0u;
+    power_param.t4         = 8000u;
+    phon_boot_diag_stage(6u, "board_power_init");
+    board_power_init();
+    phon_boot_diag_stage(7u, "gpadc_charge_init");
+    gpadc_init();
+
+    do_platform_initcall();
+    phon_boot_diag_stage(8u, "late_initcall");
+    do_initcall();
+    do_module_initcall();
+    do_late_initcall();
+
+    phon_boot_diag_stage(9u, "phon_early_boot");
+    phon_early_boot();
+    phon_br50_hw1_register_ops();
+    const bool silent_crash_boot = phon_boot_diag_commit_pending_crash();
+    if (silent_crash_boot) {
+        g_phon_pdown_suppressed = true;
+    }
+    phon_boot_diag_usb_handover();
+    (void)phon_app_init();
+    phon_br50_usb_early_attach();
+
+    bool streak_cleared = false;
+    while (1) {
+        const uint32_t now_ms = phon_hal_uptime_ms();
+        if (!streak_cleared && now_ms >= 30000u) {
+            streak_cleared = true;
+            phon_boot_diag_clear_crash_streak();
+        }
+        phon_app_tick();
+        (void)os_time_dly(1);
+    }
+}
+#else
 static void phon_app_core_task(void *priv)
 {
     (void)priv;
@@ -441,6 +522,7 @@ static void phon_app_core_task(void *priv)
         }
     }
 }
+#endif /* PHON_APP_DOOM */
 
 static u8 phon_app_lp_idle_query(void)
 {

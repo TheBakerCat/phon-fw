@@ -146,6 +146,7 @@ void phon_hal_anc_set_dac_cmp_enabled(bool enabled);
 void phon_hal_audio_set_media_duck_pct(uint8_t duck_pct);
 int phon_hal_audio_cue_queued_frames(void);
 uint16_t phon_hal_audio_get_playback_level_q15(void);
+void phon_hal_audio_set_volume_pct(uint8_t pct);
 
 #ifdef __cplusplus
 }

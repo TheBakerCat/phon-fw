@@ -9,9 +9,16 @@ target_include_directories(phon_platform_sim PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
-target_link_libraries(phon_platform_sim PUBLIC
-    phon_hal
-    PRIVATE phon_dsp phon_board
-)
+if(PHON_APP_DOOM)
+    target_link_libraries(phon_platform_sim PUBLIC
+        phon_hal
+        PRIVATE phon_board
+    )
+else()
+    target_link_libraries(phon_platform_sim PUBLIC
+        phon_hal
+        PRIVATE phon_dsp phon_board
+    )
+endif()
 
 target_compile_features(phon_platform_sim PUBLIC c_std_11)

@@ -432,6 +432,7 @@ def build_plain_bank(
     app_bin: bytes,
     stream_bin: bytes,
     p11_code_bin: bytes | None = None,
+    omit_tone: bool = False,
 ) -> bytes:
     """Construct plaintext Dual-Bank JLFS v22 image (`bank[0 : el]`)."""
     # Ensure app.bin is 4-byte aligned for XIP/JLFS safety
@@ -468,7 +469,7 @@ def build_plain_bank(
     )
 
     tail_specs = [
-        ("tone_en", tmpl.tone_en, 0x83, 0x00, 0x0000),
+        ("tone_en", b"" if omit_tone else tmpl.tone_en, 0x83, 0x00, 0x0000),
         ("ALIGN_DIR", b"", 0x83, 0xFF, 0x0000),
         ("cfg_tool.bin", tmpl.cfg_tool_bin, 0x82, 0xFF, 0x0000),
         ("p11_code.bin", p11_payload, 0x82, 0xFF, 0x0000),
@@ -1021,6 +1022,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stream-bin", type=Path, default=None, help="Compiled stream.bin (defaults to boards/<board>/assets/stream.bin if present)")
     parser.add_argument("--use-stock-stream", action="store_true", help="Use stock template stream.bin instead of board stream.bin")
     parser.add_argument("--p11-bin", type=Path, default=None, help="Optional custom p11_code.bin override")
+    parser.add_argument("--omit-tone", action="store_true", help="Omit stock voice prompt payload (keeps valid empty tone_en JLFS entry)")
+    parser.add_argument("--omit-stream", action="store_true", help="Omit stream.bin payload (keeps valid empty 4-byte-aligned stream.bin JLFS entry)")
     parser.add_argument("--output-dir", type=Path, default=FW_ROOT / "build-fw", help="Output directory for packed images")
     parser.add_argument("--output-ufw", type=Path, default=None, help="Explicit output path for .ufw")
     parser.add_argument("--output-ota", type=Path, default=None, help="Explicit output path for .phonota")
@@ -1094,7 +1097,9 @@ def main(argv: list[str] | None = None) -> int:
     app_bin = args.app_bin.read_bytes() if args.app_bin is not None else tmpl.stock_app_bin
 
     board_stream_bin = FW_ROOT / "boards" / args.board / "assets" / "stream.bin"
-    if args.stream_bin is not None:
+    if args.omit_stream:
+        stream_bin = b""
+    elif args.stream_bin is not None:
         stream_bin = args.stream_bin.read_bytes()
     elif not args.use_stock_stream and board_stream_bin.is_file():
         stream_bin = board_stream_bin.read_bytes()
@@ -1133,7 +1138,13 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     preserve_ancif = not args.overwrite_ancif
-    plain_bank = build_plain_bank(tmpl, app_bin=app_bin, stream_bin=stream_bin, p11_code_bin=p11_bin)
+    plain_bank = build_plain_bank(
+        tmpl,
+        app_bin=app_bin,
+        stream_bin=stream_bin,
+        p11_code_bin=p11_bin,
+        omit_tone=args.omit_tone,
+    )
     flash1_raw, enc_bank, _enc_h1000 = build_raw_flash_partition(
         tmpl.flash1_root_4k, plain_bank, chip_key, align_unit=0x1000, seq=0
     )
